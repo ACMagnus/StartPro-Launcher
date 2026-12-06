@@ -15,8 +15,8 @@
 [![Stars](https://img.shields.io/github/stars/ACMagnus/StartPro-Launcher?style=flat-square&color=ffb000&label=stars)](https://github.com/ACMagnus/StartPro-Launcher)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-4a9be0?style=flat-square)](#下载)
 
-[**下载 Windows 完整包**](https://aka.doubaocdn.com/s/8tdhmJTMTv) ·
-[**下载源码**](https://aka.doubaocdn.com/s/g8bLFcYrGW) ·
+[**下载 Windows 完整包**](https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.2.3/StartPro-Launcher-1.2.3.zip) ·
+[**下载源码**](https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.2.3/StartPro-Launcher-1.2.3-source.zip) ·
 [**官方网站**](https://acmagnus.github.io/StartPro-Launcher/) ·
 [**问题反馈**](https://github.com/ACMagnus/StartPro-Launcher/issues) ·
 [**讨论区**](https://github.com/ACMagnus/StartPro-Launcher/discussions)
@@ -67,9 +67,9 @@ StartPro Launcher（SPL）不是只画了一层启动器外壳。它的下载、
 
 | 文件 | 说明 |
 | --- | --- |
-| [StartPro-Launcher-1.2.3.zip](https://aka.doubaocdn.com/s/8tdhmJTMTv) | Windows 完整包，约 103 MB，内置 Electron，**不需要 Node.js**；已加入热门推荐与 Java 自动查找 |
-| [StartPro-Launcher-1.2.3-source.zip](https://aka.doubaocdn.com/s/g8bLFcYrGW) | 源码包；仓库 [`source/`](source/) 目录同样保留完整源码 |
-| [SHA256SUMS.txt](https://aka.doubaocdn.com/s/lBU321K7xR) | 两个包的 SHA-256 校验值 |
+| [StartPro-Launcher-1.2.3.zip](https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.2.3/StartPro-Launcher-1.2.3.zip) | Windows 完整包，约 103 MB，内置 Electron，**不需要 Node.js**；已加入热门推荐与 Java 自动查找 |
+| [StartPro-Launcher-1.2.3-source.zip](https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.2.3/StartPro-Launcher-1.2.3-source.zip) | 源码包；仓库 [`source/`](source/) 目录同样保留完整源码 |
+| [SHA256SUMS.txt](https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.2.3/SHA256SUMS.txt) | 两个包的 SHA-256 校验值 |
 | [官网](https://acmagnus.github.io/StartPro-Launcher/) | 在线介绍与下载页 |
 
 ### 快速开始
@@ -79,7 +79,7 @@ StartPro Launcher（SPL）不是只画了一层启动器外壳。它的下载、
 3. 首次启动会创建配置目录 `%APPDATA%\StartPro Launcher`，不会接管你现有的 `.minecraft`。
 4. 在「设置 → 游戏 → 游戏目录」切换到自己的 `.minecraft`，或直接安装一个新版本。
 
-下载后可用 `certutil -hashfile StartPro-Launcher-1.2.3.zip SHA256` 对照 [SHA256SUMS.txt](https://aka.doubaocdn.com/s/lBU321K7xR)。
+下载后可用 `certutil -hashfile StartPro-Launcher-1.2.3.zip SHA256` 对照 [SHA256SUMS.txt](https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.2.3/SHA256SUMS.txt)。
 
 ## 内置 AI 怎么用
 
