@@ -103,6 +103,13 @@ contextBridge.exposeInMainWorld('pcl', {
     analyze: (id) => invoke('crash:analyze', id),
     openDir: (dir) => invoke('crash:openDir', dir),
   },
+  content: {
+    list: (id, kind) => invoke('content:list', { id, kind }),
+    toggle: (id, kind, name, enabled) => invoke('content:toggle', { id, kind, name, enabled }),
+    remove: (id, kind, name) => invoke('content:remove', { id, kind, name }),
+    toggleAll: (id, kind, enabled) => invoke('content:toggleAll', { id, kind, enabled }),
+    open: (id, kind) => invoke('content:open', { id, kind }),
+  },
   mods: {
     list: (id) => invoke('mods:list', id),
     toggle: (id, name, enabled) => invoke('mods:toggle', { id, name, enabled }),

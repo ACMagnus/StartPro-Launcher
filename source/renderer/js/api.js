@@ -466,6 +466,60 @@
         return id;
       }
     },
+    content: (() => {
+      const store = {};
+      const pretty = (name) => name.replace(/\.disabled$/i, '').replace(/\.(jar|zip)$/i, '');
+      const seeds = {
+        mods: (id) => (VERSIONS.find((v) => v.id === id)?.modsList || ['sodium-fabric-0.6.13+mc26.3.jar', 'iris-fabric-1.9.0+mc26.3.jar', 'lithium-fabric-0.15.2+mc26.3.jar', 'fabric-api-0.169.0+26.3.jar.disabled']),
+        resourcepacks: () => ['Star Moon 材质包.zip', 'Faithful 64x.zip.disabled'],
+        shaderpacks: () => ['ComplementaryUnbound.zip', 'BSL_v10.zip']
+      };
+      const ensure = (id, kind) => {
+        const key = id + '::' + kind;
+        if (!store[key]) {
+          store[key] = seeds[kind](id).map((name, i) => ({
+            name,
+            base: name.replace(/\.disabled$/i, ''),
+            enabled: !/\.disabled$/i.test(name),
+            isDir: false,
+            size: 1024 * 1024 * (2 + i),
+            mtime: Date.now(),
+            id: kind === 'mods' ? 'mock-mod-' + i : '',
+            title: pretty(name),
+            version: kind === 'mods' ? '1.0.' + i : kind === 'resourcepacks' ? '格式 34' : '',
+            desc: kind === 'mods' ? '网页版预览数据，桌面版会读取真实文件信息。' : ''
+          }));
+        }
+        return store[key];
+      };
+      const payload = (id, kind) => {
+        const items = ensure(id, kind);
+        return { kind, dir: `${settings.gameDir}/${kind}`, items: items.slice(), duplicates: [] };
+      };
+      const rename = (it, enabled) => {
+        it.enabled = enabled;
+        it.base = it.name.replace(/\.disabled$/i, '');
+        it.name = enabled ? it.base : it.base + '.disabled';
+      };
+      return {
+        list: async (id, kind) => payload(id, kind || 'mods'),
+        toggle: async (id, kind, name, enabled) => {
+          const it = ensure(id, kind || 'mods').find((x) => x.name === name);
+          if (it) rename(it, enabled);
+          return payload(id, kind || 'mods');
+        },
+        remove: async (id, kind, name) => {
+          const key = id + '::' + (kind || 'mods');
+          store[key] = ensure(id, kind || 'mods').filter((x) => x.name !== name);
+          return { ok: true };
+        },
+        toggleAll: async (id, kind, enabled) => {
+          ensure(id, kind || 'mods').forEach((it) => rename(it, enabled));
+          return payload(id, kind || 'mods');
+        },
+        open: async () => '',
+      };
+    })(),
     mods: (() => {
       const map = {};
       return {

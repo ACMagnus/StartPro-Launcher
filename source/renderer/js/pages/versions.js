@@ -394,6 +394,19 @@
         <button class="vd-x" id="vdBannerX">×</button>
       </div>`;
 
+      if (tab === 'mods' && (!pd.content || pd.content.id !== id)) {
+        try {
+          const [cm, cr, cs] = await Promise.all([
+            API.content.list(id, 'mods'),
+            API.content.list(id, 'resourcepacks'),
+            API.content.list(id, 'shaderpacks'),
+          ]);
+          pd.content = { id, data: { mods: cm, resourcepacks: cr, shaderpacks: cs } };
+        } catch (e) {
+          pd.content = { id, data: {}, error: String(e.message || e) };
+        }
+        if (!pd.contentKind) pd.contentKind = 'mods';
+      }
       let body = '';
       if (tab === 'overview') {
         body = `
@@ -416,7 +429,6 @@
             </div>
           </div>`;
       } else if (tab === 'mods') {
-        const mods = detail.mods || [];
         const mainLoader = /fabric/i.test(detail.mainClass || '')
           ? 'Fabric'
           : /neoforge/i.test(detail.mainClass || '')
@@ -427,45 +439,84 @@
                 ? 'Forge'
                 : '';
         const loaderName = String(v.loader || mainLoader || '').trim();
+        const cdata = (pd.content && pd.content.id === id && pd.content.data) || {};
+        const kind = pd.contentKind || 'mods';
+        const kinds = [
+          { id: 'mods', label: 'Mod', icon: 'mod', empty: '该版本的 Mods 目录为空，可以在「下载 → Mod」里安装。' },
+          { id: 'resourcepacks', label: '资源包', icon: 'image', empty: '该版本还没有资源包，可以把 zip 拖进目录，或到「下载 → 资源包」获取。' },
+          { id: 'shaderpacks', label: '光影包', icon: 'shader', empty: '该版本还没有光影包，可以把 zip 拖进目录，或到「下载 → 光影包」获取。' },
+        ];
+        const curKind = kinds.find((k) => k.id === kind) || kinds[0];
+        const cur = cdata[kind] || { items: [], duplicates: [], dir: '' };
+        const items = cur.items || [];
+        const dups = cur.duplicates || [];
+        const dupHtml = dups.length
+          ? `<div class="content-dup">${Icons.alert}<span>发现 ${dups.length} 组重复安装：${dups
+              .map((d) => `${PCL.esc(d.label)}（${d.names.length} 份）`)
+              .join('、')}。同一内容装多份可能导致崩溃，建议只保留一份。</span></div>`
+          : '';
+        const tabsHtml = kinds
+          .map((k) => {
+            const n = (cdata[k.id] && cdata[k.id].items ? cdata[k.id].items.length : 0);
+            return `<button class="content-tab ${kind === k.id ? 'active' : ''}" data-ckey="${k.id}">${k.label}<span>${n}</span></button>`;
+          })
+          .join('');
+        const errHtml = pd.content && pd.content.error
+          ? `<div class="content-dup">${Icons.alert}<span>读取内容列表失败：${PCL.esc(pd.content.error)}</span></div>`
+          : '';
         body = `
-          <div class="card vd-card">
+          ${
+            kind === 'mods'
+              ? `<div class="card vd-card">
             <div class="card-title">Mod 加载器
               <span class="tag" style="margin-left:8px;${loaderName ? 'background:#eefaf3;border-color:#bfe6d2;color:#2fa060' : ''}">${PCL.esc(loaderName || '原版')}</span>
               ${loaderName ? '' : '<button class="btn small primary" style="margin-left:auto" id="vdInstallLoader">安装 Mod 加载器</button>'}
             </div>
             <div class="tiny muted" style="line-height:1.8">
-              ${loaderName
-                ? `当前是 ${PCL.esc(loaderName)} 版本，可以直接在「下载 → Mod」里安装模组。`
-                : '当前是原版版本。原版不能加载 Mod；安装一个带 Fabric / Forge / NeoForge / Quilt 的新版本后，再去「下载 → Mod」装模组。'}
+              ${
+                loaderName
+                  ? `当前是 ${PCL.esc(loaderName)} 版本，可以直接在「下载 → Mod」里安装模组。`
+                  : '当前是原版版本。原版不能加载 Mod；安装一个带 Fabric / Forge / NeoForge / Quilt 的新版本后，再去「下载 → Mod」装模组。'
+              }
             </div>
-          </div>
-          <div class="card vd-card mt-12">
-            <div class="card-title">Mod 管理 <span class="sub" style="margin-left:7px">${mods.length} 个文件</span>
+          </div>`
+              : ''
+          }
+          <div class="card vd-card ${kind === 'mods' ? 'mt-12' : ''}">
+            <div class="card-title">内容管理
+              <span class="sub" style="margin-left:7px">${items.length} 个文件${kind === 'mods' ? '' : ' · ' + curKind.label}</span>
               <div style="margin-left:auto;display:flex;gap:6px">
-                <button class="btn small" id="vdModsEnableAll">全部启用</button>
-                <button class="btn small" id="vdModsDisableAll">全部禁用</button>
-                <button class="btn small" id="vdOpenMods">${Icons.folder}打开目录</button>
+                <button class="btn small" id="vdContentEnableAll">全部启用</button>
+                <button class="btn small" id="vdContentDisableAll">全部禁用</button>
+                <button class="btn small" id="vdContentOpen">${Icons.folder}打开目录</button>
               </div>
             </div>
+            <div class="content-tabs">${tabsHtml}</div>
+            ${errHtml}
+            ${dupHtml}
             <div class="vd-mod-list">
               ${
-                mods.length
-                  ? mods
-                      .map((m) => {
-                        const disabled = m.endsWith('.disabled');
-                        return `<div class="vd-mod">
-                          <span class="vd-mod-ico">${Icons.mod}</span>
-                          <span class="grow ellipsis">${PCL.esc(m)}</span>
-                          <span class="tag">${disabled ? '已禁用' : '已启用'}</span>
-                          <button class="btn small" data-mod-toggle="${PCL.esc(m)}" data-enabled="${disabled ? '1' : '0'}">${disabled ? '启用' : '禁用'}</button>
-                          <button class="btn small danger" data-mod-del="${PCL.esc(m)}" title="删除">${Icons.trash}</button>
+                items.length
+                  ? items
+                      .map((it) => {
+                        const enabled = !!it.enabled;
+                        const sub = [it.base, it.desc].filter(Boolean).join(' · ');
+                        return `<div class="vd-mod ${enabled ? '' : 'off'}">
+                          <span class="vd-mod-ico">${Icons[curKind.icon] || Icons.mod}</span>
+                          <span class="grow content-main">
+                            <span class="content-title">${PCL.esc(it.title || it.base)}${it.version ? `<em>${PCL.esc(it.version)}</em>` : ''}</span>
+                            <span class="content-sub ellipsis">${PCL.esc(sub)} · ${PCL.fmtSize(it.size)}</span>
+                          </span>
+                          <span class="tag">${enabled ? '已启用' : '已禁用'}</span>
+                          <button class="btn small" data-content-toggle="${PCL.esc(it.name)}" data-enabled="${enabled ? '0' : '1'}">${enabled ? '禁用' : '启用'}</button>
+                          <button class="btn small danger" data-content-del="${PCL.esc(it.name)}" title="删除">${Icons.trash}</button>
                         </div>`;
                       })
                       .join('')
-                  : '<div class="empty" style="padding:26px 0">该版本的 Mods 目录为空</div>'
+                  : `<div class="empty" style="padding:26px 0">${curKind.empty}</div>`
               }
             </div>
-            <div class="tiny muted mt-8">可直接在这里启用、禁用、删除；.jar.disabled 是 PCL 兼容的禁用文件。</div>
+            <div class="tiny muted mt-8">${curKind.label}目录：${PCL.esc(cur.dir || '')} · .disabled 是 PCL 兼容的禁用文件，删除不可撤销。</div>
           </div>`;
       } else if (tab === 'export') {
         body = `
@@ -568,7 +619,7 @@
         <div class="vside">
           ${sideItem('overview', '概览', 'box')}
           ${sideItem('launch', '设置', 'wrench')}
-          ${sideItem('mods', 'Mod 管理', 'mod')}
+          ${sideItem('mods', '内容管理', 'mod')}
           ${sideItem('export', '导出', 'package')}
         </div>
         <div class="grow vd-grow">${body}</div>`;
@@ -594,39 +645,62 @@
         openLoaderInstall(id, v);
       });
 
-      const refreshMods = async () => {
+      const ensureContent = () => {
+        if (!state.pageData.content || state.pageData.content.id !== id) {
+          state.pageData.content = { id, data: {} };
+        }
+        const data = state.pageData.content.data;
+        for (const k of ['mods', 'resourcepacks', 'shaderpacks']) if (!data[k]) data[k] = { items: [], duplicates: [], dir: '' };
+        return data;
+      };
+      const reloadContent = async (kind) => {
+        const data = ensureContent();
+        const k = kind || state.pageData.contentKind || 'mods';
+        data[k] = await API.content.list(id, k);
         state.pageData.versionDetail = null;
         await PCL.render();
       };
-      PCL.$$('[data-mod-toggle]', root).forEach((btn) =>
+      PCL.$$('[data-ckey]', root).forEach((btn) =>
+        btn.addEventListener('click', () => {
+          state.pageData.contentKind = btn.dataset.ckey;
+          PCL.render();
+        })
+      );
+      PCL.$$('[data-content-toggle]', root).forEach((btn) =>
         btn.addEventListener('click', async () => {
+          const kind = state.pageData.contentKind || 'mods';
           const enabled = btn.dataset.enabled === '1';
           btn.disabled = true;
           try {
-            await API.mods.toggle(id, btn.dataset.modToggle, enabled);
-            await refreshMods();
+            await API.content.toggle(id, kind, btn.dataset.contentToggle, enabled);
+            await reloadContent(kind);
           } catch (e) {
-            PCL.toast('Mod 状态切换失败：' + String(e.message || e), 'error');
+            PCL.toast('状态切换失败：' + String(e.message || e), 'error');
             btn.disabled = false;
           }
         })
       );
-      PCL.$$('[data-mod-del]', root).forEach((btn) =>
-        btn.addEventListener('click', () =>
-          PCL.confirm('删除 Mod', `确定删除「${btn.dataset.modDel}」？此操作不可撤销。`, async () => {
-            await API.mods.remove(id, btn.dataset.modDel);
-            await refreshMods();
-          }, '删除')
-        )
+      PCL.$$('[data-content-del]', root).forEach((btn) =>
+        btn.addEventListener('click', () => {
+          const kind = state.pageData.contentKind || 'mods';
+          const label = kind === 'mods' ? 'Mod' : kind === 'resourcepacks' ? '资源包' : '光影包';
+          PCL.confirm('删除' + label, `确定删除「${btn.dataset.contentDel}」？此操作不可撤销。`, async () => {
+            await API.content.remove(id, kind, btn.dataset.contentDel);
+            await reloadContent(kind);
+          }, '删除');
+        })
       );
-      PCL.$('#vdModsEnableAll', root)?.addEventListener('click', async () => {
-        await API.mods.toggleAll(id, true);
-        await refreshMods();
+      PCL.$('#vdContentEnableAll', root)?.addEventListener('click', async () => {
+        const kind = state.pageData.contentKind || 'mods';
+        await API.content.toggleAll(id, kind, true);
+        await reloadContent(kind);
       });
-      PCL.$('#vdModsDisableAll', root)?.addEventListener('click', async () => {
-        await API.mods.toggleAll(id, false);
-        await refreshMods();
+      PCL.$('#vdContentDisableAll', root)?.addEventListener('click', async () => {
+        const kind = state.pageData.contentKind || 'mods';
+        await API.content.toggleAll(id, kind, false);
+        await reloadContent(kind);
       });
+      PCL.$('#vdContentOpen', root)?.addEventListener('click', () => API.content.open(id, state.pageData.contentKind || 'mods'));
 
       if (!state.pageData.javaList) {
         API.java.detect()

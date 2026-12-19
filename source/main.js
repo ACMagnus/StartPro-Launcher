@@ -34,6 +34,7 @@ const java = require('./core/java');
 const { startLanScan } = require('./core/lanscan');
 const diagnostics = require('./core/diagnostics');
 const crash = require('./core/crash');
+const content = require('./core/content');
 
 let win = null;
 let config = null;
@@ -70,11 +71,7 @@ function versionModsDir(id) {
 
 function listModFiles(id) {
   const dir = versionModsDir(id);
-  if (!fs.existsSync(dir)) return [];
-  return fs
-    .readdirSync(dir)
-    .filter((f) => /\.(jar|zip)(\.disabled)?$/i.test(f))
-    .sort((a, b) => a.localeCompare(b, 'zh-CN'));
+  return content.listNames(path.dirname(dir), 'mods');
 }
 
 function assertModName(name) {
@@ -599,45 +596,41 @@ function registerIpc() {
     return { ok: true };
   });
 
-  ipcMain.handle('mods:list', (e, id) => listModFiles(id));
+  // 内容管理：Mod / 资源包 / 光影包
+  const contentGameDir = (id) => versionMod.versionGameDir(config.get('gameDir'), id, effectiveLaunch(id).isolation);
+
+  ipcMain.handle('content:list', (e, { id, kind }) => content.list(contentGameDir(id), kind || 'mods'));
+  ipcMain.handle('content:toggle', (e, { id, kind, name, enabled }) => content.toggle(contentGameDir(id), kind || 'mods', name, enabled));
+  ipcMain.handle('content:remove', (e, { id, kind, name }) => content.remove(contentGameDir(id), kind || 'mods', name));
+  ipcMain.handle('content:toggleAll', (e, { id, kind, enabled }) => content.toggleAll(contentGameDir(id), kind || 'mods', enabled));
+  ipcMain.handle('content:open', async (e, { id, kind }) => {
+    const dir = content.contentDir(contentGameDir(id), kind || 'mods');
+    await fsp.mkdir(dir, { recursive: true });
+    const err = await shell.openPath(dir);
+    if (err) throw new Error(err);
+    return { ok: true, dir };
+  });
+
+  // 旧接口保留（版本设置弹窗仍用 mods:*）
+  ipcMain.handle('mods:list', (e, id) => content.listNames(contentGameDir(id), 'mods'));
 
   ipcMain.handle('mods:toggle', (e, { id, name, enabled }) => {
-    const dir = versionModsDir(id);
-    const safe = assertModName(name);
-    const src = path.join(dir, safe);
-    if (!fs.existsSync(src)) throw new Error('Mod 文件不存在');
-    const disabled = safe.toLowerCase().endsWith('.disabled');
-    if (!!enabled === !disabled) return listModFiles(id);
-    const dest = enabled ? path.join(dir, safe.replace(/\.disabled$/i, '')) : path.join(dir, safe + '.disabled');
-    if (fs.existsSync(dest)) throw new Error('目标文件已存在：' + path.basename(dest));
-    fs.renameSync(src, dest);
-    return listModFiles(id);
+    content.toggle(contentGameDir(id), 'mods', name, enabled);
+    return content.listNames(contentGameDir(id), 'mods');
   });
 
   ipcMain.handle('mods:remove', (e, { id, name }) => {
-    const dir = versionModsDir(id);
-    const safe = assertModName(name);
-    const target = path.join(dir, safe);
-    if (!fs.existsSync(target)) throw new Error('Mod 文件不存在');
-    fs.unlinkSync(target);
-    return listModFiles(id);
+    content.remove(contentGameDir(id), 'mods', name);
+    return content.listNames(contentGameDir(id), 'mods');
   });
 
   ipcMain.handle('mods:toggleAll', (e, { id, enabled }) => {
-    const dir = versionModsDir(id);
-    if (!fs.existsSync(dir)) return [];
-    for (const name of listModFiles(id)) {
-      const src = path.join(dir, name);
-      const disabled = name.toLowerCase().endsWith('.disabled');
-      if (!!enabled === !disabled) continue;
-      const dest = enabled ? path.join(dir, name.replace(/\.disabled$/i, '')) : path.join(dir, name + '.disabled');
-      if (!fs.existsSync(dest)) fs.renameSync(src, dest);
-    }
-    return listModFiles(id);
+    content.toggleAll(contentGameDir(id), 'mods', enabled);
+    return content.listNames(contentGameDir(id), 'mods');
   });
 
   ipcMain.handle('mods:open', async (e, id) => {
-    const dir = versionModsDir(id);
+    const dir = content.contentDir(contentGameDir(id), 'mods');
     await fsp.mkdir(dir, { recursive: true });
     const err = await shell.openPath(dir);
     if (err) throw new Error(err);

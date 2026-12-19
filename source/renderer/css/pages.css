@@ -1671,6 +1671,22 @@
 .vd-mod-ico { display: flex; color: var(--accent); }
 .vd-mod-ico svg { width: 15px; height: 15px; }
 
+/* —— 内容管理：分类切换 / 元数据展示 / 重复提醒 —— */
+.content-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 10px 0 12px; }
+.content-tab { display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 999px; border: 1px solid var(--line-strong); background: #fff; color: var(--text-2); font-size: 11.5px; font-weight: 600; font-family: inherit; cursor: pointer; transition: .18s; }
+.content-tab:hover { border-color: var(--accent-border); color: var(--accent); }
+.content-tab.active { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent); }
+.content-tab span { font-size: 10px; font-weight: 700; padding: 1px 5px; border-radius: 999px; background: rgba(26, 111, 212, 0.1); color: inherit; }
+.content-tab.active span { background: rgba(26, 111, 212, 0.18); }
+.content-dup { display: flex; gap: 7px; align-items: flex-start; margin: 0 0 10px; padding: 8px 10px; border-radius: 6px; background: #fff8ec; border: 1px solid #f3d9a8; color: #94621a; font-size: 10.5px; line-height: 1.6; }
+.content-dup svg { width: 14px; height: 14px; flex: 0 0 auto; margin-top: 2px; }
+.vd-mod.off { opacity: .6; }
+.content-main { display: flex; flex-direction: column; min-width: 0; line-height: 1.4; }
+.content-title { display: flex; align-items: baseline; gap: 6px; font-size: 12px; font-weight: 600; color: var(--text); min-width: 0; }
+.content-title em { font-style: normal; font-size: 10px; font-weight: 600; color: var(--accent); white-space: nowrap; }
+.content-sub { font-size: 10px; color: var(--text-3); margin-top: 1px; max-width: 100%; }
+
+
 .set-row .set-java .select, .set-row .set-window .select, .set-row .set-window .input {
   height: 26px; font-size: 12px; line-height: 24px;
 }
