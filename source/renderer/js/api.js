@@ -587,12 +587,12 @@
       pickIcon: async () => ({ ok: false, cancelled: true }),
     },
     modrinth: {
-      search: async ({ query, type, gameVersion, loader, limit = 12 }) => {
+      search: async ({ query, type, gameVersion, loader, limit = 12, offset = 0, sort = 'relevance' }) => {
         try {
           const facets = [[`project_type:${type || 'mod'}`]];
           if (gameVersion) facets.push([`versions:${gameVersion}`]);
           if (loader) facets.push([`categories:${loader}`]);
-          const params = new URLSearchParams({ query: query || '', limit, index: 'relevance', facets: JSON.stringify(facets) });
+          const params = new URLSearchParams({ query: query || '', limit, offset, index: sort || 'relevance', facets: JSON.stringify(facets) });
           const res = await fetch(`https://api.modrinth.com/v2/search?${params}`, { signal: AbortSignal.timeout(9000) });
           if (!res.ok) throw new Error('bad');
           const data = await res.json();
@@ -604,7 +604,7 @@
             }))
           };
         } catch (e) {
-          return { total: SAMPLE_MODS.length, hits: SAMPLE_MODS };
+          return { total: SAMPLE_MODS.length, hits: SAMPLE_MODS.slice(offset, offset + limit) };
         }
       },
       versions: async () => [{ id: 'v1', version_number: '1.0.0', files: [{ url: 'https://example.com/mod.jar', filename: 'mod.jar', primary: true }] }],

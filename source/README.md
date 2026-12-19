@@ -45,10 +45,11 @@ npm run selftest     # 命令行跑真实下载链路自检（不启动界面）
 | 设置 | ✅ | 游戏目录、Java、内存、窗口、下载源、版本隔离、主题色、透明度、标题栏、背景图片/音乐、SPL 图标、CurseForge Key（可选）、更新清单 |
 | 启动加载页 | ✅ | 贴近 PCL2 的启动状态：镐子图标、正在启动游戏、版本名、进度条、当前步骤 / 登录方式 / 启动进度、你知道吗、取消按钮；接收主进程真实 launch:phase 进度 |
 | 崩溃分析 | ✅ | 读取 `crash-reports` / `logs/latest.log`，提取 Description、Suspected Mods、Caused by 并给出排查建议 |
-| 自动更新 | ✅ Windows | 启动 5 秒后自动检查官方 `update.json`；发现新版本可一键下载、SHA-256 校验，退出旧进程后自动替换并重启。配置与存档在 `%APPDATA%`，不会被覆盖；也在「更多 → 检查更新」手动触发 |
+| 自动更新 | ✅ Windows | 启动 5 秒后自动检查官方 `update.json`；发现新版本可一键下载、SHA-256 校验（GitHub 直连失败自动走 gh-proxy 镜像重试），退出旧进程后自动替换并重启。配置与存档在 `%APPDATA%`，不会被覆盖；也在「更多 → 检查更新」手动触发 |
 | 全面检查 | ✅ | 一键检查运行环境、游戏目录读写、磁盘余量、版本 JSON/jar/依赖库/资源索引、Java 匹配、内存、账号、Mojang/BMCLAPI/Modrinth 连通性、最近日志异常；分通过/警告/失败三级，并给出可点击修复动作 |
 | SPL 小助手 | ✅ | 内置离线知识库 + 可配置在线 AI（DeepSeek / OpenAI / Ollama / 任意 OpenAI 兼容接口）。配置后结合版本、Java、镜像、设置和最近日志回答任意问题，回复流式逐字显示；可刷新模型、测试连接，失败保留已生成内容并回退本地知识库；Key 只存本机 |
 | 热门推荐 | ✅ | 下载页的 Mod / 整合包 / 数据包 / 资源包 / 光影包进入即按下载量展示热门内容，不需要先输入关键词；搜索框仍可按关键词筛选。 |
+| 搜索分页 | ✅ | Mod / 数据包 / 资源包 / 光影包搜索和热门列表支持「加载更多」，按 18 条一页继续加载并自动去重，不再只显示第一页。 |
 | Java 自动查找 | ✅ | 启动时后台扫描，设置页可手动重扫：PATH、`JAVA_HOME` / `JDK_HOME` / `JRE_HOME`、Windows 注册表（JavaSoft / Adoptium / Microsoft / Zulu / Corretto / Semeru）、常见 JDK 目录、微软商店官方启动器 runtime，以及 PCL / HMCL / Prism / MultiMC / ATLauncher 等启动器自带 Java；自动选最高版本，结果为空时再走 Temurin 自动安装 |
 | Java 自动安装 | ✅ | 按版本所需 Java（8 / 17 / 21 / 25）从 Adoptium 拉取 Temurin JDK 最新版，自动解压、校验、探测并设为默认；下载页显示所需 Java 与「已就绪 / 自动安装」，启动时缺 Java 直接自动下载并继续，不弹确认框 |
 | 内容管理 | ✅ | 版本设置 → 内容管理：Mod / 资源包 / 光影包分栏管理，启用/禁用、删除、全部启用/禁用、打开对应目录；读取 `fabric.mod.json` / `quilt.mod.json` / `mods.toml` / `mcmod.info` / `pack.mcmeta` 显示标题、版本与简介；同一 modId 重复安装会在顶部提醒；支持 `.disabled` 与资源包/光影包文件夹 |

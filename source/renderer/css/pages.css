@@ -991,6 +991,8 @@
   grid-template-columns: repeat(auto-fill, minmax(258px, 1fr));
   gap: 10px;
 }
+.load-more { display: flex; justify-content: center; margin-top: 12px; }
+.load-more .btn { min-width: 200px; }
 
 .result-card {
   border: 1px solid var(--line);

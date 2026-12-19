@@ -63,15 +63,29 @@ async function downloadUpdate(info, destDir, onProgress = null) {
   await fsp.mkdir(destDir, { recursive: true });
   const file = path.join(destDir, `StartPro-${String(info.version).replace(/[^\w.-]/g, '_')}.zip`);
   // 不信任旧缓存：每次重新下载，避免把上次残留的包当成新版本。
-  await fsp.rm(file, { force: true }).catch(() => {});
-  await downloadFile(info.url, file, { retries: 3, onProgress });
-  if (info.sha256) {
-    const h = await sha256File(file);
-    if (h.toLowerCase() !== info.sha256.toLowerCase()) {
+  const candidates = [info.url];
+  // GitHub Release 直连在国内经常只有几十 KB/s，失败时自动走镜像重试（仍做 SHA-256 校验）
+  if (/^https:\/\/github\.com\//i.test(info.url)) candidates.push('https://gh-proxy.com/' + info.url);
+  let lastErr = null;
+  let ok = false;
+  for (const url of candidates) {
+    await fsp.rm(file, { force: true }).catch(() => {});
+    try {
+      await downloadFile(url, file, { retries: 2, onProgress });
+      if (info.sha256) {
+        const h = await sha256File(file);
+        if (h.toLowerCase() !== info.sha256.toLowerCase()) {
+          throw new Error('更新包 SHA-256 校验失败');
+        }
+      }
+      ok = true;
+      break;
+    } catch (e) {
+      lastErr = e;
       await fsp.rm(file, { force: true }).catch(() => {});
-      throw new Error('更新包 SHA-256 校验失败');
     }
   }
+  if (!ok) throw lastErr || new Error('更新包下载失败');
   return { file, size: (await fsp.stat(file)).size };
 }
 

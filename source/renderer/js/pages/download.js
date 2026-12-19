@@ -538,13 +538,21 @@
       : isHot
         ? '暂时没有可用的热门推荐，检查网络后重试'
         : '没有找到相关项目，换个关键词试试';
+    const totalHits = res && Number(res.total) > 0 ? Number(res.total) : 0;
+    const shown = res && res.hits ? res.hits.length : 0;
+    const canMore = tab !== 'pack' && source === 'modrinth' && totalHits > shown && shown > 0;
+    const loadMoreHtml = canMore
+      ? `<div class="load-more"><button class="btn outline" id="btnLoadMore" ${pd[key + 'LoadingMore'] ? 'disabled' : ''}>${
+          pd[key + 'LoadingMore'] ? '正在加载…' : `加载更多（已显示 ${shown} / ${PCL.fmtNum(totalHits)}）`
+        }</button></div>`
+      : '';
     const errorBody = err
       ? `<div class="empty">${curseKeyless && isHot ? 'CurseForge 免 Key 只能按项目名或链接精确搜索，不能浏览热门。' : `搜索失败：${PCL.esc(String(err).replace(/^Error invoking remote method .*?: /, ''))}`}<div style="margin-top:10px;display:flex;gap:8px;justify-content:center;flex-wrap:wrap">${curseKeyless && isHot ? '<button class="btn small primary" data-cfsrc="modrinth">查看 Modrinth 热门</button>' : ''}<button class="btn small" data-retry>重试</button></div></div>`
       : loading
         ? `<div class="empty">正在加载${isHot ? '热门推荐' : '搜索结果'}…</div>`
         : res
           ? cards
-            ? `<div class="result-grid">${cards}</div>`
+            ? `<div class="result-grid">${cards}</div>${loadMoreHtml}`
             : `<div class="empty">${emptyText}</div>`
           : `<div class="empty">${query ? '点击“搜索”获取结果' : '正在加载热门推荐…'}</div>`;
 
@@ -694,6 +702,36 @@
         PCL.render();
       })
     );
+    PCL.$('#btnLoadMore', root)?.addEventListener('click', async () => {
+      const res = pd[meta.key];
+      if (!res || !Array.isArray(res.hits) || pd[meta.key + 'LoadingMore']) return;
+      const token = pd[meta.key + 'Token'] || 0;
+      pd[meta.key + 'LoadingMore'] = true;
+      PCL.$('#btnLoadMore', root)?.setAttribute('disabled', 'disabled');
+      try {
+        const q = String(pd[meta.queryKey] || '').trim();
+        const r = await API.modrinth.search({
+          query: q,
+          type: meta.type,
+          gameVersion: gameVersionOfCurrent(state),
+          loader: meta.type === 'mod' ? loaderOfCurrent(state) : '',
+          limit: 18,
+          offset: res.hits.length,
+          sort: q ? 'relevance' : 'downloads',
+        });
+        if ((pd[meta.key + 'Token'] || 0) !== token) return;
+        const seen = new Set(res.hits.map((h) => h.id || h.slug));
+        const merged = res.hits.concat((r.hits || []).filter((h) => !seen.has(h.id || h.slug)));
+        pd[meta.key] = { ...r, hits: merged, total: r.total || res.total || merged.length };
+      } catch (e) {
+        PCL.toast('加载更多失败：' + String(e.message || e).replace(/^Error invoking remote method .*?: /, ''), 'error', 4000);
+      } finally {
+        if ((pd[meta.key + 'Token'] || 0) === token) {
+          pd[meta.key + 'LoadingMore'] = false;
+          await PCL.render();
+        }
+      }
+    });
     PCL.$('#btnSearch', root)?.addEventListener('click', doSearch);
     PCL.$('[data-retry]', root)?.addEventListener('click', doSearch);
     input?.addEventListener('keydown', (e) => e.key === 'Enter' && doSearch());
