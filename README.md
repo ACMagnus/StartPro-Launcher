@@ -15,8 +15,8 @@
 [![Stars](https://img.shields.io/github/stars/ACMagnus/StartPro-Launcher?style=flat-square&color=ffb000&label=stars)](https://github.com/ACMagnus/StartPro-Launcher)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-4a9be0?style=flat-square)](#下载)
 
-[**下载 Windows 完整包**](https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.2.3/StartPro-Launcher-1.2.3.zip) ·
-[**下载源码**](https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.2.3/StartPro-Launcher-1.2.3-source.zip) ·
+[**下载 Windows 完整包**](https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.2.4/StartPro-Launcher-1.2.4.zip) ·
+[**下载源码**](https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.2.4/StartPro-Launcher-1.2.4-source.zip) ·
 [**官方网站**](https://acmagnus.github.io/StartPro-Launcher/) ·
 [**问题反馈**](https://github.com/ACMagnus/StartPro-Launcher/issues) ·
 [**讨论区**](https://github.com/ACMagnus/StartPro-Launcher/discussions)
@@ -32,7 +32,8 @@ StartPro Launcher（SPL）不是只画了一层启动器外壳。它的下载、
 - **真实下载**：版本清单优先走 BMCLAPI，失败自动回退 Mojang 官方源。
 - **加载器齐全**：原版、Forge、NeoForge、Fabric、Quilt、OptiFine。
 - **资源生态**：Modrinth 全量搜索，CurseForge 支持官方 Key 与免 Key 两种模式。
-- **自动更新**：版本号提升到 1.2.3，1.2.1 能正常检测到新版本；同版本只换安装包不会再被忽略。
+- **内容管理**：版本设置里的 Mod 管理升级为 Mod / 资源包 / 光影包统一管理，显示标题、版本、简介、大小，支持启用、禁用、删除和重复 Mod 检测。
+- **下载提速**：大文件自动分段并发（4 / 8 / 12 / 16 段），客户端 jar 与依赖库并行下载，更新包支持镜像回退；下载页搜索支持“加载更多”。
 - **热门推荐**：下载页的 Mod / 整合包 / 数据包 / 资源包 / 光影包进入即按下载量展示热门内容，不需要先输入关键词。
 - **自动找 Java**：启动时扫描 PATH、JAVA_HOME、注册表、官方启动器 runtime 和 PCL / HMCL / Prism 等启动器自带 Java；自动选最高版本，设置页可手动重扫。
 - **缺 Java 直接装**：点开始游戏时没有匹配的 Java，启动器直接下载 Temurin JDK 并继续启动，不再弹确认框。
@@ -63,23 +64,23 @@ StartPro Launcher（SPL）不是只画了一层启动器外壳。它的下载、
 
 ## 下载
 
-当前版本：**1.2.3 · 热门推荐正式构建**
+当前版本：**1.2.4 · 内容管理、搜索分页与下载提速**
 
 | 文件 | 说明 |
 | --- | --- |
-| [StartPro-Launcher-1.2.3.zip](https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.2.3/StartPro-Launcher-1.2.3.zip) | Windows 完整包，约 103 MB，内置 Electron，**不需要 Node.js**；已加入热门推荐与 Java 自动查找 |
-| [StartPro-Launcher-1.2.3-source.zip](https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.2.3/StartPro-Launcher-1.2.3-source.zip) | 源码包；仓库 [`source/`](source/) 目录同样保留完整源码 |
-| [SHA256SUMS.txt](https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.2.3/SHA256SUMS.txt) | 两个包的 SHA-256 校验值 |
+| [StartPro-Launcher-1.2.4.zip](https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.2.4/StartPro-Launcher-1.2.4.zip) | Windows 完整包，约 110 MB，内置 Electron，**不需要 Node.js**；包含内容管理、搜索分页与下载提速 |
+| [StartPro-Launcher-1.2.4-source.zip](https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.2.4/StartPro-Launcher-1.2.4-source.zip) | 源码包；仓库 [`source/`](source/) 目录同样保留完整源码 |
+| [SHA256SUMS.txt](https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.2.4/SHA256SUMS.txt) | 两个包的 SHA-256 校验值 |
 | [官网](https://acmagnus.github.io/StartPro-Launcher/) | 在线介绍与下载页 |
 
 ### 快速开始
 
-1. 下载并解压 `StartPro-Launcher-1.2.3.zip`。
+1. 下载并解压 `StartPro-Launcher-1.2.4.zip`。
 2. 双击 `start.bat`，或直接双击 `StartPro Launcher.exe`。
 3. 首次启动会创建配置目录 `%APPDATA%\StartPro Launcher`，不会接管你现有的 `.minecraft`。
 4. 在「设置 → 游戏 → 游戏目录」切换到自己的 `.minecraft`，或直接安装一个新版本。
 
-下载后可用 `certutil -hashfile StartPro-Launcher-1.2.3.zip SHA256` 对照 [SHA256SUMS.txt](https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.2.3/SHA256SUMS.txt)。
+下载后可用 `certutil -hashfile StartPro-Launcher-1.2.4.zip SHA256` 对照 [SHA256SUMS.txt](https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.2.4/SHA256SUMS.txt)。
 
 ## 内置 AI 怎么用
 
@@ -104,7 +105,7 @@ StartPro Launcher（SPL）不是只画了一层启动器外壳。它的下载、
 - 1.2.0 及之后版本启动约 4 秒后自动检查 `update.json`。
 - 发现新版本会下载完整包、校验 SHA-256，并在退出后替换程序文件、重新打开。
 - 自动更新只替换程序目录，不碰 `%APPDATA%\StartPro Launcher` 里的配置和游戏目录。
-- 1.1.8 及更早版本没有自动更新代码，需要手动安装一次 1.2.3。
+- 1.1.8 及更早版本没有自动更新代码，需要手动安装一次 1.2.4。
 
 ## 从源码运行
 
