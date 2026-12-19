@@ -85,16 +85,18 @@ async function installVersion(versionId, ctx) {
   if (targetId !== versionId && fs.existsSync(vdir)) throw new Error(`版本「${targetId}」已存在，请换一个名称`);
   await fsp.mkdir(vdir, { recursive: true });
 
-  // 1) 客户端 jar
+  // 1) 客户端 jar：与依赖库并行下载，避免 20–30 MB 的 jar 串行拖住整体进度
   report({ phase: 'client', title: '下载客户端', detail: `${targetId}.jar`, current: 0, total: 1 });
   const client = versionJson.downloads && versionJson.downloads.client;
-  if (client) {
-    await downloadFile(applyMirror(client.url, mirror), path.join(vdir, `${targetId}.jar`), {
-      sha1: client.sha1,
-      size: client.size,
-    });
-  }
-  report({ phase: 'client', title: '下载客户端', detail: `${targetId}.jar`, current: 1, total: 1 });
+  let clientErr = null;
+  const clientTask = client
+    ? downloadFile(applyMirror(client.url, mirror), path.join(vdir, `${targetId}.jar`), {
+        sha1: client.sha1,
+        size: client.size,
+      }).catch((e) => {
+        clientErr = e;
+      })
+    : Promise.resolve();
 
   // 2) 依赖库
   const libs = (versionJson.libraries || []).filter((l) => rulesAllow(l));
@@ -135,6 +137,10 @@ async function installVersion(versionId, ctx) {
       });
     }
   );
+
+  await clientTask;
+  if (clientErr) throw clientErr;
+  report({ phase: 'client', title: '下载客户端', detail: `${targetId}.jar`, current: 1, total: 1 });
 
   // 3) 资源文件
   const assetIndex = versionJson.assetIndex;

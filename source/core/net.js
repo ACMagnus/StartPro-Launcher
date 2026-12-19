@@ -60,9 +60,51 @@ async function exists(p) {
   }
 }
 
+const SEG_MIN = 4 * 1024 * 1024;
+const SEG_TIMEOUT = 3 * 60 * 1000;
+
+/** 分段数随体积增长，上限 16，避免大文件被单连接限速 */
+function segmentsFor(size) {
+  if (size >= 96 * 1024 * 1024) return 16;
+  if (size >= 48 * 1024 * 1024) return 12;
+  if (size >= 16 * 1024 * 1024) return 8;
+  return 4;
+}
+
+/** 第三方反代（gh-proxy 等）不支持并发 Range，大文件分段会挂起，只走单连接 */
+function isProxyUrl(url) {
+  try {
+    const h = new URL(url).hostname.toLowerCase();
+    return /ghproxy|gh-proxy|ghfast/.test(h);
+  } catch {
+    return false;
+  }
+}
+
+/** 不知道文件大小时，用 Range: bytes=0-0 探测总长度与是否支持分段（只传 1 字节，开销可忽略） */
+async function probeRemote(url, { timeout = 12000 } = {}) {
+  if (!url || isProxyUrl(url)) return { ok: false };
+  try {
+    const res = await fetch(url, {
+      headers: { 'User-Agent': UA, Range: 'bytes=0-0', 'Accept-Encoding': 'identity' },
+      signal: AbortSignal.timeout(timeout),
+    });
+    const cr = res.headers.get('content-range') || '';
+    const m = /\/(\d+)\s*$/.exec(cr);
+    const total = res.status === 206 && m ? Number(m[1]) : 0;
+    try {
+      if (res.body) await res.body.cancel();
+    } catch {}
+    if (!total) return { ok: false };
+    return { ok: true, total, ranges: true };
+  } catch {
+    return { ok: false };
+  }
+}
+
 async function downloadSegmented(url, dest, size, { timeout = 30 * 60 * 1000, onProgress = null } = {}) {
-  if (!size || size < 8 * 1024 * 1024) return downloadOnce(url, dest, { timeout, size, onProgress });
-  const parts = size >= 128 * 1024 * 1024 ? 8 : size >= 64 * 1024 * 1024 ? 6 : 4;
+  if (!size || size < SEG_MIN) return downloadOnce(url, dest, { timeout, size, onProgress });
+  const parts = segmentsFor(size);
   const chunk = Math.ceil(size / parts);
   const tmp = dest + '.tmp';
   await fsp.mkdir(path.dirname(dest), { recursive: true });
@@ -100,11 +142,11 @@ async function downloadSegmented(url, dest, size, { timeout = 30 * 60 * 1000, on
     tasks.push((async () => {
       const expected = end - start + 1;
       let lastErr;
-      for (let attempt = 0; attempt < 2; attempt++) {
+      for (let attempt = 0; attempt < 3; attempt++) {
         try {
           const res = await fetch(url, {
             headers: { 'User-Agent': UA, Range: `bytes=${start}-${end}`, 'Accept-Encoding': 'identity' },
-            signal: AbortSignal.timeout(timeout),
+            signal: AbortSignal.timeout(Math.min(timeout, SEG_TIMEOUT)),
           });
           if (res.status !== 206) throw new Error('RANGE_UNSUPPORTED');
           let written = 0;
@@ -133,7 +175,7 @@ async function downloadSegmented(url, dest, size, { timeout = 30 * 60 * 1000, on
           lastErr = e;
           // Range 不被支持时没必要对每个分段重复重试，直接回退单连接
           if (e && e.message === 'RANGE_UNSUPPORTED') break;
-          if (attempt === 0) await new Promise((r) => setTimeout(r, 350));
+          if (attempt < 2) await new Promise((r) => setTimeout(r, 350 * (attempt + 1)));
         }
       }
       throw lastErr || new Error('SEGMENT_FAILED');
@@ -219,18 +261,25 @@ async function downloadFile(url, dest, opts = {}) {
     }
     await fsp.unlink(dest).catch(() => {});
   }
+  // 调用方没给大小时（更新包、整合包文件等）先探测一次：能分段就分段，别让大文件卡在单连接
+  let effectiveSize = size || 0;
+  if (!effectiveSize) {
+    const probe = await probeRemote(url);
+    if (probe.ok && probe.ranges && probe.total >= SEG_MIN) effectiveSize = probe.total;
+  }
   let lastErr;
   for (let i = 0; i < retries; i++) {
     try {
-      const bytes = size >= 8 * 1024 * 1024
-        ? await downloadSegmented(url, dest, size, { onProgress })
-        : await downloadOnce(url, dest, { size, onProgress });
-      if (size && bytes !== size) throw new Error(`size mismatch ${bytes}/${size}`);
+      const canSegment = effectiveSize >= SEG_MIN && !isProxyUrl(url);
+      const bytes = canSegment
+        ? await downloadSegmented(url, dest, effectiveSize, { onProgress })
+        : await downloadOnce(url, dest, { size: effectiveSize, onProgress });
+      if (effectiveSize && bytes !== effectiveSize) throw new Error(`size mismatch ${bytes}/${effectiveSize}`);
       if (sha1) {
         const h = await sha1File(dest);
         if (h !== sha1) throw new Error('sha1 mismatch');
       }
-      if (onProgress) onProgress(bytes, size || bytes);
+      if (onProgress) onProgress(bytes, effectiveSize || bytes);
       return { cached: false, bytes };
     } catch (e) {
       lastErr = e;
@@ -276,4 +325,4 @@ function applyMirror(url, mirror) {
     .replace('https://resources.download.minecraft.net', 'https://bmclapi2.bangbang93.com/assets');
 }
 
-module.exports = { fetchJson, fetchText, downloadFile, pool, sha1File, exists, applyMirror, UA };
+module.exports = { fetchJson, fetchText, downloadFile, pool, sha1File, exists, applyMirror, UA, segmentsFor, probeRemote, isProxyUrl, SEG_MIN };
