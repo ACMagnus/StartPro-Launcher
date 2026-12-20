@@ -57,8 +57,11 @@ async function main() {
     res.on('close', () => { clearInterval(timer); timers.delete(timer); });
   };
   const rangeOf = (req) => {
-    const m = /^bytes=(\d+)-(\d+)$/.exec(req.headers.range || '');
-    return m ? [Number(m[1]), Number(m[2])] : null;
+    const m = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || '');
+    if (!m) return null;
+    const start = Number(m[1]);
+    const open = m[2] === '';
+    return [start, open ? big.length - 1 : Number(m[2]), open];
   };
   const server = http.createServer((req, res) => {
     counts[req.url] = (counts[req.url] || 0) + 1;
@@ -81,10 +84,55 @@ async function main() {
         res.end(big);
         return;
       }
-      const [s, e] = range;
+      const [s, e, open] = range;
       if (s === 0 && e === 0) {
         res.writeHead(206, { 'Content-Length': 1, 'Content-Range': `bytes 0-0/${big.length}`, 'Accept-Ranges': 'bytes' });
         res.end(big.subarray(0, 1));
+        return;
+      }
+      // 单连接续传（bytes=偏移-）：直接把剩余部分快速发完，并记录续传起点
+      if (open && s > 0) {
+        hits['fail-resume-start'] = s;
+        res.writeHead(206, { 'Content-Length': big.length - s, 'Content-Range': `bytes ${s}-${big.length - 1}/${big.length}`, 'Accept-Ranges': 'bytes' });
+        res.end(big.subarray(s));
+        return;
+      }
+      if (s === 0 && e === MB - 1) {
+        res.writeHead(206, { 'Content-Length': MB, 'Content-Range': `bytes 0-${MB - 1}/${big.length}`, 'Accept-Ranges': 'bytes' });
+        res.end(big.subarray(0, MB));
+        return;
+      }
+      if (s === 2 * MB) {
+        res.writeHead(500);
+        res.end('range block broken');
+        return;
+      }
+      slowRange(req, res, s, e);
+      return;
+    }
+    if (req.url === '/seg-resume-ignored') {
+      if (!range) {
+        hits['ignored-full'] = (hits['ignored-full'] || 0) + 1;
+        res.writeHead(200, { 'Content-Length': big.length });
+        res.end(big);
+        return;
+      }
+      const [s, e, open] = range;
+      if (s === 0 && e === 0) {
+        res.writeHead(206, { 'Content-Length': 1, 'Content-Range': `bytes 0-0/${big.length}`, 'Accept-Ranges': 'bytes' });
+        res.end(big.subarray(0, 1));
+        return;
+      }
+      if (s === 0 && e === MB - 1) {
+        res.writeHead(206, { 'Content-Length': MB, 'Content-Range': `bytes 0-${MB - 1}/${big.length}`, 'Accept-Ranges': 'bytes' });
+        res.end(big.subarray(0, MB));
+        return;
+      }
+      // 对带 Range 的续传请求也回 200 整包，模拟服务端忽略 Range：downloadOnce 必须从头覆盖而不是追加
+      if (open && s > 0) {
+        hits['ignored-resume-start'] = s;
+        res.writeHead(200, { 'Content-Length': big.length });
+        res.end(big);
         return;
       }
       if (s === 2 * MB) {
@@ -102,7 +150,7 @@ async function main() {
         res.end(big);
         return;
       }
-      const [s, e] = range;
+      const [s, e, open] = range;
       if (s === 0 && e === 0) {
         res.writeHead(206, { 'Content-Length': 1, 'Content-Range': `bytes 0-0/${big.length}`, 'Accept-Ranges': 'bytes' });
         res.end(big.subarray(0, 1));
@@ -125,7 +173,7 @@ async function main() {
         res.end(big);
         return;
       }
-      const [s, e] = range;
+      const [s, e, open] = range;
       if (s === 0 && e === 0) {
         res.writeHead(206, { 'Content-Length': 1, 'Content-Range': `bytes 0-0/${big.length}`, 'Accept-Ranges': 'bytes' });
         res.end(big.subarray(0, 1));
@@ -143,6 +191,85 @@ async function main() {
     if (req.url === '/ok') {
       res.writeHead(200, { 'Content-Length': payload.length, 'Content-Type': 'application/octet-stream' });
       res.end(payload);
+      return;
+    }
+    if (req.url === '/stall-body-resume-once') {
+      if (counts[req.url] === 1) {
+        res.writeHead(200, { 'Content-Length': payload.length });
+        res.write(payload.subarray(0, 65536)); // 先发一半再卡死
+        hangingResponses.add(res);
+        return;
+      }
+      hits['retry-resume-range'] = req.headers.range || '';
+      if (req.headers.range === 'bytes=65536-') {
+        res.writeHead(206, { 'Content-Length': payload.length - 65536, 'Content-Range': `bytes 65536-${payload.length - 1}/${payload.length}`, 'Accept-Ranges': 'bytes' });
+        res.end(payload.subarray(65536));
+      } else {
+        res.writeHead(200, { 'Content-Length': payload.length });
+        res.end(payload);
+      }
+      return;
+    }
+    if (req.url === '/range-416-once') {
+      if (counts[req.url] === 1) {
+        res.writeHead(200, { 'Content-Length': payload.length });
+        res.write(payload.subarray(0, 4096));
+        hangingResponses.add(res);
+        return;
+      }
+      if (req.headers.range === 'bytes=4096-') {
+        hits['416-range'] = req.headers.range;
+        res.writeHead(416, { 'Content-Range': `bytes */${payload.length}` });
+        res.end();
+        return;
+      }
+      res.writeHead(200, { 'Content-Length': payload.length });
+      res.end(payload);
+      return;
+    }
+    if (req.url === '/unknown-size-resume') {
+      if (counts[req.url] === 1) {
+        // 探测请求不返回 206，让 downloadFile 保持“总大小未知”的状态
+        res.writeHead(200, { 'Content-Length': payload.length });
+        res.end(payload);
+        return;
+      }
+      if (counts[req.url] === 2) {
+        res.writeHead(200, { 'Content-Length': payload.length });
+        res.write(payload.subarray(0, 65536));
+        hangingResponses.add(res);
+        return;
+      }
+      hits['unknown-resume-range'] = req.headers.range || '';
+      if (req.headers.range === 'bytes=65536-') {
+        res.writeHead(206, { 'Content-Length': payload.length - 65536, 'Content-Range': `bytes 65536-${payload.length - 1}/${payload.length}`, 'Accept-Ranges': 'bytes' });
+        res.end(payload.subarray(65536));
+      } else {
+        res.writeHead(200, { 'Content-Length': payload.length });
+        res.end(payload);
+      }
+      return;
+    }
+    if (req.url === '/bad-content-range-once') {
+      if (counts[req.url] === 1) {
+        res.writeHead(200, { 'Content-Length': payload.length });
+        res.write(payload.subarray(0, 4096));
+        hangingResponses.add(res);
+        return;
+      }
+      if (counts[req.url] === 2) {
+        // 续传时错误地从 0 返回 206：客户端必须识别并拒绝追加，否则文件会损坏
+        res.writeHead(206, { 'Content-Length': payload.length, 'Content-Range': `bytes 0-${payload.length - 1}/${payload.length}`, 'Accept-Ranges': 'bytes' });
+        res.end(payload);
+        return;
+      }
+      if (req.headers.range === 'bytes=4096-') {
+        res.writeHead(206, { 'Content-Length': payload.length - 4096, 'Content-Range': `bytes 4096-${payload.length - 1}/${payload.length}`, 'Accept-Ranges': 'bytes' });
+        res.end(payload.subarray(4096));
+      } else {
+        res.writeHead(200, { 'Content-Length': payload.length });
+        res.end(payload);
+      }
       return;
     }
     if (req.url === '/stall-headers') {
@@ -243,6 +370,26 @@ async function main() {
     );
     ok('关闭看门狗时总超时兜底仍生效', !fs.existsSync(p6) && !fs.existsSync(p6 + '.tmp'));
 
+    // 6.5 单连接中途卡死重试：保留 .tmp 并在下一轮带 Range 从断点续传
+    const p65 = dest('retry-resume.bin');
+    const r65 = await net.downloadFile(`${base}/stall-body-resume-once`, p65, { sha1, size: payload.length, retries: 2, timeout: 60000 });
+    ok('单连接卡死重试时保留临时文件并从断点续传', fs.readFileSync(p65).equals(payload) && hits['retry-resume-range'] === 'bytes=65536-');
+
+    // 6.6 续传响应 Content-Range 起点错误：拒绝追加，保留已下前缀并继续重试
+    const p66 = dest('bad-content-range.bin');
+    const r66 = await net.downloadFile(`${base}/bad-content-range-once`, p66, { sha1, size: payload.length, retries: 3, timeout: 60000 });
+    ok('续传响应起点错误时拒绝追加并最终重新续传成功', fs.readFileSync(p66).equals(payload) && counts['/bad-content-range-once'] === 3);
+
+    // 6.7 未知总大小（如更新清单未提供 size）：中途卡死后同样保留 .tmp 并带 Range 续传
+    const p67 = dest('unknown-size-resume.bin');
+    const r67 = await net.downloadFile(`${base}/unknown-size-resume`, p67, { sha1, retries: 2, timeout: 60000 });
+    ok('总大小未知时单连接卡死重试也能从断点续传', fs.readFileSync(p67).equals(payload) && hits['unknown-resume-range'] === 'bytes=65536-');
+
+    // 6.8 续传返回 416（残片失效）：自动丢弃残片并从 0 重新下载
+    const p68 = dest('range-416.bin');
+    const r68 = await net.downloadFile(`${base}/range-416-once`, p68, { sha1, size: payload.length, retries: 2, timeout: 60000 });
+    ok('续传遇到 416 时丢弃失效残片并从头下载成功', fs.readFileSync(p68).equals(payload) && hits['416-range'] === 'bytes=4096-');
+
     // 7. 大文件分段下载正常路径
     const p7 = dest('seg-ok.bin');
     const r7 = await net.downloadFile(`${base}/seg-ok`, p7, { sha1: bigSha1, size: big.length, retries: 1, timeout: 60000 });
@@ -253,7 +400,8 @@ async function main() {
     const t8 = Date.now();
     const r8 = await net.downloadFile(`${base}/seg-fail-one`, p8, { sha1: bigSha1, size: big.length, retries: 1, timeout: 60000 });
     const dt8 = Date.now() - t8;
-    ok('分块持续失败时快速叫停其余分块并回退单连接成功', fs.readFileSync(p8).equals(big) && (hits['fail-full'] || 0) >= 1 && dt8 < 4500);
+    ok('分块持续失败时快速叫停其余分块并回退单连接成功', fs.readFileSync(p8).equals(big) && ((hits['fail-full'] || 0) >= 1 || hits['fail-resume-start'] === MB) && dt8 < 4500);
+    ok('回退单连接时复用已完成的第 0 个分块并从 1MB 偏移续传', hits['fail-resume-start'] === MB && (hits['fail-full'] || 0) === 0);
 
     // 9. 服务端中途对某个 Range 回 200：立即中止其余分块并回退单连接
     const p9 = dest('seg-range-broken.bin');
@@ -268,6 +416,11 @@ async function main() {
     const r10 = await net.downloadFile(`${base}/seg-stall-all`, p10, { sha1: bigSha1, size: big.length, retries: 1, timeout: 60000 });
     const dt10 = Date.now() - t10;
     ok('多个分块同时卡死时快速回退单连接成功', fs.readFileSync(p10).equals(big) && (hits['stall-full'] || 0) >= 1 && dt10 < 2500);
+
+    // 11. 续传时服务端忽略 Range 返回 200 整包：必须从头覆盖，不能把整包追加在旧前缀后面
+    const p11 = dest('seg-resume-ignored.bin');
+    const r11 = await net.downloadFile(`${base}/seg-resume-ignored`, p11, { sha1: bigSha1, size: big.length, retries: 1, timeout: 60000 });
+    ok('续传请求被服务端忽略 Range 时自动从头覆盖且校验一致', fs.readFileSync(p11).equals(big) && hits['ignored-resume-start'] === MB);
 
     console.log(`\n下载看门狗与分段回退测试：${pass}/${pass} 通过`);
   } finally {

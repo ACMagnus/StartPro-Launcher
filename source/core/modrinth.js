@@ -14,7 +14,7 @@ const { installFabric } = require('./fabric');
 const { installForge, installNeoForge } = require('./forge');
 
 const API = 'https://api.modrinth.com/v2';
-const UA = 'StartPro/1.5.4';
+const UA = 'StartPro/1.5.5';
 
 async function api(pathname) {
   const res = await fetch(`${API}${pathname}`, {
@@ -134,6 +134,14 @@ async function installRequiredDependencies(version, ctx) {
         await downloadFile(file.url, dest, {
           sha1: (file.hashes && file.hashes.sha1) || null,
           size: file.size,
+          onProgress: (current, total) => ctx.onProgress({
+            phase: 'dependency',
+            title: '安装 Mod 前置',
+            detail: `${depVersion.name || depVersion.version_number || '前置'} · ${file.filename}`,
+            current: Number(current) || 0,
+            total: Number(total) || file.size || 0,
+            unit: 'bytes',
+          }),
         });
       }
       installed.push({
@@ -180,6 +188,14 @@ async function installProject(opts) {
   await downloadFile(file.url, dest, {
     sha1: (file.hashes && file.hashes.sha1) || null,
     size: file.size,
+    onProgress: (current, total) => onProgress({
+      phase: 'download',
+      title: '下载文件',
+      detail: file.filename,
+      current: Number(current) || 0,
+      total: Number(total) || file.size || 0,
+      unit: 'bytes',
+    }),
   });
   onProgress({ phase: 'download', title: '下载完成', detail: file.filename, current: 1, total: 1 });
   let dependencies = [];

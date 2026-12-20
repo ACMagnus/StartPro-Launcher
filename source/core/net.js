@@ -9,7 +9,7 @@ const { Readable, Transform } = require('stream');
 const { pipeline } = require('stream/promises');
 const fsp = fs.promises;
 
-const UA = 'StartPro/1.5.4 (Electron)';
+const UA = 'StartPro/1.5.5 (Electron)';
 
 /* ---------- 任务取消：所有进行中的任务共用一组 AbortController ---------- */
 const cancelControllers = new Set();
@@ -177,6 +177,7 @@ async function downloadSegmented(url, dest, size, { timeout = 30 * 60 * 1000, on
   await fh.truncate(size);
 
   const segBytes = new Uint32Array(totalBlocks);
+  const blockDone = new Uint8Array(totalBlocks); // 已完整写好的分块；回退单连接时复用最前面的连续分块
   let nextBlock = 0;
   let rangeUnsupported = false;
   let segmentFailed = false; // 任一分块重试耗尽后立即叫停其余分块，尽快回退单连接，不白等整包下完
@@ -224,10 +225,14 @@ async function downloadSegmented(url, dest, size, { timeout = 30 * 60 * 1000, on
           signal,
         });
         if (res.status !== 206) {
+          const status = res.status;
           try {
             if (res.body) await res.body.cancel();
           } catch {}
-          throw new Error('RANGE_UNSUPPORTED');
+          // 只有 200（服务端忽略 Range 直接回整包）才代表不支持分段；
+          // 500/503/429 等临时错误交给分块重试，不要一遇到一次抖动就放弃全部分段。
+          if (status === 200) throw new Error('RANGE_UNSUPPORTED');
+          throw new Error(`HTTP ${status}`);
         }
         if (!res.body) throw new Error('EMPTY_BODY');
         idle.refresh();
@@ -246,6 +251,7 @@ async function downloadSegmented(url, dest, size, { timeout = 30 * 60 * 1000, on
         });
         await pipeline(Readable.fromWeb(res.body), counter, out);
         if (written !== expected) throw new Error('SEGMENT_SHORT');
+        blockDone[bi] = 1;
         // 该分块已恢复并下完，不再计入“卡死分块”
         stalledBlocks.delete(bi);
         blockStalls = 0;
@@ -304,7 +310,18 @@ async function downloadSegmented(url, dest, size, { timeout = 30 * 60 * 1000, on
   }
 
   if (failed) {
-    await fsp.unlink(tmp).catch(() => {});
+    // 复用已完成的连续前缀：只保留从文件开头起、已经完整写好的分块，
+    // 让 downloadOnce 从这里带 Range 续传，不再把已经下好的部分全部丢掉重下。
+    let prefixBlocks = 0;
+    while (prefixBlocks < totalBlocks && blockDone[prefixBlocks]) prefixBlocks++;
+    const prefixBytes = Math.min(size, prefixBlocks * block);
+    if (prefixBytes > 0) {
+      await fsp.truncate(tmp, prefixBytes).catch(() => {});
+      const st = await fsp.stat(tmp).catch(() => null);
+      if (!st || st.size !== prefixBytes) await fsp.unlink(tmp).catch(() => {});
+    } else {
+      await fsp.unlink(tmp).catch(() => {});
+    }
     throwIfCancelled();
     return downloadOnce(url, dest, { timeout, size, onProgress });
   }
@@ -346,8 +363,20 @@ async function downloadOnce(url, dest, { timeout = 30 * 60 * 1000, size = 0, onP
     armIdle();
     const res = await fetch(url, { headers, signal });
     armIdle();
+    // 旧残片的断点已失效（服务端返回 416 Range Not Satisfiable）：丢弃残片，立刻从 0 重新请求
+    if (start > 0 && res.status === 416) {
+      try { if (res.body) await res.body.cancel(); } catch {}
+      clearTimeout(idleTimer);
+      await fsp.unlink(tmp).catch(() => {});
+      return downloadOnce(url, dest, { timeout, size, onProgress, idleTimeout });
+    }
     // 服务器不支持 Range 时必须从头覆盖，不能接着旧 tmp 追加
     const append = start > 0 && res.status === 206;
+    if (append) {
+      const cr = res.headers.get('content-range') || '';
+      const m = /^bytes\s+(\d+)-/.exec(cr);
+      if (m && Number(m[1]) !== start) throw new Error(`续传起点不一致：期望 ${start}，服务端返回 ${m[1]}`);
+    }
     if (!res.ok && res.status !== 206) throw new Error(`HTTP ${res.status}`);
     let received = append ? start : 0;
     const declared = Number(res.headers.get('content-length') || 0);
@@ -418,6 +447,8 @@ async function downloadFile(url, dest, opts = {}) {
   // 每一轮按顺序把所有地址都试一遍，再进入下一轮退避重试，单个地址挂掉不会卡死整个下载。
   const candidates = [url, ...(fallbackUrls || [])].filter((u, i, a) => u && a.indexOf(u) === i);
   let lastErr;
+  const tmpPath = dest + '.tmp';
+  let lastExpectedSize = size || 0;
   for (let round = 0; round < Math.max(1, retries); round++) {
     for (const curUrl of candidates) {
       try {
@@ -434,7 +465,11 @@ async function downloadFile(url, dest, opts = {}) {
             if (!effectiveSize) effectiveSize = probe.total;
           }
         }
-        const canSegment = effectiveSize >= SEG_MIN && !isProxyUrl(curUrl);
+        lastExpectedSize = effectiveSize || lastExpectedSize;
+        // 上一次尝试留下了未下完的 .tmp：直接走单连接断点续传，不能让分段下载把已有进度清空重下
+        const stTmp = await fsp.stat(tmpPath).catch(() => null);
+        const hasPartial = !!(stTmp && stTmp.size > 0 && (!effectiveSize || stTmp.size < effectiveSize));
+        const canSegment = !hasPartial && effectiveSize >= SEG_MIN && !isProxyUrl(curUrl);
         const bytes = canSegment
           ? await downloadSegmented(targetUrl, dest, effectiveSize, { onProgress })
           : await downloadOnce(curUrl, dest, { size: effectiveSize, onProgress });
@@ -451,12 +486,17 @@ async function downloadFile(url, dest, opts = {}) {
       } catch (e) {
         if (isCancelled() || (e && (e.code === 'TASK_CANCELLED' || e.name === 'AbortError'))) {
           await fsp.unlink(dest).catch(() => {});
-          await fsp.unlink(dest + '.tmp').catch(() => {});
+          await fsp.unlink(tmpPath).catch(() => {});
           if (isCancelled()) throw cancelError();
         }
         lastErr = e;
         await fsp.unlink(dest).catch(() => {});
-        await fsp.unlink(dest + '.tmp').catch(() => {});
+        // 未下完的 .tmp 保留到下一轮断点续传（更新包这类清单里没有大小的下载也能续传）；
+        // 已知总大小时，完整但校验失败/大小异常的文件直接清掉；未知大小时完整残片若无法续传，
+        // 下一轮会收到 200 整包覆盖或 416 后清掉重来，最终仍以 SHA-256 校验为准。
+        const st = await fsp.stat(tmpPath).catch(() => null);
+        const resumable = st && st.size > 0 && (!lastExpectedSize || st.size < lastExpectedSize);
+        if (!resumable) await fsp.unlink(tmpPath).catch(() => {});
       }
     }
     if (round < retries - 1) await sleep(400 * (round + 1));

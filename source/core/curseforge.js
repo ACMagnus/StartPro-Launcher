@@ -21,7 +21,7 @@ const MIRROR_API = 'https://mod.mcimirror.top/curseforge/v1';
 const GAME_ID = 432;
 const CLASS_ID = { mod: 6, modpack: 4471, resourcepack: 12 };
 const LOADER_ID = { forge: 1, fabric: 4, quilt: 5, neoforge: 6 };
-const UA = 'StartPro/1.5.4';
+const UA = 'StartPro/1.5.5';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function normalizeKey(key) {
@@ -230,7 +230,7 @@ function safeJoin(root, rel) {
   return dest;
 }
 
-async function downloadCfFile(file, destDir) {
+async function downloadCfFile(file, destDir, onProgress = null) {
   const dest = safeJoin(destDir, path.basename(file.fileName || `curseforge-${file.id}.jar`));
   const primary = fileUrl(file);
   const candidates = [primary];
@@ -239,7 +239,20 @@ async function downloadCfFile(file, destDir) {
   let lastErr;
   for (const url of candidates) {
     try {
-      await downloadFile(url, dest, { sha1: sha1Of(file), size: file.fileLength || 0 });
+      await downloadFile(url, dest, {
+        sha1: sha1Of(file),
+        size: file.fileLength || 0,
+        onProgress: onProgress
+          ? (current, total) => onProgress({
+              phase: 'download',
+              title: '下载 CurseForge 文件',
+              detail: file.fileName || `curseforge-${file.id}.jar`,
+              current: Number(current) || 0,
+              total: Number(total) || file.fileLength || 0,
+              unit: 'bytes',
+            })
+          : null,
+      });
       return dest;
     } catch (e) {
       lastErr = e;
@@ -286,7 +299,7 @@ async function installProject(opts) {
   await fs.promises.mkdir(destDir, { recursive: true });
 
   onProgress({ phase: 'download', title: '下载 CurseForge 文件', detail: file.fileName || title, current: 0, total: 1 });
-  await downloadCfFile(file, destDir);
+  await downloadCfFile(file, destDir, onProgress);
   onProgress({ phase: 'download', title: '下载 CurseForge 文件', detail: file.fileName || title, current: 1, total: 1 });
 
   const deps = kind === 'mod' ? await installDependencies(file, destDir, key, { onLog }, 0, new Set(), gameVersion, loader) : [];

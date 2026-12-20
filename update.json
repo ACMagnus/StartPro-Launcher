@@ -1,7 +1,7 @@
 {
-  "version": "1.5.4",
-  "notes": "分段卡死回退更快：同一分块连续两次或两个不同分块 15 秒无数据时，立即叫停所有分块并回退单连接，不再等每个分块各重试 4 轮；偶发卡顿重试成功会清除标记，慢速但持续有数据不会误判。下载离线测试扩充到 11 项。",
-  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.4/StartPro-Launcher-1.5.4.zip",
-  "sha256": "104c53cd1e28845e5bb6385917c3cf981438fa1aab14cc2fec7117d7ba20c4e0",
-  "publishedAt": "2026-12-20"
+  "version": "1.5.5",
+  "notes": "断点续传与分段前缀复用：分段下载失败回退单连接时复用从文件头起已完整写好的连续分块；单连接重试（含更新包这类总大小未知的下载）保留 .tmp 并带 Range 续传，校验 Content-Range 起点、忽略 Range 自动覆盖、416 自动丢弃残片重下；分块遇 500/503/429 按单块重试。任务浮窗字节进度改为 MB/GB 并显示速度与剩余时间。下载离线测试 17 项、界面冒烟 23 步。",
+  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.5/StartPro-Launcher-1.5.5.zip",
+  "sha256": "8dbbe92a1c81bae3fc50c70cc5f88e69aae88e42ab87a1fbcc70c22d01f1bb62",
+  "publishedAt": "2026-12-21"
 }

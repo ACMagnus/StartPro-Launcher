@@ -3218,7 +3218,7 @@ body:has(.launch-power) .web-note{display:none}
       <div class="brand">
         <span class="brand-mark">SPL</span>
         <span class="brand-logo">StartPro</span>
-        <span class="brand-ver" id="brandVer">1.5.4</span><span class="web-tag">WEB</span>
+        <span class="brand-ver" id="brandVer">1.5.5</span><span class="web-tag">WEB</span>
       </div>
       <div class="vdtb" id="vdBar" hidden>
         <button class="vd-back" id="vdBack" title="返回">
@@ -4657,16 +4657,56 @@ window.Icons = (() => {
 
   /* ------------------------------ 任务浮窗 ------------------------------ */
   const panel = () => PCL.$('#taskPanel');
+  let tpLast = { taskId: '', at: 0, current: 0, speed: 0 };
+  const fmtBytes = (n) => {
+    const v = Math.max(0, Number(n) || 0);
+    if (v >= 1073741824) return `${(v / 1073741824).toFixed(2)} GB`;
+    if (v >= 1048576) return `${(v / 1048576).toFixed(1)} MB`;
+    if (v >= 1024) return `${Math.round(v / 1024)} KB`;
+    return `${Math.round(v)} B`;
+  };
+  const fmtEta = (sec) => {
+    const x = Math.max(1, Math.ceil(sec));
+    if (x >= 3600) return `${Math.floor(x / 3600)} 时 ${Math.floor((x % 3600) / 60)} 分`;
+    if (x >= 60) return `${Math.floor(x / 60)} 分 ${x % 60} 秒`;
+    return `${x} 秒`;
+  };
   PCL.showTask = (p) => {
     const el = panel();
     el.classList.add('on');
+    const bytesMode = p.unit === 'bytes';
+    const total = Math.max(0, Number(p.total) || 0);
+    const current = Math.max(0, Number(p.current) || 0);
+    const now = Date.now();
+    // 字节级进度（Star Moon / Java 等）显示 MB/GB 与实时速度，不再把原始字节数直接甩给用户
+    let speedText = '';
+    let etaText = '';
+    if (bytesMode) {
+      const same = tpLast.taskId === (p.taskId || '');
+      const dt = (now - tpLast.at) / 1000;
+      if (same && dt >= 0.15 && current >= tpLast.current) {
+        const inst = (current - tpLast.current) / dt;
+        tpLast.speed = tpLast.speed ? tpLast.speed * 0.5 + inst * 0.5 : inst;
+        tpLast.at = now;
+        tpLast.current = current;
+      } else if (!same) {
+        tpLast = { taskId: p.taskId || '', at: now, current, speed: 0 };
+      }
+      if (tpLast.taskId !== (p.taskId || '')) tpLast = { taskId: p.taskId || '', at: now, current, speed: 0 };
+      if (tpLast.speed > 0 && !/MB\/s/i.test(String(p.detail || ''))) speedText = ` · ${(tpLast.speed / 1048576).toFixed(1)} MB/s`;
+      if (tpLast.speed > 0 && total > current) etaText = ` · 剩余 ${fmtEta((total - current) / tpLast.speed)}`;
+    } else {
+      tpLast = { taskId: p.taskId || '', at: now, current: 0, speed: 0 };
+    }
     PCL.$('#tpTitle').textContent = p.title || '正在处理';
-    PCL.$('#tpDetail').textContent = p.detail || '';
-    const pct = p.total ? Math.min(100, Math.round((p.current / p.total) * 100)) : 0;
-    PCL.$('#tpPercent').textContent = p.total ? `${pct}%` : '';
-    PCL.$('#tpCount').textContent = p.total ? `${p.current}/${p.total}` : '';
+    PCL.$('#tpDetail').textContent = `${p.detail || ''}${speedText}${etaText}`;
+    const pct = total ? Math.min(100, Math.round((current / total) * 100)) : 0;
+    PCL.$('#tpPercent').textContent = total ? `${pct}%` : '';
+    PCL.$('#tpCount').textContent = total
+      ? (bytesMode ? `${fmtBytes(current)} / ${fmtBytes(total)}` : `${current}/${total}`)
+      : '';
     const bar = PCL.$('#tpBar');
-    bar.classList.toggle('indeterminate', !p.total);
+    bar.classList.toggle('indeterminate', !total);
     bar.firstElementChild.style.width = `${pct}%`;
     el.dataset.taskId = p.taskId || '';
     const cancelBtn = PCL.$('#tpCancel');
@@ -5260,7 +5300,7 @@ window.Icons = (() => {
 
   const isFool = (id) => FOOL_IDS.has(id) || /craftmine|potato|oneblock|shareware|infinite|∞/i.test(String(id || ''));
 
-  /** 1.0 ~ 1.5.4 归入远古版，和 PCL2 的“不常用版本”观感一致 */
+  /** 1.0 ~ 1.5.5 归入远古版，和 PCL2 的“不常用版本”观感一致 */
   function isOldRelease(id) {
     const m = /^1\.(\d+)(?:\.|$)/.exec(String(id || ''));
     return !!m && Number(m[1]) <= 5;

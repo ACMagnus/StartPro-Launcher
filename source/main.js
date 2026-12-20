@@ -715,7 +715,7 @@ function registerIpc() {
     if (!acc || acc.type !== 'msa' || !acc.accessToken) return { ok: false };
     try {
       const res = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.4' },
+        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.5' },
         signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) return { ok: false };
@@ -1116,6 +1116,7 @@ function registerIpc() {
               }`,
               current: got,
               total: total || got,
+              unit: 'bytes',
             });
           }
         },
@@ -1305,6 +1306,7 @@ function registerIpc() {
                 detail: `${(got / 1048576).toFixed(0)} / ${(total / 1048576).toFixed(0)} MB`,
                 current: got,
                 total: total || got,
+                unit: 'bytes',
               });
               const pct = total ? 40 + Math.min(15, Math.round((got / total) * 15)) : 46;
               if (pct !== javaPct) {
@@ -1483,27 +1485,6 @@ function registerIpc() {
       const msg = String((err && err.message) || err);
       task.done({ success: false, error: msg });
       return { ok: false, error: msg };
-    }
-  });
-  ipcMain.handle('modrinth:installPack', async (e, filePath) => {
-    const task = makeTask('modpack', '安装整合包');
-    try {
-      const javaPath = await pickJava();
-      const r = await modrinth.installModpack({
-        filePath,
-        gameDir: config.get('gameDir'),
-        mirror: config.get('mirror'),
-        javaPath,
-        manifest: manifestCache ? manifestCache.data : undefined,
-        onProgress: task.onProgress,
-        onLog: task.log,
-      });
-      markPackIsolated(r.id);
-      task.done({ success: true, id: r.id });
-      return { ok: true, id: r.id };
-    } catch (err) {
-      task.done({ success: false, error: String(err.message || err) });
-      return { ok: false, error: String(err.message || err) };
     }
   });
   ipcMain.handle('modrinth:installPackProject', async (e, payload) => {

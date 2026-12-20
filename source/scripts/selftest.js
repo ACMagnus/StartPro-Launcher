@@ -115,14 +115,20 @@ const log = (...a) => console.log(...a);
     const fakeJava = path.join(os.tmpdir(), 'pcl2-fake-java.sh');
     fs.writeFileSync(
       fakeJava,
-      '#!/bin/sh\necho "[FAKE-JAVA] args=$# first=$1 last=$#"\necho "[FAKE-JAVA] mainClass=${@: -1}"\nexit 0\n',
+      '#!/bin/sh\n' +
+      'last=""\n' +
+      'for a in "$@"; do last="$a"; done\n' +
+      'echo "[FAKE-JAVA] args=$# first=$1 last=$last"\n' +
+      'echo "[FAKE-JAVA] mainClass=$last"\n' +
+      'exit 0\n',
       { mode: 0o755 }
     );
     const r = launch.launchGame(
       { versionId, gameDir, isolation: true, account: acc, javaPath: fakeJava, maxMemory: 1024 },
       { onLog: (line) => log('      launch> ' + line) }
     );
-    await new Promise((resolve) => r.proc.on('close', resolve));
+    const fakeCode = await new Promise((resolve) => r.proc.on('close', resolve));
+    if (fakeCode !== 0) throw new Error(`假 Java 进程退出码 ${fakeCode}`);
     log(`[7/7] 启动链路 OK：日志已写入 ${r.logFile}`);
   } catch (e) {
     log(`[7/7] 启动链路失败：${e.message}`);
