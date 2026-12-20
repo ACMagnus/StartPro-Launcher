@@ -3,6 +3,10 @@
  * 配置与路径管理
  * - 在 Electron 中：数据目录 = <userData>
  * - 在纯 Node（自检脚本）中：数据目录 = ~/.pcl2
+ *
+ * 配置写入采用「临时文件 + fsync + 原子替换」，并在每次保存时保留上一份有效配置作为
+ * config.json.bak；主配置损坏（断电/磁盘异常/手工编辑出错）时自动从备份恢复并保留损坏文件，
+ * 不再静默落回默认配置导致账号与设置全部丢失。
  */
 const fs = require('fs');
 const os = require('os');
@@ -71,47 +75,163 @@ const MIRROR_HOSTS = {
   },
 };
 
+function freshDefaults() {
+  // 深拷贝默认值：数组/对象不能与 DEFAULTS 共用引用，否则配置修改会污染后续新建的 Config 实例
+  return JSON.parse(JSON.stringify(DEFAULTS));
+}
+
+function isPlainConfigObject(v) {
+  return !!v && typeof v === 'object' && !Array.isArray(v);
+}
+
 class Config {
   constructor(rootDir) {
     this.root = rootDir || process.env.PCL2_ROOT || path.join(os.homedir(), '.pcl2');
     this.file = path.join(this.root, 'config.json');
-    this.isNew = !fs.existsSync(this.file);
-    this.data = { ...DEFAULTS };
+    this.backupFile = this.file + '.bak';
+    this.corruptFile = this.file + '.corrupt';
+    this.isNew = !fs.existsSync(this.file) && !fs.existsSync(this.backupFile);
+    this.data = this.normalize({});
+    this.loadedFromBackup = false; // 主配置损坏但已从 .bak 恢复
+    this.loadError = ''; // 主配置读取/解析失败且没有可恢复备份时的说明
+    this.lastGoodRaw = '';
+    this.lastSaveError = '';
+    this.lastBackupError = '';
+    this.tmpSeq = 0;
     this.load();
   }
 
-  load() {
-    try {
-      const raw = fs.readFileSync(this.file, 'utf8');
-      const parsed = JSON.parse(raw);
-      this.data = { ...DEFAULTS, ...parsed };
-      if (['PCL2', 'Pro Start', 'PS', 'PCL2 启动器'].includes(this.data.customInfo)) this.data.customInfo = 'StartPro';
-      if (!Array.isArray(this.data.accounts)) this.data.accounts = [];
-      if (!Array.isArray(this.data.versionList)) this.data.versionList = [];
-      if (!Array.isArray(this.data.gameFolders)) this.data.gameFolders = [];
-      if (!Array.isArray(this.data.starredVersions)) this.data.starredVersions = [];
-      if (this.data.gameDir && !this.data.gameFolders.includes(this.data.gameDir)) {
-        this.data.gameFolders.unshift(this.data.gameDir);
-      }
-    } catch (e) {
-      this.data.accounts = this.data.accounts || [];
-      this.data.versionList = this.data.versionList || [];
-      this.data.gameFolders = this.data.gameFolders || [];
-      this.data.starredVersions = this.data.starredVersions || [];
-      if (this.data.gameDir && !this.data.gameFolders.includes(this.data.gameDir)) {
-        this.data.gameFolders.unshift(this.data.gameDir);
-      }
+  normalize(parsed) {
+    const out = { ...freshDefaults(), ...(isPlainConfigObject(parsed) ? parsed : {}) };
+    if (['PCL2', 'Pro Start', 'PS', 'PCL2 启动器'].includes(out.customInfo)) out.customInfo = 'StartPro';
+    if (!Array.isArray(out.accounts)) out.accounts = [];
+    if (!Array.isArray(out.versionList)) out.versionList = [];
+    if (!Array.isArray(out.gameFolders)) out.gameFolders = [];
+    if (!Array.isArray(out.starredVersions)) out.starredVersions = [];
+    if (!isPlainConfigObject(out.versionSettings)) out.versionSettings = {};
+    if (out.gameDir && !out.gameFolders.includes(out.gameDir)) {
+      out.gameFolders.unshift(out.gameDir);
     }
+    return out;
+  }
+
+  writeAtomic(file, body) {
+    const tmp = `${file}.${process.pid}.${++this.tmpSeq}.tmp`;
+    let fd = null;
+    try {
+      fd = fs.openSync(tmp, 'w', 0o600);
+      fs.writeFileSync(fd, body, 'utf8');
+      fs.fsyncSync(fd);
+      fs.closeSync(fd);
+      fd = null;
+      fs.renameSync(tmp, file);
+      // 尽量把目录项也落盘；Windows 不支持打开目录 fsync，失败忽略
+      try {
+        const dfd = fs.openSync(path.dirname(file), 'r');
+        try { fs.fsyncSync(dfd); } catch {}
+        fs.closeSync(dfd);
+      } catch {}
+    } catch (e) {
+      if (fd !== null) {
+        try { fs.closeSync(fd); } catch {}
+      }
+      try { fs.unlinkSync(tmp); } catch {}
+      throw e;
+    }
+  }
+
+  preserveCorrupt(raw) {
+    try {
+      fs.mkdirSync(this.root, { recursive: true });
+      this.writeAtomic(this.corruptFile, raw);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  load() {
+    let mainRaw = null;
+    let mainReadErr = null;
+    try {
+      mainRaw = fs.readFileSync(this.file, 'utf8');
+    } catch (e) {
+      if (e.code !== 'ENOENT') mainReadErr = e;
+    }
+    if (mainRaw !== null) {
+      try {
+        const parsed = JSON.parse(mainRaw);
+        if (!isPlainConfigObject(parsed)) throw new Error('配置根节点不是对象');
+        this.data = this.normalize(parsed);
+        this.lastGoodRaw = mainRaw;
+        this.loadedFromBackup = false;
+        this.loadError = '';
+        return this.data;
+      } catch (e) {
+        this.loadError = `配置解析失败：${e.message || e}`;
+        this.preserveCorrupt(mainRaw);
+      }
+    } else if (mainReadErr) {
+      this.loadError = `配置读取失败：${mainReadErr.message || mainReadErr}`;
+    }
+
+    let backupRaw = null;
+    try {
+      backupRaw = fs.readFileSync(this.backupFile, 'utf8');
+      const parsed = JSON.parse(backupRaw);
+      if (!isPlainConfigObject(parsed)) throw new Error('备份配置根节点不是对象');
+      this.data = this.normalize(parsed);
+      this.loadedFromBackup = true;
+      this.lastGoodRaw = backupRaw;
+      // 立即把备份恢复回主配置，避免下次启动再次走恢复流程
+      try {
+        this.writeAtomic(this.file, backupRaw);
+        this.loadError = '';
+      } catch (e) {
+        // 主配置暂时写不回去也不影响本次运行，保留提示；下次保存会再次尝试原子写入
+        this.lastSaveError = String(e.message || e);
+      }
+      return this.data;
+    } catch (e) {
+      if (mainReadErr && !this.loadError) this.loadError = `配置读取失败：${mainReadErr.message || mainReadErr}`;
+      // 主配置损坏且备份也损坏/不存在：使用默认配置，但保留 loadError 供界面提示
+    }
+    this.data = this.normalize({});
     return this.data;
   }
 
   save() {
+    this.lastSaveError = '';
+    this.lastBackupError = '';
     try {
       fs.mkdirSync(this.root, { recursive: true });
-      fs.writeFileSync(this.file, JSON.stringify(this.data, null, 2), 'utf8');
+      const body = JSON.stringify(this.data, null, 2);
+      const previousGood = this.lastGoodRaw;
+      this.writeAtomic(this.file, body);
+      // 备份始终保存上一份有效配置；首次保存则同步写入当前配置，保证任何时候都有可恢复副本
+      const backupBody = previousGood || body;
+      try {
+        this.writeAtomic(this.backupFile, backupBody);
+      } catch (e) {
+        this.lastBackupError = String(e.message || e);
+      }
+      this.lastGoodRaw = body;
+      return true;
     } catch (e) {
-      /* 只读环境忽略 */
+      this.lastSaveError = String(e.message || e);
+      return false;
     }
+  }
+
+  /** 启动时供界面展示的配置恢复/损坏提示；正常为空字符串 */
+  recoveryNotice() {
+    if (this.loadedFromBackup) {
+      return '配置文件曾损坏，已自动从上次备份恢复（损坏文件另存为 config.json.corrupt）。';
+    }
+    if (this.loadError) {
+      return `配置文件无法读取（${this.loadError}），本次已使用默认设置，原文件已另存为 config.json.corrupt。`;
+    }
+    return '';
   }
 
   get(key) {
@@ -121,6 +241,10 @@ class Config {
   set(patch) {
     if (patch && typeof patch === 'object') {
       Object.assign(this.data, patch);
+      // 保持「当前游戏目录一定在文件夹列表中」的不变量，避免切换目录后左侧列表缺少当前目录
+      if (this.data.gameDir && Array.isArray(this.data.gameFolders) && !this.data.gameFolders.includes(this.data.gameDir)) {
+        this.data.gameFolders.unshift(this.data.gameDir);
+      }
       this.save();
     }
     return this.data;

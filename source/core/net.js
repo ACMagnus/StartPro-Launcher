@@ -9,7 +9,7 @@ const { Readable, Transform } = require('stream');
 const { pipeline } = require('stream/promises');
 const fsp = fs.promises;
 
-const UA = 'StartPro/1.5.8 (Electron)';
+const UA = 'StartPro/1.5.9 (Electron)';
 
 /* ---------- 任务取消：所有进行中的任务共用一组 AbortController ---------- */
 const cancelControllers = new Set();
@@ -446,7 +446,9 @@ async function downloadOnce(url, dest, { timeout = 30 * 60 * 1000, size = 0, onP
   try {
     start = (await fsp.stat(tmp)).size;
   } catch {}
-  const headers = { 'User-Agent': UA };
+  // 强制不压缩传输：部分 CDN 会对 jar/zip 启用 gzip，fetch 自动解压后 content-length 会与真实字节数不一致，
+  // 进度、断点偏移与校验都会出错；identity 保证落盘字节与源文件完全一致。
+  const headers = { 'User-Agent': UA, 'Accept-Encoding': 'identity' };
   if (start > 0) headers.Range = `bytes=${start}-`;
   // 看门狗：连接建立、等响应头或流式读取阶段只要超过 idleTimeout 没有任何新字节，
   // 就主动中断这条连接，让 downloadFile 立刻切换备用源 / 重试，而不是死等 30 分钟总超时。
@@ -532,24 +534,47 @@ async function downloadOnce(url, dest, { timeout = 30 * 60 * 1000, size = 0, onP
 async function downloadFileImpl(url, dest, opts = {}) {
   const { sha1 = null, sha256 = null, size = 0, retries = 3, onProgress = null, fallbackUrls = [], timeout, idleTimeout } = opts;
   throwIfCancelled();
+  const tmpPath = dest + '.tmp';
+  const dropStaleTmp = async () => {
+    await fsp.unlink(tmpPath).catch(() => {});
+    await removeSegmentMeta(tmpPath);
+  };
   if (await exists(dest)) {
-    if (sha256) {
-      const h = await sha256File(dest);
-      if (h === sha256) return { cached: true, bytes: size };
-    } else if (sha1) {
-      const h = await sha1File(dest);
-      if (h === sha1) return { cached: true, bytes: size };
-    } else {
+    let cached = false;
+    if (sha256) cached = (await sha256File(dest)) === sha256;
+    else if (sha1) cached = (await sha1File(dest)) === sha1;
+    else {
       const st = await fsp.stat(dest).catch(() => null);
-      if (!size || (st && st.size === size)) return { cached: true, bytes: size };
+      cached = !size || (!!st && st.size === size);
+    }
+    if (cached) {
+      // 目标文件已完整且校验通过，顺带清掉上次异常退出遗留的 .tmp/.tmp.json
+      await dropStaleTmp();
+      return { cached: true, bytes: size };
     }
     await fsp.unlink(dest).catch(() => {});
+  }
+  // 上次进程在改名落盘前被杀（.tmp 已是完整文件但没有分段元数据）：先做校验，
+  // 通过就直接改名复用，避免重建几百 MB 的更新包/客户端；校验不通过的完整残片再丢弃。
+  if (!fs.existsSync(segMetaPath(tmpPath))) {
+    const stTmp0 = await fsp.stat(tmpPath).catch(() => null);
+    if (stTmp0 && stTmp0.size > 0 && (!size || stTmp0.size === size)) {
+      let reusable = false;
+      if (sha256) reusable = (await sha256File(tmpPath)) === sha256;
+      else if (sha1) reusable = (await sha1File(tmpPath)) === sha1;
+      else reusable = !!size;
+      if (reusable) {
+        await fsp.rename(tmpPath, dest);
+        if (onProgress) onProgress(stTmp0.size, stTmp0.size);
+        return { cached: false, bytes: stTmp0.size, resumed: true };
+      }
+      if (size && stTmp0.size === size) await fsp.unlink(tmpPath).catch(() => {});
+    }
   }
   // 主地址 + 备用地址（例如 BMCLAPI 跳转到失效节点时自动切回官方源）。
   // 每一轮按顺序把所有地址都试一遍，再进入下一轮退避重试，单个地址挂掉不会卡死整个下载。
   const candidates = [url, ...(fallbackUrls || [])].filter((u, i, a) => u && a.indexOf(u) === i);
   let lastErr;
-  const tmpPath = dest + '.tmp';
   let lastExpectedSize = size || 0;
   for (let round = 0; round < Math.max(1, retries); round++) {
     for (const curUrl of candidates) {

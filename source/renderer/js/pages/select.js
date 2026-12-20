@@ -15,7 +15,7 @@
 
   const isFool = (id) => FOOL_IDS.has(id) || /craftmine|potato|oneblock|shareware|infinite|∞/i.test(String(id || ''));
 
-  /** 1.0 ~ 1.5.8 归入远古版，和 PCL2 的“不常用版本”观感一致 */
+  /** 1.0 ~ 1.5.9 归入远古版，和 PCL2 的“不常用版本”观感一致 */
   function isOldRelease(id) {
     const m = /^1\.(\d+)(?:\.|$)/.exec(String(id || ''));
     return !!m && Number(m[1]) <= 5;

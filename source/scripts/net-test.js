@@ -228,6 +228,17 @@ async function main() {
       slowRange(req, res, s, e);
       return;
     }
+    if (req.url === '/need-identity') {
+      if ((req.headers['accept-encoding'] || '').trim().toLowerCase() !== 'identity') {
+        hits['identity-bad'] = (hits['identity-bad'] || 0) + 1;
+        res.writeHead(415);
+        res.end('identity required');
+        return;
+      }
+      res.writeHead(200, { 'Content-Length': payload.length, 'Content-Type': 'application/octet-stream' });
+      res.end(payload);
+      return;
+    }
     if (req.url === '/ok') {
       res.writeHead(200, { 'Content-Length': payload.length, 'Content-Type': 'application/octet-stream' });
       res.end(payload);
@@ -371,6 +382,47 @@ async function main() {
     const hitsAfterFirst = counts['/ok'];
     const r2 = await net.downloadFile(`${base}/ok`, p1, { sha1, sha256, size: payload.length, retries: 1 });
     ok('已有且校验一致的文件直接命中缓存', r2.cached && counts['/ok'] === hitsAfterFirst);
+
+    // 1.5 单连接下载必须要求不压缩传输：部分 CDN 的 gzip 解压会打乱 content-length、进度与断点偏移
+    const p1e = dest('identity.bin');
+    counts['/need-identity'] = 0;
+    hits['identity-bad'] = 0;
+    const r1e = await net.downloadFile(`${base}/need-identity`, p1e, { sha1, size: payload.length, retries: 1 });
+    ok('单连接下载发送 Accept-Encoding: identity 避免压缩传输',
+      fs.readFileSync(p1e).equals(payload) && r1e.bytes === payload.length && counts['/need-identity'] === 1 && hits['identity-bad'] === 0);
+
+    // 1.6 改名落盘前被强杀留下的完整 .tmp：校验通过直接复用；校验失败才重新下载
+    const p1f = dest('full-tmp-known.bin');
+    fs.writeFileSync(p1f + '.tmp', payload);
+    counts['/ok'] = 0;
+    const r1f = await net.downloadFile(`${base}/ok`, p1f, { sha1, sha256, size: payload.length, retries: 1 });
+    ok('已知大小的完整 .tmp 校验通过后直接改名复用，不再重下',
+      r1f.resumed === true && r1f.bytes === payload.length && counts['/ok'] === 0
+        && fs.readFileSync(p1f).equals(payload) && !fs.existsSync(p1f + '.tmp'));
+
+    const p1u = dest('full-tmp-unknown.bin');
+    fs.writeFileSync(p1u + '.tmp', payload);
+    counts['/ok'] = 0;
+    const r1u = await net.downloadFile(`${base}/ok`, p1u, { sha256, retries: 1 });
+    ok('未知大小的完整 .tmp 通过 SHA-256 校验后也能直接复用',
+      r1u.resumed === true && r1u.bytes === payload.length && counts['/ok'] === 0
+        && fs.readFileSync(p1u).equals(payload) && !fs.existsSync(p1u + '.tmp'));
+
+    const p1w = dest('stale-full-tmp.bin');
+    fs.writeFileSync(p1w + '.tmp', Buffer.alloc(payload.length, 9));
+    counts['/ok'] = 0;
+    const r1w = await net.downloadFile(`${base}/ok`, p1w, { sha1, sha256, size: payload.length, retries: 1 });
+    ok('完整 .tmp 校验失败时丢弃并重新下载',
+      !r1w.resumed && counts['/ok'] === 1 && fs.readFileSync(p1w).equals(payload) && !fs.existsSync(p1w + '.tmp'));
+
+    const p1c = dest('cached-clean.bin');
+    fs.writeFileSync(p1c, payload);
+    fs.writeFileSync(p1c + '.tmp', 'garbage');
+    fs.writeFileSync(p1c + '.tmp.json', '{}');
+    counts['/ok'] = 0;
+    const r1c = await net.downloadFile(`${base}/ok`, p1c, { sha1, size: payload.length, retries: 1 });
+    ok('命中完整目标文件时清理遗留的 .tmp / .tmp.json',
+      r1c.cached === true && counts['/ok'] === 0 && !fs.existsSync(p1c + '.tmp') && !fs.existsSync(p1c + '.tmp.json'));
 
     // 2. 响应体发到一半卡死：看门狗中断后自动重试成功
     const p2 = dest('stall-body.bin');

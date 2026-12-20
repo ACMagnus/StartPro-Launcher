@@ -4,7 +4,12 @@
  * 运行：node scripts/updater-test.js
  */
 const http = require('http');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const crypto = require('crypto');
 const assert = require('assert');
+const AdmZip = require('adm-zip');
 const updater = require('../core/updater');
 
 const manifest = {
@@ -18,6 +23,76 @@ async function main() {
   const counts = {};
   let flakyLeft = 2;
   let slowLeft = 1;
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'spl-updater-test-'));
+  const makeZip = (file, entries) => {
+    const zip = new AdmZip();
+    for (const [name, body] of entries) zip.addFile(name, Buffer.from(body));
+    zip.writeZip(file);
+    const buf = fs.readFileSync(file);
+    return { buf, sha: crypto.createHash('sha256').update(buf).digest('hex') };
+  };
+  const goodPkg = makeZip(path.join(tmpRoot, 'good.zip'), [
+    ['StartPro Launcher.exe', 'exe'],
+    ['resources/app.asar', 'asar'],
+    ['start.bat', 'bat'],
+  ]);
+  // AdmZip.addFile 会自动清洗 ../，这里手写最小 store zip 才能构造真实的路径穿越包
+  const crcTable = (() => {
+    const t = [];
+    for (let n = 0; n < 256; n++) {
+      let c = n;
+      for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+      t[n] = c >>> 0;
+    }
+    return t;
+  })();
+  const rawZip = (file, entries) => {
+    const locals = [];
+    const centrals = [];
+    let offset = 0;
+    for (const [name0, body] of entries) {
+      const name = Buffer.from(name0, 'utf8');
+      const data = Buffer.from(body);
+      let crc = 0xffffffff;
+      for (const b of data) crc = crcTable[(crc ^ b) & 0xff] ^ (crc >>> 8);
+      crc = (crc ^ 0xffffffff) >>> 0;
+      const local = Buffer.alloc(30);
+      local.writeUInt32LE(0x04034b50, 0);
+      local.writeUInt16LE(20, 4);
+      local.writeUInt32LE(crc, 14);
+      local.writeUInt32LE(data.length, 18);
+      local.writeUInt32LE(data.length, 22);
+      local.writeUInt16LE(name.length, 26);
+      offset += local.length + name.length + data.length;
+      locals.push(local, name, data);
+      const central = Buffer.alloc(46);
+      central.writeUInt32LE(0x02014b50, 0);
+      central.writeUInt16LE(20, 6);
+      central.writeUInt32LE(crc, 16);
+      central.writeUInt32LE(data.length, 20);
+      central.writeUInt32LE(data.length, 24);
+      central.writeUInt16LE(name.length, 28);
+      central.writeUInt32LE((0o100644 << 16) >>> 0, 38);
+      central.writeUInt32LE(offset - local.length - name.length - data.length, 42);
+      centrals.push(central, name);
+    }
+    const cd = Buffer.concat(centrals);
+    const eocd = Buffer.alloc(22);
+    eocd.writeUInt32LE(0x06054b50, 0);
+    eocd.writeUInt16LE(entries.length, 8);
+    eocd.writeUInt16LE(entries.length, 10);
+    eocd.writeUInt32LE(cd.length, 12);
+    eocd.writeUInt32LE(offset, 16);
+    const buf = Buffer.concat([...locals, cd, eocd]);
+    fs.writeFileSync(file, buf);
+    return { buf, sha: crypto.createHash('sha256').update(buf).digest('hex') };
+  };
+  const badPkg = rawZip(path.join(tmpRoot, 'bad.zip'), [
+    ['../evil.txt', 'evil'],
+    ['StartPro Launcher.exe', 'exe'],
+    ['resources/app.asar', 'asar'],
+    ['start.bat', 'bat'],
+  ]);
   const server = http.createServer((req, res) => {
     counts[req.url] = (counts[req.url] || 0) + 1;
     const json = (code, obj) => {
@@ -25,6 +100,16 @@ async function main() {
       res.end(typeof obj === 'string' ? obj : JSON.stringify(obj));
     };
     if (req.url === '/ok') return json(200, manifest);
+    if (req.url === '/pkg-ok.zip') {
+      res.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Length': goodPkg.buf.length });
+      res.end(goodPkg.buf);
+      return;
+    }
+    if (req.url === '/pkg-bad.zip') {
+      res.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Length': badPkg.buf.length });
+      res.end(badPkg.buf);
+      return;
+    }
     if (req.url === '/flaky') return flakyLeft-- > 0 ? json(503, { error: 'busy' }) : json(200, manifest);
     if (req.url === '/always503') return json(503, { error: 'busy' });
     if (req.url === '/invalid') return json(200, { notes: 'missing version' });
@@ -89,11 +174,37 @@ async function main() {
     );
     ok('非法 JSON 清单被拒绝并报错', true);
 
+    // 6.5 更新包解压：正常包可暂存；含 ../ 路径穿越的包即使 SHA-256 匹配也必须在解压前拒绝
+    const stageGood = path.join(tmpRoot, 'stage-good');
+    const goodInfo = { version: '9.9.9', url: `${base}/pkg-ok.zip`, sha256: goodPkg.sha };
+    const staged = await updater.stageUpdate(goodInfo, stageGood);
+    ok('正常更新包下载、解压并定位到包根目录',
+      staged.root === path.join(stageGood, 'staging-9.9.9')
+        && fs.existsSync(path.join(staged.root, 'StartPro Launcher.exe'))
+        && fs.existsSync(path.join(staged.root, 'resources', 'app.asar'))
+        && fs.existsSync(path.join(staged.root, 'start.bat'))
+        && fs.existsSync(staged.file));
+
+    const stageBadRoot = path.join(tmpRoot, 'stage-bad');
+    const badInfo = { version: '9.9.8', url: `${base}/pkg-bad.zip`, sha256: badPkg.sha };
+    let badErr = null;
+    try { await updater.stageUpdate(badInfo, stageBadRoot); } catch (e) { badErr = e; }
+    ok('含 ../ 路径穿越的更新包被拒绝解压且清理暂存目录',
+      !!badErr && /非法路径/.test(badErr.message)
+        && !fs.existsSync(path.join(stageBadRoot, 'staging-9.9.8'))
+        && !fs.existsSync(path.join(stageBadRoot, 'evil.txt'))
+        && !fs.existsSync(path.resolve(stageBadRoot, '..', 'evil.txt')));
+
+    // 6.6 缺少 SHA-256 的更新清单一律拒绝暂存
+    await assert.rejects(() => updater.stageUpdate({ version: '9.9.8', url: `${base}/pkg-ok.zip`, sha256: '' }, path.join(tmpRoot, 'stage-nosha')), /缺少 SHA-256/);
+    ok('缺少 SHA-256 的更新包在下载前被拒绝', !fs.existsSync(path.join(tmpRoot, 'stage-nosha')));
+
     // 7. 默认清单带 raw GitHub 回退源，自定义清单不注入默认源
     ok('默认清单配置 raw 回退源', updater.DEFAULT_MANIFEST_FALLBACKS.some((u) => /raw\.githubusercontent\.com\/ACMagnus\/StartPro-Launcher\/main\/update\.json$/.test(u)));
     console.log(`\n更新检查测试：${pass}/${pass} 通过`);
   } finally {
     server.close();
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 }
 main().catch((e) => {

@@ -92,14 +92,22 @@ async function installedJava(rootDir) {
   return out;
 }
 
+/** 生成解压命令；Windows 通过环境变量传路径，避免用户名/目录里的单引号或 $ 被 PowerShell 当成语法 */
+function extractCommand(zipFile, target, platform = process.platform) {
+  if (platform === 'win32') {
+    return {
+      cmd: 'powershell',
+      args: ['-NoProfile', '-NonInteractive', '-Command', 'Expand-Archive -LiteralPath $env:SPL_ZIP -DestinationPath $env:SPL_DEST -Force'],
+      env: { ...process.env, SPL_ZIP: zipFile, SPL_DEST: target },
+    };
+  }
+  return { cmd: 'tar', args: ['-xf', zipFile, '-C', target], env: process.env };
+}
+
 function unzip(zipFile, target) {
   return new Promise((resolve, reject) => {
-    const args =
-      process.platform === 'win32'
-        ? ['-NoProfile', '-Command', `Expand-Archive -LiteralPath '${zipFile}' -DestinationPath '${target}' -Force`]
-        : ['-xf', zipFile, '-C', target];
-    const cmd = process.platform === 'win32' ? 'powershell' : 'tar';
-    const p = spawn(cmd, args, { stdio: 'ignore' });
+    const { cmd, args, env } = extractCommand(zipFile, target);
+    const p = spawn(cmd, args, { stdio: 'ignore', env });
     p.on('close', (code) => (code === 0 ? resolve() : reject(new Error(`解压失败，代码 ${code}`))));
     p.on('error', reject);
   });
@@ -132,7 +140,7 @@ async function installJava(major, opts = {}) {
   log(`解析 Java ${major} 下载地址…`);
   const pkg = await javaPackage(major);
   log(`下载 ${pkg.name}（${(pkg.size / 1024 / 1024).toFixed(0)} MB）`);
-  const archive = path.join(root, 'downloads', pkg.name);
+  const archive = path.join(root, 'downloads', path.basename(pkg.name));
   // 走统一下载层：大文件自动分段并发 + sha256 校验，比单连接流式快数倍
   await downloadFile(pkg.link, archive, {
     sha256: pkg.checksum || null,
@@ -209,4 +217,4 @@ async function pickJavaFor(versionId, gameDir, settingsJava, rootDir) {
   return { required: req, java: fit, list };
 }
 
-module.exports = { platformSpec, javaCatalog, javaPackage, installJava, installedJava, requiredJava, pickJavaFor, javaRoot };
+module.exports = { platformSpec, javaCatalog, javaPackage, installJava, installedJava, requiredJava, pickJavaFor, javaRoot, extractCommand };

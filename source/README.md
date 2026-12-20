@@ -2,7 +2,7 @@
 
 StartPro Launcher（简称 SPL）是以 Plain Craft Launcher 2（PCL2）界面为蓝本的开源 Minecraft 启动器：**布局与配色按 PCL2 实机截图逐页对齐**，底层是真实的 Mojang 下载与启动流程，而不是只有外壳的演示页。
 
-Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.8**。
+Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.9**。
 
 作者：**竹下一刀魂**。
 
@@ -21,7 +21,7 @@ npm run preview      # 只想看界面：浏览器打开 http://localhost:5173
 npm run selftest     # 命令行跑真实下载链路自检（不启动界面）
 ```
 
-首次运行会自动创建配置：`<Electron userData>/config.json`（Windows 为 `%APPDATA%/StartPro Launcher`，macOS 为 `~/Library/Application Support/StartPro Launcher`，Linux 为 `~/.config/StartPro Launcher`）。
+首次运行会自动创建配置：`<Electron userData>/config.json`（Windows 为 `%APPDATA%/StartPro Launcher`，macOS 为 `~/Library/Application Support/StartPro Launcher`，Linux 为 `~/.config/StartPro Launcher`）。保存时会原子写入并自动保留 `config.json.bak`，主配置损坏时下次启动自动从备份恢复并提示。
 
 ## 已实现的能力
 
@@ -43,6 +43,8 @@ npm run selftest     # 命令行跑真实下载链路自检（不启动界面）
 | 版本修复 | ✅ | 版本设置 → 概览 → 「检查并修复」：沿 `inheritsFrom` 回溯检查客户端 jar，逐个检查依赖库与 natives、资源索引与资源对象、旧版 `virtual` / `resources` 映射，只补缺失或大小不符的文件；依赖库与补全目标先去重，重复条目不会重复统计或重复排队；支持进度条与修复结果统计 |
 | 启动前完整性校验 | ✅ | 点击启动前先快速核对客户端 jar 与当前系统所需依赖库；缺失时直接提示缺少项并引导到「版本设置 → 概览 → 检查并修复」，避免启动后才崩溃；重复的官方依赖条目只统计一次 |
 | 全局启动参数 | ✅ | 设置 → 游戏可填写全局 JVM 参数与游戏参数；版本设置里留空时自动继承全局，填写后优先使用该版本自己的参数 |
+| 配置与更新安全 | ✅ | 配置采用临时文件 + fsync + 原子替换写入，每次保存保留上一份 `config.json.bak`；主配置损坏时自动从备份恢复并在界面提示，损坏文件另存为 `config.json.corrupt`；更新包解压前拦截 `../`、绝对路径、盘符与符号链接条目 |
+| 崩溃分析 | ✅ | `crash-reports` 读取头部 Description；超过 2MB 的 `logs/latest.log` 改为读取尾部，不再漏掉日志末尾的异常堆栈与内存不足建议 |
 | 空间清理 | ✅ | 更多 → 百宝箱 → 空间清理：统计并清理游戏日志、崩溃报告、启动器回收站，可勾选项目，不触碰存档、Mod 与资源文件 |
 | 配置备份 | ✅ | 设置 → 启动器 → 配置备份：将主题、游戏与下载偏好导出为 JSON 并支持一键恢复；自动排除账号令牌、API Key、Client ID 与本机路径 |
 | 高级启动参数 | ✅ | 版本设置支持独立 Java、全屏/窗口、远程服务器直连、自定义窗口标题与品牌信息、JVM 参数与自定义游戏参数；修复版本级标题/品牌信息保存后不生效的问题 |
@@ -101,6 +103,10 @@ StartPro/
     ├── selftest.js      真实下载链路自检
     ├── launch-test.js   启动链路离线回归（依赖去重 / Java 兼容 / 日志解码）
     ├── saves-test.js    存档导入回归（正常导入 / 同名不覆盖 / 拒绝路径穿越与符号链接）
+    ├── config-test.js   配置原子写入、备份恢复与导入安全回归
+    ├── crash-test.js    崩溃分析超长日志尾部读取回归
+    ├── installer-test.js 加载器命名、临时目录清理与安装器日志回归
+    ├── install-test.js  基础版本安装与资源失败警告回归
     └── preview-server.js 纯浏览器预览
 ```
 
@@ -160,9 +166,14 @@ node scripts/selftest.js          # 核心：真实下载 + 参数构建 + 启�
 node scripts/ui-smoke.js          # 界面：无头 Chromium 逐页点击，捕获 JS 异常
 node scripts/diagnostics-test.js   # 全面检查：完整版本应通过，缺库版本应报失败
 node scripts/updater-test.js       # 更新检查：重试、备用源与坏清单处理
-node scripts/net-test.js           # 下载看门狗、分段回退与断点续传（23 项）：断流/卡死中断、备用源切换、校验、超时参数透传、分块失败/卡死快速回退、单连接与分段前缀续传、跨进程分段恢复与块哈希校验
+node scripts/net-test.js           # 下载看门狗、分段回退与断点续传（28 项）：断流/卡死中断、备用源切换、校验、超时参数透传、分块失败/卡死快速回退、单连接与分段前缀续传、跨进程分段恢复与块哈希校验、identity 编码、完整 .tmp 复用
 node scripts/launch-test.js        # 启动链路：重复依赖库去重、版本修复统计、Java 兼容规则、UTF-8 拆块与日志行拼接
 NODE_PATH=/tmp/tools/node_modules node scripts/saves-test.js  # 存档导入：正常导入 / 同名自动改名 / 拒绝路径穿越、绝对路径与符号链接
+node scripts/config-test.js        # 配置持久化：原子写入、备份自动恢复、损坏保留、默认值深拷贝、导入去原型污染键
+node scripts/crash-test.js         # 崩溃分析：2MB+ latest.log 尾部异常、crash-report 头部 Description、全局日志回退
+node scripts/installer-test.js     # 加载器：自定义版本名规范化、Forge 独立临时目录与失败清理、跨块 UTF-8 日志
+NODE_PATH=/tmp/tools/node_modules node scripts/install-test.js  # 基础版本安装：自定义命名落盘、部分资源失败返回警告
+NODE_PATH=/tmp/tools/node_modules node scripts/updater-test.js  # 更新检查与暂存解压安全（14 项）
 ```
 
 ## 版本设置 / 更多页（PCL2 对齐）

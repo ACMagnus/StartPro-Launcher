@@ -9,12 +9,12 @@ const os = require('os');
 const { fetchJson, downloadFile, pool } = require('./net');
 const { installVersion } = require('./install');
 const { installQuilt } = require('./quilt');
-const { versionDir, listLocalVersions, versionGameDir } = require('./version');
+const { versionDir, listLocalVersions, versionGameDir, sanitizeVersionName } = require('./version');
 const { installFabric } = require('./fabric');
 const { installForge, installNeoForge } = require('./forge');
 
 const API = 'https://api.modrinth.com/v2';
-const UA = 'StartPro/1.5.8';
+const UA = 'StartPro/1.5.9';
 
 async function api(pathname) {
   const res = await fetch(`${API}${pathname}`, {
@@ -259,13 +259,8 @@ async function installModpack(opts) {
     throw new Error(`读取整合包失败：${e.message || e}`);
   }
 
-  const rawName = (index.name || path.basename(filePath, path.extname(filePath)))
-    .replace(/[\\/:*?"<>|]/g, '_')
-    .replace(/\.\./g, '_')
-    .replace(/^\.+/, '')
-    .trim()
-    .replace(/[. ]+$/g, '');
-  const name = rawName || 'Modrinth Pack';
+  const suggestedName = index.name || path.basename(filePath, path.extname(filePath));
+  const name = sanitizeVersionName(suggestedName, 'Modrinth Pack') || 'Modrinth Pack';
   const deps = index.dependencies || {};
   const baseVersion = deps.minecraft;
   if (!baseVersion) throw new Error('整合包没有声明 Minecraft 版本');

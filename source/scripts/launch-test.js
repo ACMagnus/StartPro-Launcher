@@ -7,7 +7,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const assert = require('assert');
-const { buildLaunch, launchGame, checkLaunchFiles, javaFits } = require('../core/launch');
+const { buildLaunch, launchGame, checkLaunchFiles, javaFits, serverLaunchArgs, parseServerAddress } = require('../core/launch');
 const { repairVersion } = require('../core/repair');
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'spl-launch-test-'));
@@ -71,6 +71,35 @@ fs.writeFileSync(path.join(gameDir, 'libraries', 'com', 'example', 'a', '1.0', '
     account: { name: 'Steve', type: 'offline' }, javaPath: '/fake/java', maxMemory: 1024,
   });
   check('启动参数包含主类与 -Xmx1024M', built.mainClass === 'net.minecraft.client.main.Main' && built.args.includes('-Xmx1024M'));
+
+  // 2.5 直连服务器参数：旧版 --server/--port，新版 quickPlayMultiplayer；IPv6 规范加方括号；非法地址报错
+  check('旧版直连服务器生成 --server/--port',
+    JSON.stringify(serverLaunchArgs('play.example.com:25570', '2021-07-06T12:00:00+00:00')) === JSON.stringify(['--server', 'play.example.com', '--port', '25570']));
+  check('新版直连服务器生成 quickPlayMultiplayer（默认端口 25565）',
+    JSON.stringify(serverLaunchArgs('play.example.com', '2024-06-13T00:00:00+00:00')) === JSON.stringify(['--quickPlayMultiplayer', 'play.example.com:25565']));
+  check('IPv6 带端口在 quickPlay 中使用方括号，在旧版参数中使用裸主机',
+    JSON.stringify(serverLaunchArgs('[2001:db8::1]:25566', '2024-06-13T00:00:00+00:00')) === JSON.stringify(['--quickPlayMultiplayer', '[2001:db8::1]:25566'])
+      && JSON.stringify(serverLaunchArgs('[2001:db8::1]', '2021-01-01T00:00:00+00:00')) === JSON.stringify(['--server', '2001:db8::1', '--port', '25565'])
+      && JSON.stringify(serverLaunchArgs('2001:db8::1', '2024-06-13T00:00:00+00:00')) === JSON.stringify(['--quickPlayMultiplayer', '[2001:db8::1]:25565']));
+  check('空服务器地址不生成参数', serverLaunchArgs('', '2024-01-01').length === 0 && serverLaunchArgs('   ', '2024-01-01').length === 0);
+  for (const badAddr of ['host:70000', 'host:0', 'host:abc', '[::1', '[::1]:99999', 'bad host', 'http://host', 'host/evil', ':25565']) {
+    let threw = false;
+    try { parseServerAddress(badAddr); } catch { threw = true; }
+    check(`非法服务器地址被拒绝：${badAddr}`, threw);
+  }
+  const modernDir = path.join(gameDir, 'versions', '1.24.0');
+  fs.mkdirSync(modernDir, { recursive: true });
+  fs.writeFileSync(path.join(modernDir, '1.24.0.json'), fs.readFileSync(path.join(vdir, '1.17.1.json'), 'utf8')
+    .replaceAll('1.17.1', '1.24.0').replace('2021-07-06T12:00:00+00:00', '2024-06-13T00:00:00+00:00'), 'utf8');
+  fs.writeFileSync(path.join(modernDir, '1.24.0.jar'), 'jar');
+  const oldBuilt = buildLaunch({ versionId: '1.17.1', gameDir, isolation: true, account: { name: 'Steve', type: 'offline' }, javaPath: '/fake/java', maxMemory: 1024, serverAddress: 'play.example.com:25570' });
+  const newBuilt = buildLaunch({ versionId: '1.24.0', gameDir, isolation: true, account: { name: 'Steve', type: 'offline' }, javaPath: '/fake/java', maxMemory: 1024, serverAddress: '[2001:db8::1]:25566' });
+  check('buildLaunch 按版本接入旧版与新版直连服务器参数',
+    oldBuilt.args.join(' ').includes('--server play.example.com --port 25570')
+      && newBuilt.args.join(' ').includes('--quickPlayMultiplayer [2001:db8::1]:25566'));
+  let badLaunchThrew = false;
+  try { buildLaunch({ versionId: '1.24.0', gameDir, isolation: true, account: { name: 'Steve', type: 'offline' }, javaPath: '/fake/java', maxMemory: 1024, serverAddress: 'host:70000' }); } catch { badLaunchThrew = true; }
+  check('buildLaunch 遇到非法直连地址明确报错而不是静默忽略', badLaunchThrew);
 
   const fakeJava = path.join(root, 'fake-java.sh');
   const nodeCode = 'const out=process.stdout;out.write(Buffer.from("e4b8","hex"));setTimeout(()=>{out.write(Buffer.from("ad0a41","hex"));setTimeout(()=>{out.write("B\\n");process.stderr.write("错误\\n");},30);},30);';

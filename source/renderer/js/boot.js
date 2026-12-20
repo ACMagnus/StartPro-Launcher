@@ -12,6 +12,8 @@
       const info = PCL.state.pageData.appInfo || {};
       const el = PCL.$('#brandVer');
       if (el && info.version) el.textContent = 'v' + info.version;
+      // 配置损坏恢复/回退默认时明确告知用户，避免误以为账号与设置被清空
+      if (info.configNotice) PCL.toast(info.configNotice, 'error', 7000);
     } catch (e) {}
 
     // 后台自动寻找本机 Java；找不到不阻塞界面，打开设置时会复用这份结果

@@ -6,7 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const fsp = fs.promises;
 const { fetchJson, downloadFile, pool, applyMirror } = require('./net');
-const { versionsDir, versionDir } = require('./version');
+const { versionsDir, versionDir, sanitizeVersionName } = require('./version');
 
 // 资源文件都是几百 KB 级别的小文件，并发越高越能掩盖网络往返延迟；可用环境变量覆盖便于压测
 const ASSET_CONCURRENCY = Number(process.env.SPL_ASSET_CONCURRENCY) || 96;
@@ -79,7 +79,7 @@ function libraryArtifact(lib) {
  */
 async function installVersion(versionId, ctx) {
   const gameDir = ctx.gameDir;
-  const targetId = String(ctx.targetName || '').trim() || versionId;
+  const targetId = sanitizeVersionName(ctx.targetName, versionId) || versionId;
   const mirror = ctx.mirror || 'official';
   const report = ctx.onProgress || (() => {});
 
@@ -301,7 +301,12 @@ async function installVersion(versionId, ctx) {
   );
 
   report({ phase: 'finish', title: '安装完成', detail: targetId, current: 1, total: 1 });
-  return { id: targetId, dir: vdir };
+  return {
+    id: targetId,
+    dir: vdir,
+    assetFailures: assetErrors.length,
+    assetTotal: assetIndexJson ? Object.keys(assetIndexJson.objects || {}).length : 0,
+  };
 }
 
 /** 解压 natives jar 中的本地库文件 */

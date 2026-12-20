@@ -3218,7 +3218,7 @@ body:has(.launch-power) .web-note{display:none}
       <div class="brand">
         <span class="brand-mark">SPL</span>
         <span class="brand-logo">StartPro</span>
-        <span class="brand-ver" id="brandVer">1.5.8</span><span class="web-tag">WEB</span>
+        <span class="brand-ver" id="brandVer">1.5.9</span><span class="web-tag">WEB</span>
       </div>
       <div class="vdtb" id="vdBar" hidden>
         <button class="vd-back" id="vdBack" title="返回">
@@ -4805,7 +4805,9 @@ window.Icons = (() => {
           if (PCL.state.page === 'versions' || PCL.state.page === 'home') PCL.render();
         }).catch(() => {});
       } else if (p.success) {
-        PCL.toast(`${p.title} 完成`, 'success');
+        // 版本安装可能部分资源文件失败：明确提示警告，而不是只显示「完成」
+        if (p.warning) PCL.toast(`${p.title} 完成，但${p.warning}`, 'error', 6500);
+        else PCL.toast(`${p.title} 完成`, 'success');
         API.versions.list().then((vs) => {
           PCL.state.versions = vs;
           if (PCL.state.page === 'versions' || PCL.state.page === 'home') PCL.render();
@@ -5300,7 +5302,7 @@ window.Icons = (() => {
 
   const isFool = (id) => FOOL_IDS.has(id) || /craftmine|potato|oneblock|shareware|infinite|∞/i.test(String(id || ''));
 
-  /** 1.0 ~ 1.5.8 归入远古版，和 PCL2 的“不常用版本”观感一致 */
+  /** 1.0 ~ 1.5.9 归入远古版，和 PCL2 的“不常用版本”观感一致 */
   function isOldRelease(id) {
     const m = /^1\.(\d+)(?:\.|$)/.exec(String(id || ''));
     return !!m && Number(m[1]) <= 5;
@@ -11352,6 +11354,8 @@ window.Icons = (() => {
       const info = PCL.state.pageData.appInfo || {};
       const el = PCL.$('#brandVer');
       if (el && info.version) el.textContent = 'v' + info.version;
+      // 配置损坏恢复/回退默认时明确告知用户，避免误以为账号与设置被清空
+      if (info.configNotice) PCL.toast(info.configNotice, 'error', 7000);
     } catch (e) {}
 
     // 后台自动寻找本机 Java；找不到不阻塞界面，打开设置时会复用这份结果

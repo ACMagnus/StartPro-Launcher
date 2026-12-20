@@ -14,14 +14,14 @@ const { installVersion } = require('./install');
 const { installFabric } = require('./fabric');
 const { installForge, installNeoForge } = require('./forge');
 const { installQuilt } = require('./quilt');
-const { versionDir } = require('./version');
+const { versionDir, sanitizeVersionName } = require('./version');
 
 const OFFICIAL_API = 'https://api.curseforge.com/v1';
 const MIRROR_API = 'https://mod.mcimirror.top/curseforge/v1';
 const GAME_ID = 432;
 const CLASS_ID = { mod: 6, modpack: 4471, resourcepack: 12 };
 const LOADER_ID = { forge: 1, fabric: 4, quilt: 5, neoforge: 6 };
-const UA = 'StartPro/1.5.8';
+const UA = 'StartPro/1.5.9';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function normalizeKey(key) {
@@ -354,8 +354,8 @@ async function installPack(opts) {
     await installVersion(gameVersion, { gameDir, mirror, manifest, onProgress });
   }
 
-  const packName = String(name || packManifest.name || 'CurseForge 整合包').trim();
-  let packId = packName.replace(/[\\/:*?"<>|]/g, '_').replace(/\.\./g, '_').replace(/^\.+/, '').trim().replace(/[. ]+$/g, '');
+  const packName = String(name || packManifest.name || 'CurseForge 整合包').trim() || 'CurseForge 整合包';
+  let packId = sanitizeVersionName(packName, 'CurseForge Pack') || 'CurseForge Pack';
   if (!packId) packId = 'CurseForge 整合包';
   if (packId === gameVersion || packId === parentId) packId = `${packId} (整合包)`;
   const vdir = versionDir(gameDir, packId);

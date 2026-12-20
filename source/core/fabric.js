@@ -8,7 +8,7 @@ const fsp = fs.promises;
 const path = require('path');
 const { fetchJson } = require('./net');
 const { installVersion, ensureLibraries } = require('./install');
-const { listLocalVersions, versionDir } = require('./version');
+const { listLocalVersions, versionDir, sanitizeVersionName } = require('./version');
 
 const FABRIC_META = 'https://meta.fabricmc.net/v2';
 const FABRIC_MIRROR = 'https://bmclapi2.bangbang93.com/fabric-meta/v2';
@@ -51,7 +51,7 @@ async function installFabric(opts) {
 
   onProgress({ phase: 'fabric', title: '获取 Fabric 安装配置', detail: '', current: 0, total: 2 });
   const autoName = `${gameVersion}-Fabric ${loaderVersion}`;
-  const versionName = String(name || '').trim() || autoName;
+  const versionName = sanitizeVersionName(name, autoName) || autoName;
   if (versionName === gameVersion) throw new Error('安装后名称不能与原版版本相同');
   if (fs.existsSync(path.join(versionDir(gameDir, versionName), `${versionName}.json`))) {
     if (versionName === autoName) return { id: versionName, reused: true };

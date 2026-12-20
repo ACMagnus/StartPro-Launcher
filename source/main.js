@@ -715,7 +715,7 @@ function registerIpc() {
     if (!acc || acc.type !== 'msa' || !acc.accessToken) return { ok: false };
     try {
       const res = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.8' },
+        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.9' },
         signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) return { ok: false };
@@ -880,8 +880,9 @@ function registerIpc() {
         targetName,
         onProgress: task.onProgress,
       });
-      task.done({ success: true, id: r.id });
-      return { ok: true, id: r.id };
+      const warning = r.assetFailures ? `${r.assetFailures}/${r.assetTotal || r.assetFailures} 个资源文件未下载成功，可在版本菜单执行「修复」补全` : '';
+      task.done({ success: true, id: r.id, ...(warning ? { warning } : {}) });
+      return { ok: true, id: r.id, ...(r.assetFailures ? { assetFailures: r.assetFailures, warning } : {}) };
     } catch (err) {
       task.done({ success: false, error: String(err.message || err) });
       return { ok: false, error: String(err.message || err) };
@@ -934,8 +935,9 @@ function registerIpc() {
             onProgress: task.onProgress,
             onLog: task.log,
           });
-      task.done({ success: true, id: r.id });
-      return { ok: true, id: r.id };
+      const warning = r.assetFailures ? `${r.assetFailures}/${r.assetTotal || r.assetFailures} 个资源文件未下载成功，可在版本菜单执行「修复」补全` : '';
+      task.done({ success: true, id: r.id, ...(warning ? { warning } : {}) });
+      return { ok: true, id: r.id, ...(r.assetFailures ? { assetFailures: r.assetFailures, warning } : {}) };
     } catch (err) {
       task.done({ success: false, error: String(err.message || err) });
       return { ok: false, error: String(err.message || err) };
@@ -1501,8 +1503,9 @@ function registerIpc() {
         onLog: task.log,
       });
       markPackIsolated(r.id);
-      task.done({ success: true, id: r.id });
-      return { ok: true, id: r.id };
+      const warning = r.assetFailures ? `${r.assetFailures}/${r.assetTotal || r.assetFailures} 个资源文件未下载成功，可在版本菜单执行「修复」补全` : '';
+      task.done({ success: true, id: r.id, ...(warning ? { warning } : {}) });
+      return { ok: true, id: r.id, ...(r.assetFailures ? { assetFailures: r.assetFailures, warning } : {}) };
     } catch (err) {
       task.done({ success: false, error: String(err.message || err) });
       return { ok: false, error: String(err.message || err) };
@@ -1657,8 +1660,9 @@ function registerIpc() {
         onProgress: task.onProgress,
         onLog: task.log,
       });
-      task.done({ success: true, id: r.id });
-      return { ok: true, id: r.id };
+      const warning = r.assetFailures ? `${r.assetFailures}/${r.assetTotal || r.assetFailures} 个资源文件未下载成功，可在版本菜单执行「修复」补全` : '';
+      task.done({ success: true, id: r.id, ...(warning ? { warning } : {}) });
+      return { ok: true, id: r.id, ...(r.assetFailures ? { assetFailures: r.assetFailures, warning } : {}) };
     } catch (err) {
       task.done({ success: false, error: String(err.message || err) });
       return { ok: false, error: String(err.message || err) };
@@ -1681,8 +1685,9 @@ function registerIpc() {
         manifest: manifestCache ? manifestCache.data : undefined,
         onProgress: task.onProgress,
       });
-      task.done({ success: true, id: r.id });
-      return { ok: true, id: r.id };
+      const warning = r.assetFailures ? `${r.assetFailures}/${r.assetTotal || r.assetFailures} 个资源文件未下载成功，可在版本菜单执行「修复」补全` : '';
+      task.done({ success: true, id: r.id, ...(warning ? { warning } : {}) });
+      return { ok: true, id: r.id, ...(r.assetFailures ? { assetFailures: r.assetFailures, warning } : {}) };
     } catch (err) {
       task.done({ success: false, error: String(err.message || err) });
       return { ok: false, error: String(err.message || err) };
@@ -1731,8 +1736,9 @@ function registerIpc() {
         onLog: task.log,
       });
       markPackIsolated(r.id);
-      task.done({ success: true, id: r.id });
-      return { ok: true, id: r.id };
+      const warning = r.assetFailures ? `${r.assetFailures}/${r.assetTotal || r.assetFailures} 个资源文件未下载成功，可在版本菜单执行「修复」补全` : '';
+      task.done({ success: true, id: r.id, ...(warning ? { warning } : {}) });
+      return { ok: true, id: r.id, ...(r.assetFailures ? { assetFailures: r.assetFailures, warning } : {}) };
     } catch (err) {
       task.done({ success: false, error: String(err.message || err) });
       return { ok: false, error: String(err.message || err) };
@@ -1753,8 +1759,9 @@ function registerIpc() {
         onLog: task.log,
       });
       markPackIsolated(r.id);
-      task.done({ success: true, id: r.id });
-      return { ok: true, id: r.id };
+      const warning = r.assetFailures ? `${r.assetFailures}/${r.assetTotal || r.assetFailures} 个资源文件未下载成功，可在版本菜单执行「修复」补全` : '';
+      task.done({ success: true, id: r.id, ...(warning ? { warning } : {}) });
+      return { ok: true, id: r.id, ...(r.assetFailures ? { assetFailures: r.assetFailures, warning } : {}) };
     } catch (err) {
       task.done({ success: false, error: String(err.message || err) });
       return { ok: false, error: String(err.message || err) };
@@ -1823,6 +1830,7 @@ function registerIpc() {
     userData: app.getPath('userData'),
     totalMem: Math.round(require('os').totalmem() / 1024 / 1024),
     freeMem: Math.round(require('os').freemem() / 1024 / 1024),
+    configNotice: config && config.recoveryNotice ? config.recoveryNotice() : '',
   }));
   ipcMain.handle('news:get', () => NEWS);
 

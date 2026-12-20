@@ -7,17 +7,40 @@ const fs = require('fs');
 const path = require('path');
 const { versionGameDir } = require('./version');
 
-function readHead(file, limit = 2 * 1024 * 1024) {
-  const st = fs.statSync(file);
-  const size = Math.min(st.size, limit);
+function readRange(file, start, length) {
   const fd = fs.openSync(file, 'r');
   try {
-    const buf = Buffer.alloc(size);
-    fs.readSync(fd, buf, 0, size, 0);
-    return buf.toString('utf8');
+    const buf = Buffer.alloc(length);
+    let off = 0;
+    while (off < length) {
+      const n = fs.readSync(fd, buf, off, length - off, start + off);
+      if (!n) break;
+      off += n;
+    }
+    return buf.subarray(0, off).toString('utf8');
   } finally {
     fs.closeSync(fd);
   }
+}
+
+function readHead(file, limit = 2 * 1024 * 1024) {
+  const st = fs.statSync(file);
+  return readRange(file, 0, Math.min(st.size, limit));
+}
+
+/**
+ * 读取日志尾部：latest.log 的异常堆栈总在最后，Mod 多的整合包日志很容易超过 2MB，
+ * 只读开头会永远抓不到真正的崩溃原因。跨过截断产生的半行，避免首行乱码干扰判断。
+ */
+function readTail(file, limit = 2 * 1024 * 1024) {
+  const st = fs.statSync(file);
+  const start = Math.max(0, st.size - limit);
+  let text = readRange(file, start, st.size - start);
+  if (start > 0) {
+    const nl = text.indexOf('\n');
+    if (nl >= 0) text = text.slice(nl + 1);
+  }
+  return text;
 }
 
 function collectCandidates(gameDir, versionId, isolation) {
@@ -60,7 +83,8 @@ function analyze({ gameDir, versionId, isolation = true } = {}) {
   const latest = candidates[0];
   let raw = '';
   try {
-    raw = readHead(latest.file);
+    // crash-reports 的 Description 位于文件开头；latest.log 的异常堆栈位于文件末尾
+    raw = latest.kind === 'log' ? readTail(latest.file) : readHead(latest.file);
   } catch (e) {
     return { ok: false, error: `读取日志失败：${e.message || e}` };
   }
@@ -78,7 +102,7 @@ function analyze({ gameDir, versionId, isolation = true } = {}) {
   const excerpt = lines.filter((l) => l.trim()).slice(0, 80).join('\n');
 
   const tips = [];
-  const hay = raw.slice(0, 200000);
+  const hay = raw.length > 400000 ? `${raw.slice(0, 200000)}\n${raw.slice(-200000)}` : raw;
   if (/OutOfMemoryError|Java heap space|GC overhead/i.test(hay)) tips.push('内存不足：在设置里提高最大内存，或减少 Mod / 降低渲染距离。');
   if (/NoClassDefFoundError|ClassNotFoundException|UnsupportedClassVersionError/i.test(hay)) tips.push('缺库或 Java 版本不匹配：先运行「全面检查」，再确认该版本要求的 Java。');
   if (/AccessDeniedException|Permission denied|另一个程序正在使用/i.test(hay)) tips.push('文件被占用或权限不足：关闭游戏/杀毒软件后重试，或把游戏目录放到非系统盘。');
@@ -102,4 +126,4 @@ function analyze({ gameDir, versionId, isolation = true } = {}) {
   };
 }
 
-module.exports = { analyze, collectCandidates };
+module.exports = { analyze, collectCandidates, readHead, readTail };

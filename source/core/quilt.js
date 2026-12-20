@@ -3,7 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const { fetchJson } = require('./net');
 const { installVersion, ensureLibraries } = require('./install');
-const { versionDir, listLocalVersions } = require('./version');
+const { versionDir, listLocalVersions, sanitizeVersionName } = require('./version');
 
 const QUILT_META = 'https://meta.quiltmc.org/v3';
 
@@ -21,7 +21,7 @@ async function installQuilt(opts) {
     await installVersion(gameVersion, { gameDir, mirror, manifest, onProgress });
   }
   const autoName = `${gameVersion}-Quilt ${loaderVersion}`;
-  const versionName = String(name || '').trim().replace(/[\\/:*?"<>|]/g, '_').replace(/^\.+/, '') || autoName;
+  const versionName = sanitizeVersionName(name, autoName) || autoName;
   if (versionName === gameVersion) throw new Error('安装后名称不能与原版版本相同');
   const vdir = versionDir(gameDir, versionName);
   if (fs.existsSync(path.join(vdir, `${versionName}.json`))) {

@@ -10,8 +10,9 @@ const fsp = fs.promises;
 const path = require('path');
 const os = require('os');
 const { spawn } = require('child_process');
+const { StringDecoder } = require('string_decoder');
 const { fetchJson, fetchText, downloadFile } = require('./net');
-const { versionDir, listLocalVersions } = require('./version');
+const { versionDir, listLocalVersions, sanitizeVersionName } = require('./version');
 const { installVersion } = require('./install');
 
 const FORGE_META = 'https://maven.minecraftforge.net/net/minecraftforge/forge/maven-metadata.xml';
@@ -232,19 +233,31 @@ function runInstaller(java, installerJar, gameDir, onLog, onProgress) {
       clearTimeout(timer);
       fn(value);
     };
-    const handle = (buf) => {
-      const text = buf.toString('utf8');
-      for (const line of text.split(/\r?\n/)) {
-        if (!line.trim()) continue;
-        lines++;
-        if (onLog) onLog(line);
-        if (onProgress && (lines === 1 || lines % 50 === 0)) {
-          onProgress({ phase: 'installer', title: '运行安装器', detail: line.trim().slice(0, 90), current: lines, total: 0 });
-        }
+    const emitLine = (line) => {
+      if (!line.trim()) return;
+      lines++;
+      if (onLog) onLog(line);
+      if (onProgress && (lines === 1 || lines % 50 === 0)) {
+        onProgress({ phase: 'installer', title: '运行安装器', detail: line.trim().slice(0, 90), current: lines, total: 0 });
       }
     };
-    proc.stdout.on('data', handle);
-    proc.stderr.on('data', handle);
+    // 安装器日志同样可能把中文/一行拆在多个 data 块里：用 StringDecoder + 行缓冲，避免乱码或把一行拆成多条日志
+    const attachReader = (stream) => {
+      const decoder = new StringDecoder('utf8');
+      let rest = '';
+      stream.on('data', (buf) => {
+        rest += decoder.write(buf);
+        const parts = rest.split(/\r?\n/);
+        rest = parts.pop();
+        for (const line of parts) emitLine(line);
+      });
+      stream.on('end', () => {
+        rest += decoder.end();
+        if (rest) emitLine(rest);
+      });
+    };
+    attachReader(proc.stdout);
+    attachReader(proc.stderr);
     proc.on('error', (e) => finish(reject, new Error(`无法启动 Java：${e.message}`)));
     proc.on('close', (code) => {
       if (code === 0) finish(resolve, { code });
@@ -291,7 +304,7 @@ async function installForge(opts) {
   await ensureLauncherProfiles(gameDir);
 
   const autoTarget = `${mcVersion}-Forge ${forgeVersion}`;
-  const targetId = String(name || '').trim() || autoTarget;
+  const targetId = sanitizeVersionName(name, autoTarget) || autoTarget;
   if (targetId === mcVersion) throw new Error('安装后名称不能与原版版本相同');
   if (fs.existsSync(versionDir(gameDir, targetId))) {
     if (targetId === autoTarget) return { id: targetId, baseVersion: mcVersion, reused: true };
@@ -303,15 +316,19 @@ async function installForge(opts) {
     `${FORGE_MIRROR_MAVEN}/${mcVersion}-${forgeVersion}/${file}`,
     `${FORGE_MAVEN}/${mcVersion}-${forgeVersion}/${file}`,
   ];
-  const tmp = path.join(os.tmpdir(), `pcl2-${file}`);
+  // 每次安装使用独立临时目录：并发/重试互不踩同一个 installer.jar，失败或超时后也由 finally 清理
+  const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'startpro-forge-'));
+  const tmp = path.join(tmpDir, file);
+  try {
+    onProgress({ phase: 'download', title: '下载 Forge 安装器', detail: file, current: 0, total: 1 });
+    await downloadFirst(urls, tmp, 3);
+    onProgress({ phase: 'download', title: '下载 Forge 安装器', detail: file, current: 1, total: 1 });
 
-  onProgress({ phase: 'download', title: '下载 Forge 安装器', detail: file, current: 0, total: 1 });
-  await downloadFirst(urls, tmp, 3);
-  onProgress({ phase: 'download', title: '下载 Forge 安装器', detail: file, current: 1, total: 1 });
-
-  onProgress({ phase: 'installer', title: '运行 Forge 安装器', detail: '正在下载依赖库…', current: 0, total: 0 });
-  await runInstaller(javaPath, tmp, gameDir, onLog, onProgress);
-  await fsp.unlink(tmp).catch(() => {});
+    onProgress({ phase: 'installer', title: '运行 Forge 安装器', detail: '正在下载依赖库…', current: 0, total: 0 });
+    await runInstaller(javaPath, tmp, gameDir, onLog, onProgress);
+  } finally {
+    await fsp.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+  }
 
   const installedId = `${mcVersion}-forge-${forgeVersion}`;
   // 1.13+ installer 可能生成 neoforge/forge 两种命名，做一次兜底探测
@@ -351,7 +368,7 @@ async function installNeoForge(opts) {
   await ensureLauncherProfiles(gameDir);
 
   const autoTarget = `${mcVersion}-NeoForge ${neoVersion}`;
-  const targetId = String(name || '').trim() || autoTarget;
+  const targetId = sanitizeVersionName(name, autoTarget) || autoTarget;
   if (targetId === mcVersion) throw new Error('安装后名称不能与原版版本相同');
   if (fs.existsSync(versionDir(gameDir, targetId))) {
     if (targetId === autoTarget) return { id: targetId, baseVersion: mcVersion, reused: true };
@@ -367,14 +384,18 @@ async function installNeoForge(opts) {
     if (item && item.installerPath) urls.push(`https://bmclapi2.bangbang93.com${item.installerPath}`);
   } catch {}
   urls.push(`${NEO_MIRROR_MAVEN}/${neoVersion}/${file}`, `${NEO_MAVEN}/${neoVersion}/${file}`);
-  const tmp = path.join(os.tmpdir(), `pcl2-${file}`);
-  onProgress({ phase: 'download', title: '下载 NeoForge 安装器', detail: file, current: 0, total: 1 });
-  await downloadFirst(urls, tmp, 3);
-  onProgress({ phase: 'download', title: '下载 NeoForge 安装器', detail: file, current: 1, total: 1 });
+  const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'startpro-neoforge-'));
+  const tmp = path.join(tmpDir, file);
+  try {
+    onProgress({ phase: 'download', title: '下载 NeoForge 安装器', detail: file, current: 0, total: 1 });
+    await downloadFirst(urls, tmp, 3);
+    onProgress({ phase: 'download', title: '下载 NeoForge 安装器', detail: file, current: 1, total: 1 });
 
-  onProgress({ phase: 'installer', title: '运行 NeoForge 安装器', detail: '正在下载依赖库…', current: 0, total: 0 });
-  await runInstaller(javaPath, tmp, gameDir, onLog, onProgress);
-  await fsp.unlink(tmp).catch(() => {});
+    onProgress({ phase: 'installer', title: '运行 NeoForge 安装器', detail: '正在下载依赖库…', current: 0, total: 0 });
+    await runInstaller(javaPath, tmp, gameDir, onLog, onProgress);
+  } finally {
+    await fsp.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+  }
 
   let generated = `neoforge-${neoVersion}`;
   if (!fs.existsSync(versionDir(gameDir, generated))) {

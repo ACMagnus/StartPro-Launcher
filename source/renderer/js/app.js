@@ -708,7 +708,9 @@
           if (PCL.state.page === 'versions' || PCL.state.page === 'home') PCL.render();
         }).catch(() => {});
       } else if (p.success) {
-        PCL.toast(`${p.title} 完成`, 'success');
+        // 版本安装可能部分资源文件失败：明确提示警告，而不是只显示「完成」
+        if (p.warning) PCL.toast(`${p.title} 完成，但${p.warning}`, 'error', 6500);
+        else PCL.toast(`${p.title} 完成`, 'success');
         API.versions.list().then((vs) => {
           PCL.state.versions = vs;
           if (PCL.state.page === 'versions' || PCL.state.page === 'home') PCL.render();

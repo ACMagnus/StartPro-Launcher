@@ -56,6 +56,51 @@ function collectArgs(list, features, vars) {
 }
 
 /**
+ * 解析直连服务器地址：支持 host、host:port、[IPv6]:port、[IPv6] 以及裸 IPv6。
+ * 非法地址明确报错，不再像旧逻辑那样静默忽略 --server/--quickPlayMultiplayer 参数。
+ */
+function parseServerAddress(raw) {
+  const text = String(raw || '').trim();
+  if (!text) return null;
+  let host = '';
+  let port = 25565;
+  const bad = () => new Error('直连服务器地址格式不正确，请填写如 play.example.com、play.example.com:25565 或 [::1]:25565');
+  if (text.startsWith('[')) {
+    const m = /^\[([^\]]+)\](?::(\d+))?$/.exec(text);
+    if (!m) throw bad();
+    host = m[1].trim();
+    if (m[2] !== undefined) port = Number(m[2]);
+  } else {
+    const colons = (text.match(/:/g) || []).length;
+    if (colons === 0) {
+      host = text;
+    } else if (colons === 1) {
+      const i = text.lastIndexOf(':');
+      host = text.slice(0, i).trim();
+      const ps = text.slice(i + 1);
+      if (!/^\d+$/.test(ps)) throw bad();
+      port = Number(ps);
+    } else {
+      // 未加方括号的 IPv6 字面量：默认端口；显式端口请写成 [::1]:25565
+      host = text;
+    }
+  }
+  if (!host || /[\s/@\\]/.test(host)) throw bad();
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw bad();
+  const ipv6 = host.includes(':');
+  return { host, port, address: ipv6 ? `[${host}]:${port}` : `${host}:${port}` };
+}
+
+/** 按游戏版本生成直连服务器参数：1.20+ 使用 quickPlayMultiplayer（IPv6 需要方括号），旧版本用 --server/--port */
+function serverLaunchArgs(raw, releaseTime) {
+  const addr = parseServerAddress(raw);
+  if (!addr) return [];
+  const modern = String(releaseTime || '') >= '2023-06-01';
+  if (modern) return ['--quickPlayMultiplayer', addr.address];
+  return ['--server', addr.host, '--port', String(addr.port)];
+}
+
+/**
  * 生成启动命令
  * @param {object} opts { versionId, gameDir, isolation, account, javaPath, maxMemory, extraJvmArgs, windowWidth/Height, fullscreen }
  */
@@ -180,17 +225,7 @@ function buildLaunch(opts) {
 
   if (fullscreen) gameArgs.push('--fullscreen');
   // 窗口标题：Minecraft 会读取 -Dminecraft.launcher... 但不支持自定义标题，保留参数入口避免静默忽略
-  if (serverAddress) {
-    const raw = String(serverAddress).trim();
-    const m = raw.match(/^([^:]+)(?::(\d+))?$/);
-    if (m) {
-      const host = m[1];
-      const port = m[2] || '25565';
-      const modern = String(version.releaseTime || '') >= '2023-06-01';
-      if (modern) gameArgs.push('--quickPlayMultiplayer', `${host}:${port}`);
-      else gameArgs.push('--server', host, '--port', port);
-    }
-  }
+  if (serverAddress) gameArgs.push(...serverLaunchArgs(serverAddress, version.releaseTime));
 
   const java = javaPath || 'java';
   const cmd = [java, ...jvmArgs, version.mainClass, ...gameArgs];
@@ -685,4 +720,4 @@ function checkLaunchFiles(versionId, gameDir) {
   };
 }
 
-module.exports = { buildLaunch, launchGame, detectJavaList, invalidateJavaCache, probeJava, offlineUuid, defaultMemory, resolveClientJar, checkLaunchFiles, javaFits };
+module.exports = { buildLaunch, launchGame, detectJavaList, invalidateJavaCache, probeJava, offlineUuid, defaultMemory, resolveClientJar, checkLaunchFiles, javaFits, parseServerAddress, serverLaunchArgs };

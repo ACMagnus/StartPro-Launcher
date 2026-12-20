@@ -18,6 +18,25 @@ function versionDir(gameDir, id) {
   return path.join(versionsDir(gameDir), id);
 }
 
+/**
+ * 将用户自定义的版本名规范为跨平台安全的文件夹/文件名：
+ * 去掉 Windows 非法字符、控制字符、首尾点与空格、过长名称，并避开 Windows 保留设备名。
+ * 自动生成的版本名（1.21.4-Fabric 0.16.10 等）不会被改动；结果为空时返回 fallback。
+ */
+function sanitizeVersionName(input, fallback = '') {
+  let name = String(input == null ? '' : input)
+    .replace(/[\\/:*?"<>|\x00-\x1f]/g, '_')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^\.+/, '')
+    .replace(/[. ]+$/g, '')
+    .slice(0, 80)
+    .replace(/[. ]+$/g, '');
+  if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i.test(name)) name = `_${name}`;
+  if (!name || name === '.' || name === '..') return fallback;
+  return name;
+}
+
 function listLocalVersions(gameDir) {
   const dir = versionsDir(gameDir);
   if (!fs.existsSync(dir)) return [];
@@ -199,6 +218,7 @@ function versionGameDir(gameDir, id, isolated) {
 module.exports = {
   versionsDir,
   versionDir,
+  sanitizeVersionName,
   listLocalVersions,
   listLocalVersionsAsync,
   readVersionJson,

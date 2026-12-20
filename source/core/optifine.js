@@ -9,7 +9,7 @@ const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
 const { installVersion } = require('./install');
-const { versionDir } = require('./version');
+const { versionDir, sanitizeVersionName } = require('./version');
 
 const DOWNLOADS = 'https://optifine.net/downloads';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36';
@@ -130,7 +130,7 @@ async function installOptiFine(opts) {
     const versionsDir = path.join(mcDir, 'versions');
     const created = fs.readdirSync(versionsDir).filter((d) => d !== mcVersion && /OptiFine/i.test(d)).sort((a, b) => fs.statSync(path.join(versionsDir, b)).mtimeMs - fs.statSync(path.join(versionsDir, a)).mtimeMs)[0];
     if (!created) throw new Error('OptiFine 安装器没有生成版本目录');
-    const targetId = String(name || '').trim().replace(/[\\/:*?"<>|]/g, '_').replace(/^\.+/, '') || created;
+    const targetId = sanitizeVersionName(name, created) || created;
     if (targetId !== created && fs.existsSync(versionDir(gameDir, targetId))) throw new Error(`版本「${targetId}」已存在`);
 
     // 把临时安装结果搬回真实游戏目录

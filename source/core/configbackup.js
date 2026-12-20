@@ -28,6 +28,28 @@ function isPlainObject(v) {
   return !!v && typeof v === 'object' && !Array.isArray(v);
 }
 
+const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+/** 递归克隆并剔除原型污染键，仅保留 JSON 可表示的基础值 */
+function safeValue(v, depth = 0) {
+  if (depth > 12) return undefined;
+  if (v === null || typeof v === 'string' || typeof v === 'boolean') return v;
+  if (typeof v === 'number') return Number.isFinite(v) ? v : undefined;
+  if (Array.isArray(v)) {
+    return v.map((x) => safeValue(x, depth + 1)).filter((x) => x !== undefined);
+  }
+  if (isPlainObject(v)) {
+    const out = {};
+    for (const k of Object.keys(v)) {
+      if (DANGEROUS_KEYS.has(k)) continue;
+      const sv = safeValue(v[k], depth + 1);
+      if (sv !== undefined) out[k] = sv;
+    }
+    return out;
+  }
+  return undefined;
+}
+
 function buildBackup(configData) {
   const data = {};
   for (const key of BACKUP_KEYS) {
@@ -56,7 +78,8 @@ function sanitizeImported(raw) {
     const v = src[key];
     const def = DEFAULTS[key];
     if (OBJECT_KEYS.has(key)) {
-      if (isPlainObject(v)) out[key] = v;
+      const clean = isPlainObject(v) ? safeValue(v) : undefined;
+      if (isPlainObject(clean)) out[key] = clean;
       else skipped++;
     } else if (ARRAY_KEYS.has(key)) {
       if (Array.isArray(v)) out[key] = v.filter((x) => typeof x === 'string');

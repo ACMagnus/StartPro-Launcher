@@ -1,0 +1,146 @@
+'use strict';
+/**
+ * 配置持久化与备份导入离线测试：
+ * 原子写入、.bak 自动恢复、损坏文件保留、默认值深拷贝、原型污染键剔除。
+ * 运行：node scripts/config-test.js
+ */
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const assert = require('assert');
+const { Config, DEFAULTS } = require('../core/config');
+const { buildBackup, sanitizeImported } = require('../core/configbackup');
+
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'spl-config-test-'));
+let pass = 0;
+const ok = (name, cond) => {
+  assert(cond, name);
+  pass++;
+  console.log('PASS', name);
+};
+
+function dir(name) {
+  const d = path.join(root, name);
+  fs.mkdirSync(d, { recursive: true });
+  return d;
+}
+function leftoverTemps(d) {
+  return fs.readdirSync(d).filter((n) => n.endsWith('.tmp'));
+}
+
+try {
+  // 1. 默认值深拷贝：不同 Config 实例之间不能共享数组/对象，也不能污染 DEFAULTS
+  const d1 = dir('defaults-a');
+  const a = new Config(d1);
+  ok('首次启动 isNew=true 且默认值生效', a.isNew === true && a.get('customInfo') === 'StartPro');
+  a.get('gameFolders').unshift('/tmp/extra-folder');
+  a.get('versionSettings')['v1'] = { isolation: 'on' };
+  const d2 = dir('defaults-b');
+  const b = new Config(d2);
+  ok('不同 Config 实例不共享 gameFolders/versionSettings 引用',
+    !b.get('gameFolders').includes('/tmp/extra-folder') && !b.get('versionSettings').v1);
+  ok('修改实例配置不会污染 DEFAULTS',
+    !DEFAULTS.gameFolders.includes('/tmp/extra-folder') && !DEFAULTS.versionSettings.v1);
+
+  // 2. 原子写入 + 首次保存生成 .bak + 后续保存保留上一份有效配置
+  const d3 = dir('atomic');
+  const c = new Config(d3);
+  const homeDir = path.join(root, 'game-home');
+  c.set({ gameDir: homeDir, customInfo: 'A', versionSettings: { v1: { memoryMode: 'custom', maxMemory: 2048 } } });
+  const mainFile = path.join(d3, 'config.json');
+  const bakFile = mainFile + '.bak';
+  ok('保存后主配置与首次备份均存在且为有效 JSON',
+    fs.existsSync(mainFile) && fs.existsSync(bakFile) && JSON.parse(fs.readFileSync(bakFile, 'utf8')).customInfo === 'A');
+  c.set({ customInfo: 'B', starredVersions: ['1.21.4'] });
+  const mainObj = JSON.parse(fs.readFileSync(mainFile, 'utf8'));
+  const bakObj = JSON.parse(fs.readFileSync(bakFile, 'utf8'));
+  ok('第二次保存后主配置为新值、备份为上一份有效配置',
+    mainObj.customInfo === 'B' && mainObj.starredVersions.includes('1.21.4')
+      && bakObj.customInfo === 'A' && !(bakObj.starredVersions || []).includes('1.21.4')
+      && leftoverTemps(d3).length === 0);
+  ok('保存后的 gameFolders 自动包含新 gameDir', mainObj.gameFolders.includes(homeDir));
+
+  // 3. 主配置损坏：自动从 .bak 恢复并保留损坏文件，同时恢复主文件供下次正常启动
+  fs.writeFileSync(mainFile, '{broken json', 'utf8');
+  const restored = new Config(d3);
+  ok('主配置损坏时自动从备份恢复关键设置与账号数据',
+    restored.loadedFromBackup === true && restored.get('customInfo') === 'A' && restored.get('gameDir') === homeDir
+      && restored.get('versionSettings').v1.maxMemory === 2048);
+  ok('损坏的主配置被另存为 config.json.corrupt 且原内容完整',
+    fs.existsSync(mainFile + '.corrupt') && fs.readFileSync(mainFile + '.corrupt', 'utf8') === '{broken json');
+  ok('恢复后主配置已写回有效 JSON，并给出恢复提示',
+    JSON.parse(fs.readFileSync(mainFile, 'utf8')).customInfo === 'A' && /备份恢复/.test(restored.recoveryNotice()));
+  const recheck = new Config(d3);
+  ok('下一次启动直接读取主配置，不再重复走恢复流程',
+    recheck.loadedFromBackup === false && recheck.recoveryNotice() === '' && recheck.get('customInfo') === 'A');
+
+  // 4. 主配置与备份同时丢失/损坏：落回默认值但明确记录错误并保留损坏文件
+  const d4 = dir('no-backup');
+  const main4 = path.join(d4, 'config.json');
+  fs.writeFileSync(main4, '[]', 'utf8'); // 根节点不是对象同样视为损坏
+  const broken = new Config(d4);
+  ok('无可用备份时使用默认配置但不静默：loadError 与提示均存在',
+    broken.loadedFromBackup === false && !!broken.loadError && /默认设置/.test(broken.recoveryNotice())
+      && broken.isNew === false && broken.get('customInfo') === 'StartPro');
+  ok('非对象 JSON 同样被保留为 corrupt 文件', fs.existsSync(main4 + '.corrupt') && fs.readFileSync(main4 + '.corrupt', 'utf8') === '[]');
+  ok('默认配置同样补全 gameFolders 且无临时文件残留', broken.get('gameFolders').includes(broken.get('gameDir')) && leftoverTemps(d4).length === 0);
+
+  // 5. 备份也损坏时不能误判为已恢复
+  const d5 = dir('both-broken');
+  fs.writeFileSync(path.join(d5, 'config.json'), '{bad-main', 'utf8');
+  fs.writeFileSync(path.join(d5, 'config.json.bak'), '{bad-bak', 'utf8');
+  const both = new Config(d5);
+  ok('主配置与备份同时损坏时回退默认值并保留 loadError',
+    both.loadedFromBackup === false && !!both.loadError && both.get('customInfo') === 'StartPro');
+
+  // 6. 写入失败不产生半截主文件或临时文件
+  const d6 = dir('save-fail');
+  const main6 = path.join(d6, 'config.json');
+  fs.mkdirSync(main6); // 让 rename 覆盖目录失败
+  const badSave = new Config(d6);
+  const okSave = badSave.save();
+  ok('保存失败返回 false、记录错误且不遗留临时文件',
+    okSave === false && !!badSave.lastSaveError && leftoverTemps(d6).length === 0);
+  fs.rmSync(d6, { recursive: true, force: true });
+
+  // 7. 配置备份：导出不含敏感字段与路径，导入剔除原型污染键并保留正常嵌套设置
+  const exported = buildBackup({
+    customInfo: 'MyPack',
+    maxMemory: 4096,
+    versionSettings: { v1: { isolation: 'on' } },
+    accounts: [{ accessToken: 'secret' }],
+    aiApiKey: 'sk-secret',
+    gameDir: '/secret/path',
+    curseForgeApiKey: 'cf-secret',
+  });
+  ok('导出备份剔除账号、API Key、Client ID 与机器路径',
+    exported.data.customInfo === 'MyPack' && exported.data.maxMemory === 4096
+      && !('accounts' in exported.data) && !('aiApiKey' in exported.data)
+      && !('curseForgeApiKey' in exported.data) && !('gameDir' in exported.data));
+  const rawImport = JSON.parse(`{
+    "customInfo": "Imported",
+    "maxMemory": 3072,
+    "themeColor": 123,
+    "accounts": [{"secret": 1}],
+    "aiApiKey": "leak",
+    "versionSettings": {
+      "__proto__": {"polluted": true},
+      "constructor": {"x": 1},
+      "v1": {"isolation": "on", "nested": {"__proto__": {"a": 1}, "ok": 2, "bad": null}}
+    }
+  }`);
+  const imported = sanitizeImported(rawImport);
+  const vs = imported.patch.versionSettings;
+  ok('导入备份只接受白名单字段并记录跳过数量',
+    imported.patch.customInfo === 'Imported' && imported.patch.maxMemory === 3072
+      && !('accounts' in imported.patch) && !('aiApiKey' in imported.patch) && imported.skipped === 1);
+  ok('导入备份剔除 __proto__/constructor 等危险键且不污染原型',
+    Object.getPrototypeOf(vs) === Object.prototype && !Object.prototype.hasOwnProperty.call(vs, '__proto__')
+      && !Object.prototype.hasOwnProperty.call(vs, 'constructor') && vs.v1.isolation === 'on'
+      && vs.v1.nested.ok === 2 && vs.v1.nested.bad === null
+      && Object.getPrototypeOf(vs.v1.nested) === Object.prototype && ({}).polluted === undefined);
+
+  console.log(`\n配置持久化与备份测试：${pass}/${pass} 通过`);
+} finally {
+  fs.rmSync(root, { recursive: true, force: true });
+}

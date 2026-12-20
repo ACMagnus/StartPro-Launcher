@@ -12,6 +12,7 @@ const crypto = require('crypto');
 const { spawn } = require('child_process');
 const AdmZip = require('adm-zip');
 const { downloadFile } = require('./net');
+const { validateZipEntries } = require('./saves');
 
 const DEFAULT_MANIFEST_URL = 'https://acmagnus.github.io/StartPro-Launcher/update.json';
 // GitHub Pages 偶发 503/超时时，直接回退到仓库 main 分支里的同一份清单
@@ -138,13 +139,20 @@ async function stageUpdate(info, destDir, onProgress = null) {
   const safeVersion = String(info.version).replace(/[^\w.-]/g, '_');
   const staging = path.join(destDir, `staging-${safeVersion}`);
   await fsp.rm(staging, { recursive: true, force: true }).catch(() => {});
-  const zip = new AdmZip(downloaded.file);
-  await new Promise((resolve, reject) => {
-    zip.extractAllToAsync(staging, true, true, (err) => (err ? reject(err) : resolve()));
-  }).catch(async (err) => {
+  try {
+    // 即使更新包带 SHA-256 校验，也在解压前拦住 ../、绝对路径、盘符与符号链接条目，
+    // 防止自定义更新源或打包失误把文件写到 staging 之外
+    validateZipEntries(downloaded.file, staging);
+    const zip = new AdmZip(downloaded.file);
+    await new Promise((resolve, reject) => {
+      zip.extractAllToAsync(staging, true, true, (err) => (err ? reject(err) : resolve()));
+    }).catch((err) => {
+      throw new Error(`更新包解压失败：${err.message || err}`);
+    });
+  } catch (err) {
     await fsp.rm(staging, { recursive: true, force: true }).catch(() => {});
-    throw new Error(`更新包解压失败：${err.message || err}`);
-  });
+    throw err.message && err.message.startsWith('更新包') ? err : new Error(String(err.message || err));
+  }
   const root = await findPackageRoot(staging);
   return { root, file: downloaded.file, size: downloaded.size, staging };
 }

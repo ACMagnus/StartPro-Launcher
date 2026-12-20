@@ -371,5 +371,6 @@ module.exports = {
   resolveBackupFile,
   listBackupDir,
   saveRoots,
+  validateZipEntries,
   GAME_TYPES,
 };
