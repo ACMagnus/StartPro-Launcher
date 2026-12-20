@@ -1,7 +1,7 @@
 {
-  "version": "1.5.0",
-  "notes": "下载 / 安装任务新增取消按钮：立即中断单连接与多段并发下载、停止后续队列并清理临时文件；版本选择页新增版本卡片右键菜单（设为当前 / 打开目录 / 版本设置 / 复制 / 删除）；网络层统一接入取消信号。",
-  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.0/StartPro-Launcher-1.5.0.zip",
-  "sha256": "bcbc249e179aa543193369fed92a73f6078744adaa964135e673dc6b41539fa4",
+  "version": "1.5.1",
+  "notes": "更新检查更抗抖动：官方 update.json 偶发 503、超时或坏 JSON 时自动重试最多 3 次，并在 GitHub Pages 不可用时自动回退到仓库 main 分支的 raw 清单，不再一次失败就误报；新增更新检查离线测试（11 项）。",
+  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.1/StartPro-Launcher-1.5.1.zip",
+  "sha256": "59524863cfa5c5c0e15c0f0e10fb5c12d33ab2366ced06544d56b18bc7e78981",
   "publishedAt": "2026-12-20"
 }

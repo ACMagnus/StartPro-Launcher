@@ -14,6 +14,8 @@ const AdmZip = require('adm-zip');
 const { downloadFile } = require('./net');
 
 const DEFAULT_MANIFEST_URL = 'https://acmagnus.github.io/StartPro-Launcher/update.json';
+// GitHub Pages 偶发 503/超时时，直接回退到仓库 main 分支里的同一份清单
+const DEFAULT_MANIFEST_FALLBACKS = ['https://raw.githubusercontent.com/ACMagnus/StartPro-Launcher/main/update.json'];
 const fsp = fs.promises;
 
 function compareVersion(a, b) {
@@ -38,15 +40,37 @@ async function sha256File(file) {
   });
 }
 
-async function check(url, currentVersion) {
+function manifestCandidates(target, fallbackUrls = []) {
+  const list = [target, ...(fallbackUrls || [])];
+  if (target === DEFAULT_MANIFEST_URL) list.push(...DEFAULT_MANIFEST_FALLBACKS);
+  return list.filter((u, i, a) => u && a.indexOf(u) === i);
+}
+
+async function check(url, currentVersion, opts = {}) {
   const target = String(url || '').trim() || DEFAULT_MANIFEST_URL;
-  const res = await fetch(target, {
-    headers: { 'User-Agent': `StartPro/${String(currentVersion || '').replace(/[^\w.-]/g, '')}`, Accept: 'application/json' },
-    signal: AbortSignal.timeout(20000),
-  });
-  if (!res.ok) throw new Error(`更新清单请求失败：HTTP ${res.status}`);
-  const data = await res.json();
-  if (!data || !data.version) throw new Error('更新清单格式不正确');
+  const { retries = 3, timeout = 15000, fallbackUrls = [], retryDelay = 500 } = opts || {};
+  const candidates = manifestCandidates(target, fallbackUrls);
+  const headers = { 'User-Agent': `StartPro/${String(currentVersion || '').replace(/[^\w.-]/g, '')}`, Accept: 'application/json' };
+  let data = null;
+  let lastErr = null;
+  for (let round = 0; round < Math.max(1, retries) && !data; round++) {
+    for (const cur of candidates) {
+      try {
+        const res = await fetch(cur, { headers, signal: AbortSignal.timeout(timeout) });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const body = await res.json();
+        if (!body || !body.version) throw new Error('更新清单格式不正确');
+        data = body;
+        break;
+      } catch (e) {
+        lastErr = e;
+      }
+    }
+    if (!data && round < Math.max(1, retries) - 1 && retryDelay > 0) {
+      await new Promise((r) => setTimeout(r, retryDelay * (round + 1)));
+    }
+  }
+  if (!data) throw new Error(`更新清单请求失败：${lastErr && lastErr.message ? lastErr.message : lastErr || '未知错误'}`);
   return {
     current: currentVersion,
     version: String(data.version),
@@ -208,6 +232,7 @@ async function installUpdate(info, opts = {}) {
 
 module.exports = {
   DEFAULT_MANIFEST_URL,
+  DEFAULT_MANIFEST_FALLBACKS,
   check,
   downloadUpdate,
   stageUpdate,
