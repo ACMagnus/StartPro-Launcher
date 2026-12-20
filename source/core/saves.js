@@ -1,0 +1,347 @@
+'use strict';
+/**
+ * 存档管理（PCL 百宝箱同款思路）：
+ * 扫描全局与版本隔离目录下的所有单人存档，读取 level.dat 显示世界名/游戏模式，
+ * 支持 zip 备份、从备份或外部 zip 导入、删除（交给回收站）。
+ */
+const fs = require('fs');
+const fsp = fs.promises;
+const path = require('path');
+const zlib = require('zlib');
+const crypto = require('crypto');
+const { execFile } = require('child_process');
+const { readNbt } = require('./nbt');
+const { versionsDir } = require('./version');
+
+const GAME_TYPES = ['生存模式', '创造模式', '冒险模式', '旁观模式'];
+
+function inside(root, target) {
+  const r = path.resolve(root);
+  const t = path.resolve(target);
+  return t === r || t.startsWith(r + path.sep);
+}
+
+function safeName(s, fallback = '世界') {
+  const v = String(s || '')
+    .replace(/[\\/:*?"<>|\x00-\x1f]/g, '_')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 48);
+  return v || fallback;
+}
+
+function stamp(d = new Date()) {
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+}
+
+/** 当前游戏目录中所有可能出现存档的位置：全局 saves + 每个版本的隔离 saves */
+async function saveRoots(gameDir) {
+  const roots = [{ dir: path.join(gameDir, 'saves'), scope: 'global', versionId: '' }];
+  const vdir = versionsDir(gameDir);
+  let names = [];
+  try {
+    names = await fsp.readdir(vdir);
+  } catch {
+    return roots;
+  }
+  for (const name of names.sort((a, b) => a.localeCompare(b, 'zh-CN'))) {
+    const sd = path.join(vdir, name, 'saves');
+    try {
+      if ((await fsp.stat(sd)).isDirectory()) roots.push({ dir: sd, scope: 'version', versionId: name });
+    } catch {}
+  }
+  return roots;
+}
+
+async function listBackupDir(gameDir) {
+  return path.join(gameDir, 'backups', 'saves');
+}
+
+async function dirSize(dir) {
+  let total = 0;
+  let stack = [dir];
+  let guard = 0;
+  while (stack.length && guard < 20000) {
+    const cur = stack.pop();
+    let entries;
+    try {
+      entries = await fsp.readdir(cur, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const ent of entries) {
+      guard++;
+      const p = path.join(cur, ent.name);
+      try {
+        if (ent.isDirectory()) stack.push(p);
+        else if (ent.isFile()) total += (await fsp.stat(p)).size;
+      } catch {}
+    }
+  }
+  return total;
+}
+
+async function readWorldMeta(dir) {
+  const levelPath = path.join(dir, 'level.dat');
+  let raw;
+  try {
+    raw = await fsp.readFile(levelPath);
+  } catch {
+    return null;
+  }
+  let data = null;
+  try {
+    const nbt = readNbt(zlib.gunzipSync(raw));
+    data = nbt.data && nbt.data.Data ? nbt.data.Data : nbt.data;
+  } catch {
+    // level.dat 损坏的存档仍然列出来，让用户可以备份或清理
+    data = {};
+  }
+  const name = typeof data.LevelName === 'string' && data.LevelName.trim() ? data.LevelName.trim() : path.basename(dir);
+  const lastPlayed = Number(data.LastPlayed) || 0;
+  const gameType = Number.isInteger(data.GameType) ? data.GameType : -1;
+  const versionName = (data.Version && data.Version.Name) || '';
+  let icon = null;
+  try {
+    const iconPath = path.join(dir, 'icon.png');
+    const st = await fsp.stat(iconPath);
+    if (st.isFile() && st.size > 0 && st.size <= 512 * 1024) {
+      icon = `data:image/png;base64,${(await fsp.readFile(iconPath)).toString('base64')}`;
+    }
+  } catch {}
+  return { name, lastPlayed, gameType, gameTypeLabel: GAME_TYPES[gameType] || '未知模式', versionName, icon };
+}
+
+/** 列出所有存档；同一路径只出现一次 */
+async function listSaves(gameDir) {
+  if (!gameDir) return [];
+  const roots = await saveRoots(gameDir);
+  const seen = new Set();
+  const out = [];
+  for (const root of roots) {
+    let entries;
+    try {
+      entries = await fsp.readdir(root.dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const ent of entries) {
+      if (!ent.isDirectory()) continue;
+      const dir = path.join(root.dir, ent.name);
+      const real = path.resolve(dir);
+      if (seen.has(real)) continue;
+      seen.add(real);
+      const meta = await readWorldMeta(dir);
+      if (!meta) continue;
+      let st;
+      try {
+        st = await fsp.stat(dir);
+      } catch {
+        continue;
+      }
+      const size = await dirSize(dir);
+      out.push({
+        key: crypto.createHash('sha1').update(real).digest('hex').slice(0, 16),
+        dir,
+        folder: ent.name,
+        scope: root.scope,
+        versionId: root.versionId,
+        name: meta.name,
+        gameType: meta.gameType,
+        gameTypeLabel: meta.gameTypeLabel,
+        versionName: meta.versionName,
+        icon: meta.icon,
+        size,
+        lastPlayed: meta.lastPlayed || st.mtimeMs,
+        mtime: st.mtimeMs,
+      });
+    }
+  }
+  return out.sort((a, b) => b.lastPlayed - a.lastPlayed);
+}
+
+/** 校验并返回合法存档目录，挡住来自渲染层的任意路径 */
+async function resolveSaveDir(gameDir, dir) {
+  if (!gameDir || !dir) throw new Error('缺少存档路径');
+  const abs = path.resolve(dir);
+  const roots = await saveRoots(gameDir);
+  if (!roots.some((r) => inside(r.dir, abs) && abs !== path.resolve(r.dir))) throw new Error('存档路径不在当前游戏目录内');
+  const st = await fsp.stat(abs).catch(() => null);
+  if (!st || !st.isDirectory()) throw new Error('存档不存在或已被移动');
+  return abs;
+}
+
+async function resolveBackupFile(gameDir, file) {
+  const dir = await listBackupDir(gameDir);
+  const abs = path.resolve(String(file || ''));
+  if (!inside(dir, abs) || !/\.zip$/i.test(abs)) throw new Error('备份文件不在备份目录内');
+  const st = await fsp.stat(abs).catch(() => null);
+  if (!st || !st.isFile()) throw new Error('备份不存在或已被移动');
+  return abs;
+}
+
+function run(cmd, args, opts = {}) {
+  return new Promise((resolve, reject) => {
+    execFile(cmd, args, { windowsHide: true, maxBuffer: 4 * 1024 * 1024, ...opts }, (err, stdout, stderr) => {
+      if (err) reject(new Error(String(stderr || err.message || err).trim().slice(0, 300)));
+      else resolve(stdout);
+    });
+  });
+}
+
+function psQuote(s) {
+  return "'" + String(s).replace(/'/g, "''") + "'";
+}
+
+/** 压缩整个目录；优先用系统自带 zip / PowerShell（流式、低内存），不可用时退回 adm-zip */
+async function zipDir(srcDir, destZip) {
+  await fsp.mkdir(path.dirname(destZip), { recursive: true });
+  try {
+    if (process.platform === 'win32') {
+      await run('powershell.exe', [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        `Compress-Archive -Path ${psQuote(path.join(srcDir, '*'))} -DestinationPath ${psQuote(destZip)} -Force`,
+      ]);
+    } else {
+      await run('zip', ['-q', '-r', '-1', destZip, '.'], { cwd: srcDir });
+    }
+    if ((await fsp.stat(destZip)).size > 0) return;
+  } catch {}
+  const AdmZip = require('adm-zip');
+  const zip = new AdmZip();
+  zip.addLocalFolder(srcDir);
+  zip.writeZip(destZip);
+}
+
+async function extractZip(zipFile, targetDir) {
+  await fsp.mkdir(targetDir, { recursive: true });
+  try {
+    if (process.platform === 'win32') {
+      await run('powershell.exe', [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        `Expand-Archive -LiteralPath ${psQuote(zipFile)} -DestinationPath ${psQuote(targetDir)} -Force`,
+      ]);
+    } else {
+      await run('unzip', ['-q', '-o', zipFile, '-d', targetDir]);
+    }
+    return;
+  } catch {}
+  const AdmZip = require('adm-zip');
+  new AdmZip(zipFile).extractAllTo(targetDir, true);
+}
+
+async function findLevelDir(dir, depth = 2) {
+  const entries = await fsp.readdir(dir, { withFileTypes: true }).catch(() => []);
+  if (entries.some((e) => e.isFile() && e.name === 'level.dat')) return dir;
+  if (depth <= 0) return null;
+  const dirs = entries
+    .filter((e) => e.isDirectory() && !e.name.startsWith('__MACOSX'))
+    .map((e) => path.join(dir, e.name));
+  for (const d of dirs) {
+    const r = await findLevelDir(d, depth - 1);
+    if (r) return r;
+  }
+  return null;
+}
+
+async function uniqueDir(parent, base) {
+  let name = safeName(base, '存档');
+  let target = path.join(parent, name);
+  for (let i = 2; i < 1000; i++) {
+    try {
+      await fsp.access(target);
+      name = `${safeName(base, '存档')}-${i}`;
+      target = path.join(parent, name);
+    } catch {
+      return { name, target };
+    }
+  }
+  const name2 = `${safeName(base, '存档')}-${Date.now()}`;
+  return { name: name2, target: path.join(parent, name2) };
+}
+
+/** 把指定存档备份为 zip（不修改原存档） */
+async function backupSave(gameDir, dir) {
+  const src = await resolveSaveDir(gameDir, dir);
+  const meta = (await readWorldMeta(src)) || { name: path.basename(src) };
+  const backups = await listBackupDir(gameDir);
+  await fsp.mkdir(backups, { recursive: true });
+  const base = safeName(meta.name || path.basename(src));
+  let dest = path.join(backups, `${base}-${stamp()}.zip`);
+  for (let i = 2; i < 100 && fs.existsSync(dest); i++) dest = path.join(backups, `${base}-${stamp()}-${i}.zip`);
+  await zipDir(src, dest);
+  const st = await fsp.stat(dest);
+  return { ok: true, file: dest, name: path.basename(dest), size: st.size, createdAt: st.mtimeMs };
+}
+
+async function listBackups(gameDir) {
+  const dir = await listBackupDir(gameDir);
+  let names = [];
+  try {
+    names = await fsp.readdir(dir);
+  } catch {
+    return [];
+  }
+  const out = [];
+  for (const name of names) {
+    if (!/\.zip$/i.test(name)) continue;
+    const file = path.join(dir, name);
+    try {
+      const st = await fsp.stat(file);
+      if (!st.isFile()) continue;
+      out.push({ file, name, size: st.size, createdAt: st.mtimeMs });
+    } catch {}
+  }
+  return out.sort((a, b) => b.createdAt - a.createdAt).slice(0, 100);
+}
+
+/** 从 zip（备份或外部整合包里的单存档）导入为新存档，不覆盖现有世界 */
+async function importZip(gameDir, zipFile, opts = {}) {
+  if (!gameDir) throw new Error('未设置游戏目录');
+  const absZip = path.resolve(String(zipFile || ''));
+  if (!/\.zip$/i.test(absZip)) throw new Error('只支持导入 .zip 格式的存档压缩包');
+  const st = await fsp.stat(absZip).catch(() => null);
+  if (!st || !st.isFile()) throw new Error('找不到压缩包文件');
+  const savesDir = path.join(gameDir, 'saves');
+  await fsp.mkdir(savesDir, { recursive: true });
+  const tmp = path.join(gameDir, 'backups', `.import-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+  await fsp.mkdir(tmp, { recursive: true });
+  try {
+    await extractZip(absZip, tmp);
+    const worldDir = await findLevelDir(tmp, 2);
+    if (!worldDir) throw new Error('压缩包里没有找到 level.dat，不是有效的 Minecraft 存档');
+    const meta = (await readWorldMeta(worldDir)) || {};
+    const baseName = opts.folderName || meta.name || path.basename(absZip, path.extname(absZip));
+    const { name, target } = await uniqueDir(savesDir, baseName);
+    await fsp.rename(worldDir, target).catch(async () => {
+      await fsp.cp(worldDir, target, { recursive: true });
+    });
+    return { ok: true, dir: target, name, worldName: meta.name || name };
+  } finally {
+    await fsp.rm(tmp, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+async function importBackup(gameDir, backupFile) {
+  const abs = await resolveBackupFile(gameDir, backupFile);
+  const folderName = path.basename(abs, path.extname(abs)).replace(/-\d{8}-\d{6}(-\d+)?$/, '') || '恢复的存档';
+  return importZip(gameDir, abs, { folderName });
+}
+
+module.exports = {
+  listSaves,
+  listBackups,
+  backupSave,
+  importBackup,
+  importZip,
+  resolveSaveDir,
+  resolveBackupFile,
+  listBackupDir,
+  saveRoots,
+  GAME_TYPES,
+};

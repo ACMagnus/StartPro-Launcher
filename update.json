@@ -1,7 +1,7 @@
 {
-  "version": "1.2.5",
-  "notes": "极致优化：首屏只加载核心模块，页面脚本按需加载 + 空闲预取；Java 扫描异步化并缓存，手动 Java 满足要求时不再扫整机；大文件下载改为块级工作窃取分段（4–24 并发、15 秒空闲自动重连），分段直连最终 CDN；Java 自动下载接入分段并校验 SHA-256；安装版本时客户端、依赖库、资源三路并行，资源并发 96。",
-  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.2.5/StartPro-Launcher-1.2.5.zip",
-  "sha256": "3a551fcb47aea246a8086ac28fccec963cd845206ed4ee69aef2b2e18d550da1",
+  "version": "1.2.6",
+  "notes": "百宝箱补齐：新增存档管理（备份为 zip、还原为新世界不覆盖原存档、导入存档 zip、移入回收站）、截图管理（本地缩略图、大图预览、文件位置与删除）、服务器列表（读写 servers.dat，Server List Ping 测速并显示延迟、版本、在线人数与 MOTD，支持增删改与 SRV 解析）；删除操作优先进系统回收站，不可用时退回游戏目录 .spl-trash。",
+  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.2.6/StartPro-Launcher-1.2.6.zip",
+  "sha256": "247d4f1f84b47b2bc69dd7b98e9a0ad4494e7d070609d30e61207ea27a22b625",
   "publishedAt": "2026-12-20"
 }

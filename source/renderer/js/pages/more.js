@@ -47,8 +47,11 @@
 
       const side = [
         ['help', '帮助', 'help'],
-        ['about', '关于与鸣谢', 'info'],
+        ['saves', '存档管理', 'save'],
+        ['shots', '截图管理', 'image'],
+        ['servers', '服务器列表', 'globe'],
         ['toolbox', '百宝箱', 'box'],
+        ['about', '关于与鸣谢', 'info'],
       ]
         .map(
           ([id, label, icon]) =>
@@ -138,9 +141,18 @@
             <div class="help-row" style="cursor:pointer" data-open-url="https://meloong.com/afd/a/LTCat"><span class="help-ico faq">¥</span><div class="help-main"><div class="help-title">赞助 PCL2 作者</div><div class="help-desc">如果 PCL2 帮到了你，可以通过爱发电支持龙腾猫跃</div></div><span class="help-go">${Icons.link || Icons.chevron}</span></div>
             <div class="help-row"><span class="help-ico stone">${Icons.box}</span><div class="help-main"><div class="help-title">Mojang Studios</div><div class="help-desc">Minecraft 与官方版本清单</div></div></div>
           </div>`;
+      } else if (tab === 'saves') {
+        body = renderSaves(pd);
+      } else if (tab === 'shots') {
+        body = renderShots(pd);
+      } else if (tab === 'servers') {
+        body = renderServers(pd);
       } else {
         body = `
           <div class="more-grid">
+            <div class="more-tile" data-act="goSaves"><div class="mt-icon">${Icons.save}</div><div><div class="mt-title">存档管理</div><div class="mt-desc">备份、还原与导入单人世界</div></div></div>
+            <div class="more-tile" data-act="goShots"><div class="mt-icon">${Icons.image}</div><div><div class="mt-title">截图管理</div><div class="mt-desc">缩略图浏览、大图预览与清理</div></div></div>
+            <div class="more-tile" data-act="goServers"><div class="mt-icon">${Icons.globe}</div><div><div class="mt-title">服务器列表</div><div class="mt-desc">管理 servers.dat，测试延迟与人数</div></div></div>
             <div class="more-tile" data-act="crash"><div class="mt-icon">${Icons.alert}</div><div><div class="mt-title">崩溃分析</div><div class="mt-desc">读取 crash-report / latest.log 并给出排查建议</div></div></div>
             <div class="more-tile" data-act="update"><div class="mt-icon">${Icons.refresh || Icons.download}</div><div><div class="mt-title">检查更新</div><div class="mt-desc">从更新清单获取新版本并下载</div></div></div>
             <div class="more-tile diagnose" data-act="diagnose"><div class="mt-icon">${Icons.shield}</div><div><div class="mt-title">全面检查</div><div class="mt-desc">Java、版本文件、网络、内存、账号一次查完</div></div></div>
@@ -237,10 +249,660 @@
           else if (act === 'log') showLog(state);
           else if (act === 'config') showConfig(state);
           else if (act === 'links') showLinks();
+          else if (act === 'goSaves') { pd.moreTab = 'saves'; PCL.render(); }
+          else if (act === 'goShots') { pd.moreTab = 'shots'; PCL.render(); }
+          else if (act === 'goServers') { pd.moreTab = 'servers'; PCL.render(); }
         })
       );
+
+      const tab = pd.moreTab || 'help';
+      if (tab === 'saves') mountSaves(root, state);
+      else if (tab === 'shots') mountShots(root, state);
+      else if (tab === 'servers') mountServers(root, state);
     },
   };
+
+/* ==================== 存档管理 / 截图管理 / 服务器列表 ==================== */
+  const safeErr = (e, fallback) => {
+    let m = (e && e.message) || '';
+    const i = m.lastIndexOf('Error: ');
+    if (i >= 0) m = m.slice(i + 7);
+    m = m.trim();
+    return m || fallback || '操作失败';
+  };
+
+  const shortTime = (ts) => {
+    if (!ts) return '未知时间';
+    const d = new Date(ts);
+    if (isNaN(d)) return String(ts);
+    const now = new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    const md = `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    return d.getFullYear() === now.getFullYear() ? md : `${d.getFullYear()}-${md}`;
+  };
+
+  const loadingCard = (text) =>
+    `<div class="card more-card"><div class="feature-loading"><span class="spinner"></span><span>${PCL.esc(text)}</span></div></div>`;
+  const errorCard = (text, retryAttr) =>
+    `<div class="card more-card"><div class="feature-empty"><div class="fe-ico err">${Icons.alert}</div><div class="fe-title">读取失败</div><div class="fe-desc">${PCL.esc(text)}</div><div class="mt-10"><button class="btn small" ${retryAttr}>重试</button></div></div></div>`;
+  const emptyCard = (icon, title, desc, actionHtml = '') =>
+    `<div class="card more-card"><div class="feature-empty"><div class="fe-ico">${Icons[icon]}</div><div class="fe-title">${PCL.esc(title)}</div><div class="fe-desc">${PCL.esc(desc)}</div>${actionHtml ? `<div class="mt-10">${actionHtml}</div>` : ''}</div></div>`;
+  const headBar = (title, desc, actions = '') =>
+    `<div class="tool-head"><div class="tool-head-main"><div class="tool-title">${PCL.esc(title)}</div><div class="tool-sub">${PCL.esc(desc)}</div></div><div class="tool-actions">${actions}</div></div>`;
+
+  /* ------------------------------ 存档管理 ------------------------------ */
+  function renderSaves(pd) {
+    const sub = pd.svTab || 'worlds';
+    const d = pd.savesData;
+    const head = headBar(
+      '存档管理',
+      '备份、还原与导入单人世界。备份会打包整个存档目录，还原时作为新世界导入，不覆盖现有存档',
+      `<button class="btn small" data-sv="openBackup">${Icons.folder}备份目录</button>
+       <button class="btn small primary" data-sv="import">${Icons.download}导入存档</button>
+       <button class="btn small" data-sv="refresh" title="刷新">${Icons.refresh}</button>`
+    );
+    const count = d && d.items ? d.items.length : 0;
+    const bkCount = d && d.backups ? d.backups.length : 0;
+    const tabs = `<div class="sub-tabs">
+      <button class="sub-tab ${sub === 'worlds' ? 'on' : ''}" data-svtab="worlds">世界<span class="sub-num">${count}</span></button>
+      <button class="sub-tab ${sub === 'backups' ? 'on' : ''}" data-svtab="backups">备份<span class="sub-num">${bkCount}</span></button>
+    </div>`;
+
+    let inner = '';
+    if (!d || d.loading) {
+      inner = loadingCard('正在读取存档列表…');
+    } else if (d.error) {
+      inner = errorCard(d.error, 'data-sv="refresh"');
+    } else if (sub === 'worlds') {
+      if (!d.items.length) {
+        inner = emptyCard('box', '还没有存档', '进入单人游戏创建一个世界后，它会出现在这里。也可以点右上角「导入存档」导入别人的世界。');
+      } else {
+        inner = `<div class="card more-card sv-card">${d.items
+          .map((w) => {
+            const iconHtml = w.icon
+              ? `<img src="${w.icon}" alt="" draggable="false">`
+              : `<span class="sv-icon-ph">${Icons.box}</span>`;
+            const modeCls = `mode-${Number(w.gameType) || 0}`;
+            const tags = [
+              `<span class="tag sv-mode ${modeCls}">${PCL.esc(w.gameTypeLabel || '生存模式')}</span>`,
+              w.versionName ? `<span class="tag sv-ver">${PCL.esc(w.versionName)}</span>` : '',
+              w.scope === 'version'
+                ? `<span class="tag sv-iso" title="${PCL.esc('该存档从属于版本 ' + (w.versionId || ''))}">版本隔离 · ${PCL.esc(w.versionId || '')}</span>`
+                : '',
+            ]
+              .filter(Boolean)
+              .join('');
+            return `<div class="sv-row">
+              <div class="sv-icon">${iconHtml}</div>
+              <div class="sv-main">
+                <div class="sv-name"><span class="ellipsis">${PCL.esc(w.name)}</span>${tags}</div>
+                <div class="sv-sub"><span class="ellipsis">${PCL.esc(w.folder)}</span><span>${PCL.fmtSize(w.size)}</span><span title="${PCL.esc(new Date(w.lastPlayed || w.mtime || 0).toLocaleString('zh-CN'))}">最后游玩 ${shortTime(w.lastPlayed || w.mtime)}</span></div>
+              </div>
+              <div class="sv-actions">
+                <button class="btn small primary" data-sv-act="backup" data-dir="${PCL.esc(w.dir)}">${Icons.save}备份</button>
+                <button class="btn small" data-sv-act="open" data-dir="${PCL.esc(w.dir)}">打开</button>
+                <button class="btn small danger-ghost" data-sv-act="del" data-dir="${PCL.esc(w.dir)}">删除</button>
+              </div>
+            </div>`;
+          })
+          .join('')}</div>
+          <div class="tiny muted mt-8" style="padding:0 4px">删除会把存档移到系统回收站（系统回收站不可用时移到游戏目录的 .spl-trash），误删可以手动找回。</div>`;
+      }
+    } else if (!d.backups.length) {
+      inner = emptyCard('save', '还没有备份', '在世界列表里点某个存档右侧的「备份」，就会在这里生成一份完整的 zip 备份。');
+    } else {
+      inner = `<div class="card more-card sv-card">${d.backups
+        .map(
+          (b) => `<div class="sv-row">
+            <div class="sv-icon bk"><span class="sv-icon-ph">${Icons.save}</span></div>
+            <div class="sv-main">
+              <div class="sv-name"><span class="ellipsis">${PCL.esc(b.name)}</span><span class="tag sv-bk">备份包</span></div>
+              <div class="sv-sub"><span>${PCL.fmtSize(b.size)}</span><span title="${PCL.esc(new Date(b.createdAt || b.mtime || 0).toLocaleString('zh-CN'))}">${shortTime(b.createdAt || b.mtime)}</span><span class="ellipsis" title="${PCL.esc(b.file || '')}">${PCL.esc(b.file || '')}</span></div>
+            </div>
+            <div class="sv-actions">
+              <button class="btn small primary" data-sv-act="restore" data-file="${PCL.esc(b.file)}">${Icons.refresh}还原</button>
+              <button class="btn small" data-sv-act="bkopen" data-file="${PCL.esc(b.file)}">位置</button>
+              <button class="btn small danger-ghost" data-sv-act="bkdel" data-file="${PCL.esc(b.file)}">删除</button>
+            </div>
+          </div>`
+        )
+        .join('')}</div>
+        <div class="tiny muted mt-8" style="padding:0 4px">还原会新建一个世界，不会覆盖现有存档；备份文件默认保存在游戏目录的 backups/saves 下。</div>`;
+    }
+    return head + tabs + inner;
+  }
+
+  const onSavesPage = (state) =>
+    state.page === 'more' && (state.pageData.moreTab || 'help') === 'saves';
+  const onShotsPage = (state) =>
+    state.page === 'more' && (state.pageData.moreTab || 'help') === 'shots';
+  const onServersPage = (state) =>
+    state.page === 'more' && (state.pageData.moreTab || 'help') === 'servers';
+
+  async function loadSaves(state, silent = false) {
+    const pd = state.pageData;
+    if (pd._savesLoading) return;
+    pd._savesLoading = true;
+    if (!silent) {
+      pd.savesData = { loading: true, items: [], backups: [] };
+      if (onSavesPage(state)) PCL.render();
+    }
+    try {
+      const [items, backups] = await Promise.all([API.saves.list(), API.saves.backups()]);
+      pd.savesData = { items: items || [], backups: backups || [], loading: false };
+    } catch (e) {
+      pd.savesData = { items: [], backups: [], error: safeErr(e, '读取存档失败'), loading: false };
+    } finally {
+      pd._savesLoading = false;
+    }
+    if (onSavesPage(state)) PCL.render();
+  }
+
+  function mountSaves(root, state) {
+    const pd = state.pageData;
+    if (!pd.savesData) loadSaves(state);
+
+    PCL.$$('[data-svtab]', root).forEach((btn) =>
+      btn.addEventListener('click', () => {
+        pd.svTab = btn.dataset.svtab;
+        PCL.render();
+      })
+    );
+
+    PCL.$$('[data-sv]', root).forEach((btn) =>
+      btn.addEventListener('click', async () => {
+        const act = btn.dataset.sv;
+        if (act === 'refresh') {
+          loadSaves(state);
+        } else if (act === 'openBackup') {
+          API.saves.openBackupDir().catch((e) => PCL.toast(safeErr(e, '无法打开备份目录'), 'error'));
+        } else if (act === 'import') {
+          const old = btn.innerHTML;
+          btn.disabled = true;
+          btn.textContent = '选择文件…';
+          try {
+            const r = await API.saves.import();
+            if (r && r.canceled) return;
+            if (r && r.ok === false) throw new Error(r.error || '导入失败');
+            PCL.toast(`已导入存档「${(r && r.name) || '未命名'}」`, 'success', 3600);
+            await loadSaves(state, true);
+          } catch (e) {
+            PCL.toast(safeErr(e, '导入失败'), 'error', 5200);
+          } finally {
+            btn.disabled = false;
+            btn.innerHTML = old;
+          }
+        }
+      })
+    );
+
+    PCL.$$('[data-sv-act]', root).forEach((btn) =>
+      btn.addEventListener('click', async () => {
+        const act = btn.dataset.svAct;
+        const dir = btn.dataset.dir || '';
+        const file = btn.dataset.file || '';
+        if (act === 'backup') {
+          const old = btn.innerHTML;
+          btn.disabled = true;
+          btn.innerHTML = '备份中…';
+          try {
+            const r = await API.saves.backup(dir);
+            if (r && r.ok === false) throw new Error(r.error || '备份失败');
+            PCL.toast(`已备份：${(r && r.name) || ''}`, 'success', 3600);
+            await loadSaves(state, true);
+          } catch (e) {
+            PCL.toast(safeErr(e, '备份失败'), 'error', 5200);
+            btn.disabled = false;
+            btn.innerHTML = old;
+          }
+        } else if (act === 'open') {
+          API.saves.open(dir).then((r) => {
+            if (r && r.ok === false) PCL.toast(r.error || '打开失败', 'error', 4200);
+          }).catch((e) => PCL.toast(safeErr(e, '打开失败'), 'error', 4200));
+        } else if (act === 'del') {
+          PCL.confirm('删除存档', '删除后存档会被移到系统回收站，可以从回收站还原。确定删除吗？', async () => {
+            try {
+              const r = await API.saves.remove(dir);
+              PCL.toast(r && r.trashed === false ? '系统回收站不可用，已移到本地回收站 .spl-trash' : '存档已移到回收站', 'success', 3600);
+              await loadSaves(state, true);
+            } catch (e) {
+              PCL.toast(safeErr(e, '删除失败'), 'error', 5200);
+            }
+          }, '删除');
+        } else if (act === 'restore') {
+          PCL.confirm('还原备份', '备份会作为一个新存档导入，不会覆盖现有世界。确定还原吗？', async () => {
+            try {
+              const r = await API.saves.restore(file);
+              if (r && r.ok === false) throw new Error(r.error || '还原失败');
+              PCL.toast(`已还原为「${(r && r.name) || ''}」`, 'success', 3600);
+              await loadSaves(state, true);
+            } catch (e) {
+              PCL.toast(safeErr(e, '还原失败'), 'error', 5200);
+            }
+          }, '还原');
+        } else if (act === 'bkopen') {
+          API.saves.openBackup(file).catch((e) => PCL.toast(safeErr(e, '打开失败'), 'error', 4200));
+        } else if (act === 'bkdel') {
+          PCL.confirm('删除备份', '备份文件会被移到系统回收站。确定删除吗？', async () => {
+            try {
+              const r = await API.saves.removeBackup(file);
+              PCL.toast(r && r.trashed === false ? '系统回收站不可用，备份已移到 .spl-trash' : '备份已移到回收站', 'success', 3600);
+              await loadSaves(state, true);
+            } catch (e) {
+              PCL.toast(safeErr(e, '删除失败'), 'error', 5200);
+            }
+          }, '删除');
+        }
+      })
+    );
+  }
+
+  /* ------------------------------ 截图管理 ------------------------------ */
+  function renderShots(pd) {
+    const d = pd.shotsData;
+    const head = headBar(
+      '截图管理',
+      '游戏内按 F2 生成的截图会自动出现在这里，支持缩略图浏览与大图查看',
+      `<button class="btn small" data-shot="openDir">${Icons.folder}截图目录</button>
+       <button class="btn small" data-shot="refresh" title="刷新">${Icons.refresh}</button>`
+    );
+    let inner = '';
+    if (!d || d.loading) {
+      inner = loadingCard('正在扫描截图…');
+    } else if (d.error) {
+      inner = errorCard(d.error, 'data-shot="refresh"');
+    } else if (!d.items.length) {
+      inner = emptyCard(
+        'image',
+        '还没有截图',
+        '进入游戏后按 F2 截图，图片会保存在对应版本的 screenshots 文件夹里，并显示在这里。',
+        `<button class="btn small" data-shot="openDir">${Icons.folder}打开截图目录</button>`
+      );
+    } else {
+      inner = `<div class="shot-grid">${d.items
+        .map((s) => {
+          const thumb = d.thumbs && d.thumbs[s.key];
+          const thumbHtml = thumb
+            ? `<img src="${thumb}" alt="" draggable="false"><span class="shot-zoom">查看大图</span>`
+            : thumb === ''
+            ? `<span class="shot-noprev">无法预览</span>`
+            : `<span class="shot-loading-ico">${Icons.image}</span><span class="shot-zoom">查看大图</span>`;
+          return `<div class="shot-card" data-shot-card="${PCL.esc(s.key)}">
+            <button class="shot-thumb" data-shot-view="${PCL.esc(s.file)}" title="查看大图">${thumbHtml}</button>
+            <div class="shot-info">
+              <div class="shot-name ellipsis" title="${PCL.esc(s.name)}">${PCL.esc(s.name)}</div>
+              <div class="shot-sub">
+                <span>${PCL.fmtSize(s.size)}</span><span>${shortTime(s.mtime)}</span>
+                ${s.scope === 'version' ? `<span class="tag sv-iso" title="${PCL.esc('版本 ' + (s.versionId || ''))}">${PCL.esc(s.versionId || '版本隔离')}</span>` : ''}
+              </div>
+            </div>
+            <div class="shot-actions">
+              <button class="btn small" data-shot-open="${PCL.esc(s.file)}">文件位置</button>
+              <button class="btn small danger-ghost" data-shot-del="${PCL.esc(s.file)}">删除</button>
+            </div>
+          </div>`;
+        })
+        .join('')}</div>
+        <div class="tiny muted mt-8" style="padding:0 4px">共 ${d.items.length} 张截图 · 缩略图在本地生成，不上传任何内容。</div>`;
+    }
+    return head + inner;
+  }
+
+  async function loadShots(state, silent = false) {
+    const pd = state.pageData;
+    if (pd._shotsLoading) return;
+    pd._shotsLoading = true;
+    if (!silent) {
+      const oldThumbs = (pd.shotsData && pd.shotsData.thumbs) || {};
+      pd.shotsData = { loading: true, items: [], thumbs: oldThumbs };
+      if (onShotsPage(state)) PCL.render();
+    }
+    try {
+      const items = await API.screenshots.list();
+      const oldThumbs = (pd.shotsData && pd.shotsData.thumbs) || {};
+      pd.shotsData = { items: items || [], thumbs: oldThumbs, loading: false };
+    } catch (e) {
+      pd.shotsData = { items: [], thumbs: {}, error: safeErr(e, '读取截图失败'), loading: false };
+    } finally {
+      pd._shotsLoading = false;
+    }
+    if (onShotsPage(state)) PCL.render();
+    pumpThumbs(state);
+  }
+
+  function updateShotThumb(key, url) {
+    const cards = document.querySelectorAll(`[data-shot-card="${CSS.escape(String(key))}"] .shot-thumb`);
+    cards.forEach((btn) => {
+      if (url) btn.innerHTML = `<img src="${url}" alt="" draggable="false"><span class="shot-zoom">查看大图</span>`;
+      else btn.innerHTML = `<span class="shot-noprev">无法预览</span>`;
+    });
+  }
+
+  function pumpThumbs(state) {
+    const pd = state.pageData;
+    const d = pd.shotsData;
+    if (!d || !d.items || !d.items.length || !onShotsPage(state)) return;
+    const d2 = d;
+    let running = 0;
+    const queue = d2.items.filter((s) => !d2.thumbs[s.key]);
+    const next = () => {
+      while (running < 4 && queue.length) {
+        const s = queue.shift();
+        if (d2.thumbs[s.key]) continue;
+        const key = s.key;
+        running++;
+        API.screenshots.thumb(s.file)
+          .then((r) => {
+            const url = r && r.ok ? r.dataUrl : '';
+            if (pd.shotsData !== d2) return;
+            d2.thumbs[key] = url;
+            updateShotThumb(key, url);
+          })
+          .catch(() => {
+            if (pd.shotsData !== d2) return;
+            d2.thumbs[key] = '';
+            updateShotThumb(key, '');
+          })
+          .finally(() => {
+            running--;
+            next();
+          });
+      }
+    };
+    next();
+  }
+
+  function viewShot(state, file) {
+    const pd = state.pageData;
+    const item = ((pd.shotsData && pd.shotsData.items) || []).find((x) => x.file === file);
+    const title = item ? item.name : '截图预览';
+    const meta = item ? `${PCL.fmtSize(item.size)} · ${shortTime(item.mtime)}` : '';
+    PCL.modal({
+      title,
+      width: 960,
+      body: `<div class="shot-view"><div class="feature-loading"><span class="spinner"></span><span>正在加载大图…</span></div></div>
+        <div class="tiny muted mt-8" style="text-align:center">${PCL.esc(meta)}</div>`,
+      footer: `<button class="btn" data-shot-locate>${Icons.folder}在文件夹中显示</button><button class="btn primary" data-close>关闭</button>`,
+      onMount: (wrap) => {
+        wrap.querySelector('[data-shot-locate]')?.addEventListener('click', () =>
+          API.screenshots.open(file).catch((e) => PCL.toast(safeErr(e, '打开失败'), 'error'))
+        );
+        const box = wrap.querySelector('.shot-view');
+        API.screenshots.view(file)
+          .then((r) => {
+            if (!box.isConnected) return;
+            if (r && r.ok && r.dataUrl) {
+              box.innerHTML = `<img src="${r.dataUrl}" alt="" draggable="false">`;
+            } else {
+              box.innerHTML = `<div class="feature-empty" style="padding:40px 0"><div class="fe-ico">${Icons.image}</div><div class="fe-title">无法读取这张图片</div><div class="fe-desc">文件可能已损坏，或格式暂不支持预览。</div></div>`;
+            }
+          })
+          .catch((e) => {
+            if (!box.isConnected) return;
+            box.innerHTML = `<div class="feature-empty" style="padding:40px 0"><div class="fe-ico">${Icons.image}</div><div class="fe-title">无法读取这张图片</div><div class="fe-desc">${PCL.esc(safeErr(e, '图片加载失败'))}</div></div>`;
+          });
+      },
+    });
+  }
+
+  function mountShots(root, state) {
+    const pd = state.pageData;
+    if (!pd.shotsData) loadShots(state);
+    else pumpThumbs(state);
+
+    PCL.$$('[data-shot]', root).forEach((btn) =>
+      btn.addEventListener('click', () => {
+        const act = btn.dataset.shot;
+        if (act === 'refresh') {
+          loadShots(state, true);
+        } else if (act === 'openDir') {
+          API.screenshots.openDir().catch((e) => PCL.toast(safeErr(e, '无法打开截图目录'), 'error'));
+        }
+      })
+    );
+
+    PCL.$$('[data-shot-view]', root).forEach((btn) =>
+      btn.addEventListener('click', () => viewShot(state, btn.dataset.shotView))
+    );
+
+    PCL.$$('[data-shot-open]', root).forEach((btn) =>
+      btn.addEventListener('click', () => {
+        API.screenshots.open(btn.dataset.shotOpen).catch((e) => PCL.toast(safeErr(e, '打开失败'), 'error'));
+      })
+    );
+
+    PCL.$$('[data-shot-del]', root).forEach((btn) =>
+      btn.addEventListener('click', () => {
+        const file = btn.dataset.shotDel;
+        const item = ((pd.shotsData && pd.shotsData.items) || []).find((x) => x.file === file);
+        PCL.confirm('删除截图', `确定删除「${(item && item.name) || '这张截图'}」吗？文件会被移到系统回收站。`, async () => {
+          try {
+            const r = await API.screenshots.remove(file);
+            PCL.toast(r && r.trashed === false ? '系统回收站不可用，截图已移到本地回收站 .spl-trash' : '截图已移到回收站', 'success', 3600);
+            await loadShots(state, true);
+          } catch (e) {
+            PCL.toast(safeErr(e, '删除失败'), 'error', 5200);
+          }
+        }, '删除');
+      })
+    );
+  }
+
+  /* ------------------------------ 服务器列表 ------------------------------ */
+  function renderServerRow(pd, s, i) {
+    const d = pd.serversData;
+    let status;
+    if (d.pinging && d.pinging[s.ip]) {
+      status = `<div class="srv-stat pinging"><span class="spinner sm"></span><span>正在测速…</span></div>`;
+    } else if (d.pings && d.pings[s.ip] && d.pings[s.ip].ok) {
+      const p = d.pings[s.ip];
+      const lat = Number(p.latency) || 0;
+      const cls = lat < 150 ? 'good' : lat < 400 ? 'mid' : 'bad';
+      const motd = String(p.motd || '')
+        .split('\n')
+        .filter((l) => l.trim() !== '')
+        .map((l) => `<div class="ellipsis">${PCL.esc(l)}</div>`)
+        .join('');
+      status = `<div class="srv-stat ok">
+        <div class="srv-line"><span class="srv-ping ${cls}">${lat} ms</span><span class="srv-ver ellipsis">${PCL.esc(p.version || '')}</span><span class="srv-players" title="在线人数">${p.online == null ? '?' : p.online}/${p.max == null ? '?' : p.max}</span></div>
+        <div class="srv-motd tiny">${motd || '<span class="muted">（无 MOTD）</span>'}</div>
+      </div>`;
+    } else if (d.pings && d.pings[s.ip]) {
+      status = `<div class="srv-stat fail">
+        <div class="srv-line"><span class="srv-err ellipsis">${PCL.esc(d.pings[s.ip].error || '无法连接')}</span></div>
+      </div>`;
+    } else {
+      status = `<div class="srv-stat idle"><span class="muted">尚未测速</span></div>`;
+    }
+    return `<div class="srv-row">
+      <div class="srv-ico">${Icons.globe}</div>
+      <div class="srv-main"><div class="srv-name ellipsis" title="${PCL.esc(s.name)}">${PCL.esc(s.name)}</div><div class="srv-ip ellipsis" title="${PCL.esc(s.ip)}">${PCL.esc(s.ip)}</div></div>
+      <div class="srv-status-wrap">${status}</div>
+      <div class="srv-actions">
+        <button class="btn small" data-srv-act="ping" data-ip="${PCL.esc(s.ip)}">测速</button>
+        <button class="btn small" data-srv-act="edit" data-index="${i}">编辑</button>
+        <button class="btn small danger-ghost" data-srv-act="del" data-index="${i}">删除</button>
+      </div>
+    </div>`;
+  }
+
+  function renderServers(pd) {
+    const d = pd.serversData;
+    const head = headBar(
+      '服务器列表',
+      '读写当前游戏目录的 servers.dat；测速使用 Minecraft 服务器列表查询，会返回延迟、版本、人数与 MOTD',
+      `<button class="btn small" data-srv="add">${Icons.plus}添加服务器</button>
+       <button class="btn small primary" data-srv="pingAll">${Icons.wifi}全部测速</button>
+       <button class="btn small" data-srv="refresh" title="刷新">${Icons.refresh}</button>`
+    );
+    let inner = '';
+    if (!d || d.loading) {
+      inner = loadingCard('正在读取服务器列表…');
+    } else if (d.error) {
+      inner = errorCard(d.error, 'data-srv="refresh"');
+    } else if (!d.items.length) {
+      inner = emptyCard(
+        'globe',
+        '服务器列表是空的',
+        '添加常玩的服务器后，可以直接在启动器里查看延迟、在线人数与服务器标题；它们也会同步到游戏内的多人游戏列表。',
+        `<button class="btn small primary" data-srv="add">${Icons.plus}添加服务器</button>`
+      );
+    } else {
+      inner = `<div class="card more-card srv-card">${d.items.map((s, i) => renderServerRow(pd, s, i)).join('')}</div>
+        <div class="tiny muted mt-8" style="padding:0 4px">列表保存在 servers.dat，改动后重启游戏或重新打开多人游戏界面即可生效。</div>`;
+    }
+    return head + inner;
+  }
+
+  async function loadServers(state, opts = {}) {
+    const pd = state.pageData;
+    const autoPing = opts.autoPing !== false;
+    const gen = (pd._srvGen || 0) + 1;
+    pd._srvGen = gen;
+    pd.serversData = { loading: true, items: [], pings: {}, pinging: {} };
+    if (onServersPage(state)) PCL.render();
+    try {
+      const items = await API.servers.list();
+      if (pd._srvGen !== gen) return;
+      pd.serversData = { items: items || [], pings: {}, pinging: {}, loading: false };
+    } catch (e) {
+      if (pd._srvGen !== gen) return;
+      pd.serversData = { items: [], pings: {}, pinging: {}, error: safeErr(e, '读取服务器列表失败'), loading: false };
+    }
+    if (onServersPage(state)) PCL.render();
+    if (autoPing && pd.serversData && pd.serversData.items && pd.serversData.items.length) pingAll(state);
+  }
+
+  async function pingOne(state, ip) {
+    const pd = state.pageData;
+    const d = pd.serversData;
+    if (!d || d.loading || (d.pinging && d.pinging[ip])) return;
+    const gen = pd._srvGen;
+    d.pinging[ip] = true;
+    if (onServersPage(state)) PCL.render();
+    let res;
+    try {
+      res = await API.servers.ping(ip);
+      if (!res) res = { ok: false, error: '没有返回测速结果' };
+    } catch (e) {
+      res = { ok: false, error: safeErr(e, '测速失败') };
+    }
+    if (pd._srvGen !== gen || pd.serversData !== d) return;
+    delete d.pinging[ip];
+    d.pings[ip] = res;
+    if (onServersPage(state)) PCL.render();
+  }
+
+  function pingAll(state) {
+    const pd = state.pageData;
+    const d = pd.serversData;
+    if (!d || !d.items || !d.items.length) return;
+    const ips = [...new Set(d.items.map((s) => s.ip).filter(Boolean))];
+    d.pings = {};
+    d.pinging = {};
+    const gen = pd._srvGen;
+    if (onServersPage(state)) PCL.render();
+    let idx = 0;
+    const worker = async () => {
+      while (idx < ips.length) {
+        if (pd._srvGen !== gen) return;
+        const ip = ips[idx++];
+        await pingOne(state, ip);
+      }
+    };
+    for (let i = 0; i < Math.min(3, ips.length); i++) worker();
+  }
+
+  function editServer(state, index) {
+    const pd = state.pageData;
+    const d = pd.serversData;
+    const cur = index != null && d && d.items ? d.items[index] : null;
+    PCL.modal({
+      title: cur ? '编辑服务器' : '添加服务器',
+      width: 480,
+      body: `<label class="tiny muted">名称</label>
+        <input class="input mt-6" id="srvName" maxlength="64" placeholder="例如：生电服" value="${PCL.esc(cur ? cur.name : '')}" />
+        <label class="tiny muted mt-10" style="display:block">地址</label>
+        <input class="input mt-6" id="srvIp" placeholder="play.example.com 或 1.2.3.4:25566" value="${PCL.esc(cur ? cur.ip : '')}" />
+        <div class="tiny muted mt-8">不写端口默认 25565；支持 IPv6 写法 [::1]:25565。名称不填时默认使用地址。</div>`,
+      footer: `<button class="btn" data-close>取消</button><button class="btn primary" data-ok>保存</button>`,
+      onMount: (wrap, close) => {
+        const nameI = wrap.querySelector('#srvName');
+        const ipI = wrap.querySelector('#srvIp');
+        const okBtn = wrap.querySelector('[data-ok]');
+        setTimeout(() => (cur ? ipI : nameI).focus(), 30);
+        let saving = false;
+        const save = async () => {
+          if (saving) return;
+          const ip = ipI.value.trim();
+          const name = nameI.value.trim();
+          if (!ip) {
+            PCL.toast('请填写服务器地址', 'error', 3000);
+            ipI.focus();
+            return;
+          }
+          saving = true;
+          okBtn.disabled = true;
+          okBtn.textContent = '保存中…';
+          try {
+            if (cur) await API.servers.update(index, { name, ip });
+            else await API.servers.add({ name, ip });
+            close();
+            PCL.toast(cur ? '服务器已保存' : '服务器已添加', 'success', 2400);
+            await loadServers(state, { autoPing: true });
+          } catch (e) {
+            saving = false;
+            okBtn.disabled = false;
+            okBtn.textContent = '保存';
+            PCL.toast(safeErr(e, '保存失败'), 'error', 5000);
+          }
+        };
+        okBtn.addEventListener('click', save);
+        [nameI, ipI].forEach((inp) =>
+          inp.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') save();
+          })
+        );
+      },
+    });
+  }
+
+  function mountServers(root, state) {
+    const pd = state.pageData;
+    if (!pd.serversData) loadServers(state, { autoPing: true });
+
+    PCL.$$('[data-srv]', root).forEach((btn) =>
+      btn.addEventListener('click', () => {
+        const act = btn.dataset.srv;
+        if (act === 'refresh') loadServers(state, { autoPing: true });
+        else if (act === 'pingAll') pingAll(state);
+        else if (act === 'add') editServer(state, null);
+      })
+    );
+
+    PCL.$$('[data-srv-act]', root).forEach((btn) =>
+      btn.addEventListener('click', async () => {
+        const act = btn.dataset.srvAct;
+        if (act === 'ping') {
+          pingOne(state, btn.dataset.ip);
+        } else if (act === 'edit') {
+          editServer(state, Number(btn.dataset.index));
+        } else if (act === 'del') {
+          const index = Number(btn.dataset.index);
+          const cur = pd.serversData && pd.serversData.items ? pd.serversData.items[index] : null;
+          PCL.confirm('删除服务器', `确定从列表中删除「${(cur && cur.name) || '这个服务器'}」吗？`, async () => {
+            try {
+              await API.servers.remove(index);
+              PCL.toast('服务器已删除', 'success', 2400);
+              await loadServers(state, { autoPing: true });
+            } catch (e) {
+              PCL.toast(safeErr(e, '删除失败'), 'error', 5000);
+            }
+          }, '删除');
+        }
+      })
+    );
+  }
 
   async function checkUpdate(auto = false) {
     if (PCL._updateChecking) return PCL._updateChecking;

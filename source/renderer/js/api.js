@@ -620,6 +620,59 @@
           { phase: 'finish', title: '整合包安装完成', detail: payload.title || '整合包', total: 1 }
         ])
     },
+    saves: {
+      _items: [
+        { key: 'w1', dir: '/home/user/.minecraft/saves/新的世界', folder: '新的世界', scope: 'global', versionId: '', name: '新的世界', gameType: 0, gameTypeLabel: '生存模式', versionName: '1.21.4', icon: null, size: 52428800, lastPlayed: Date.now() - 3600 * 1000, mtime: Date.now() - 3600 * 1000 },
+        { key: 'w2', dir: '/home/user/.minecraft/versions/1.21.4-Fabric 0.16.10/saves/空岛生存', folder: '空岛生存', scope: 'version', versionId: '1.21.4-Fabric 0.16.10', name: '空岛生存', gameType: 1, gameTypeLabel: '创造模式', versionName: '1.21.4', icon: null, size: 18874368, lastPlayed: Date.now() - 86400 * 1000, mtime: Date.now() - 86400 * 1000 }
+      ],
+      _backups: [],
+      list: async () => API.saves._items.slice(),
+      backups: async () => API.saves._backups.slice(),
+      backup: async (dir) => {
+        const w = API.saves._items.find((x) => x.dir === dir);
+        const bk = { file: `/home/user/.minecraft/backups/saves/${(w && w.name) || '存档'}-20261220-120000.zip`, name: `${(w && w.name) || '存档'}-20261220-120000.zip`, size: 1024 * 1024, createdAt: Date.now() };
+        API.saves._backups.unshift(bk);
+        return { ok: true, ...bk };
+      },
+      restore: async (file) => ({ ok: true, dir: '/home/user/.minecraft/saves/恢复的存档', name: '恢复的存档', worldName: '恢复的存档' }),
+      import: async () => ({ ok: false, canceled: true }),
+      open: async () => ({ ok: true }),
+      remove: async (dir) => { API.saves._items = API.saves._items.filter((x) => x.dir !== dir); return { ok: true }; },
+      openBackupDir: async () => ({ ok: true }),
+      openBackup: async () => ({ ok: true }),
+      removeBackup: async (file) => { API.saves._backups = API.saves._backups.filter((x) => x.file !== file); return { ok: true }; }
+    },
+    screenshots: {
+      _list: [
+        { key: 's1', file: '/home/user/.minecraft/screenshots/2026-12-20_01.02.03.png', name: '2026-12-20_01.02.03.png', dir: '/home/user/.minecraft/screenshots', scope: 'global', versionId: '', size: 734003, mtime: Date.now() - 7200 * 1000 },
+        { key: 's2', file: '/home/user/.minecraft/versions/1.21.4-Fabric 0.16.10/screenshots/2026-12-19_22.10.00.png', name: '2026-12-19_22.10.00.png', dir: '/home/user/.minecraft/versions/1.21.4-Fabric 0.16.10/screenshots', scope: 'version', versionId: '1.21.4-Fabric 0.16.10', size: 524288, mtime: Date.now() - 86400 * 1000 }
+      ],
+      _png: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7ec8ff"/><stop offset="1" stop-color="#3d8f5a"/></linearGradient></defs><rect width="320" height="180" fill="url(#g)"/><rect y="130" width="320" height="50" fill="#6b4a2f"/><text x="160" y="92" font-size="16" text-anchor="middle" fill="#fff" font-family="sans-serif">SPL 截图预览</text></svg>'),
+      list: async () => API.screenshots._list.slice(),
+      thumb: async () => ({ ok: true, dataUrl: API.screenshots._png }),
+      view: async () => ({ ok: true, dataUrl: API.screenshots._png }),
+      remove: async (file) => { API.screenshots._list = API.screenshots._list.filter((x) => x.file !== file); return { ok: true }; },
+      open: async () => ({ ok: true }),
+      openDir: async () => ({ ok: true })
+    },
+    servers: {
+      _list: [{ index: 0, name: 'Hypixel', ip: 'mc.hypixel.net', acceptTextures: false }, { index: 1, name: '局域网测试', ip: '127.0.0.1:25565', acceptTextures: false }],
+      list: async () => API.servers._list.map((x, i) => ({ ...x, index: i })),
+      add: async (payload) => {
+        const name = String(payload.name || '').trim() || String(payload.ip || '').split(':')[0];
+        API.servers._list.push({ name, ip: String(payload.ip || '').trim(), acceptTextures: false });
+        return { ok: true, servers: API.servers._list.map((x, i) => ({ ...x, index: i })) };
+      },
+      update: async (index, patch) => {
+        const s = API.servers._list[index];
+        if (!s) throw new Error('服务器不存在或已被删除');
+        if (patch.name !== undefined) s.name = String(patch.name).trim() || s.name;
+        if (patch.ip !== undefined) s.ip = String(patch.ip).trim();
+        return { ok: true, servers: API.servers._list.map((x, i) => ({ ...x, index: i })) };
+      },
+      remove: async (index) => { API.servers._list.splice(index, 1); return { ok: true, servers: API.servers._list.map((x, i) => ({ ...x, index: i })) }; },
+      ping: async (ip) => ip.includes('127.0.0.1') ? { ok: false, host: ip, error: '连接被拒绝（服务器未开启或端口错误）' } : { ok: true, host: ip, port: 25565, latency: 68, version: 'Paper 1.21.4', protocol: 769, motd: 'A Minecraft Server\n欢迎游玩', online: 7, max: 20 }
+    },
     lan: { start: async () => ({ ok: true }), stop: async () => ({ ok: true }) },
     news: async () => NEWS,
     appInfo: async () => ({

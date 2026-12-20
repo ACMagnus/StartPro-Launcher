@@ -170,6 +170,33 @@ contextBridge.exposeInMainWorld('pcl', {
   news: () => invoke('news:get'),
   appInfo: () => invoke('app:info'),
   openExternal: (url) => invoke('open:external', url),
+  saves: {
+    list: () => invoke('saves:list'),
+    backups: () => invoke('saves:backups'),
+    backup: (dir) => invoke('saves:backup', dir),
+    restore: (file) => invoke('saves:restore', file),
+    import: () => invoke('saves:import'),
+    open: (dir) => invoke('saves:open', dir),
+    remove: (dir) => invoke('saves:delete', dir),
+    openBackupDir: () => invoke('saves:backupOpenDir'),
+    openBackup: (file) => invoke('saves:backupOpen', file),
+    removeBackup: (file) => invoke('saves:backupDelete', file),
+  },
+  screenshots: {
+    list: () => invoke('screenshots:list'),
+    thumb: (file) => invoke('screenshots:thumb', file),
+    view: (file) => invoke('screenshots:view', file),
+    remove: (file) => invoke('screenshots:delete', file),
+    open: (file) => invoke('screenshots:open', file),
+    openDir: () => invoke('screenshots:openDir'),
+  },
+  servers: {
+    list: () => invoke('servers:list'),
+    add: (payload) => invoke('servers:add', payload),
+    update: (index, patch) => invoke('servers:update', { index, patch }),
+    remove: (index) => invoke('servers:remove', index),
+    ping: (ip) => invoke('servers:ping', ip),
+  },
   on: (channel, cb) => {
     const allowed = ['task:progress', 'task:done', 'task:log', 'launch:log', 'launch:phase', 'launch:exit', 'lan:server', 'win:state'];
     if (!allowed.includes(channel)) return () => {};

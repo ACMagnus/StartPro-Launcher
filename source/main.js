@@ -3,7 +3,7 @@
  * StartPro Launcher (SPL) —— Electron 主进程
  * 无边框窗口 + 全部业务 IPC
  */
-const { app, BrowserWindow, ipcMain, shell, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, dialog, nativeImage } = require('electron');
 const path = require('path');
 const os = require('os');
 const fs = require('fs');
@@ -54,6 +54,9 @@ const lanscan = lazyModule('./core/lanscan');
 const diagnostics = lazyModule('./core/diagnostics');
 const crash = lazyModule('./core/crash');
 const content = lazyModule('./core/content');
+const saves = lazyModule('./core/saves');
+const screenshotsCore = lazyModule('./core/screenshots');
+const serversMod = lazyModule('./core/servers');
 
 let win = null;
 let config = null;
@@ -570,7 +573,7 @@ function registerIpc() {
     if (!acc || acc.type !== 'msa' || !acc.accessToken) return { ok: false };
     try {
       const res = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.2.5' },
+        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.2.6' },
         signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) return { ok: false };
@@ -1635,6 +1638,94 @@ function registerIpc() {
     freeMem: Math.round(require('os').freemem() / 1024 / 1024),
   }));
   ipcMain.handle('news:get', () => NEWS);
+
+  // —— 存档管理（百宝箱）——
+  const saveGameDir = () => config.get('gameDir');
+  // 优先移入系统回收站；部分 Linux 挂载点 / 容器磁盘不支持，则退回游戏目录下的本地回收站
+  const trashOrLocal = async (target) => {
+    try {
+      await shell.trashItem(target);
+      return { ok: true, trashed: true };
+    } catch (e) {
+      const trashRoot = path.join(saveGameDir(), '.spl-trash');
+      await fsp.mkdir(trashRoot, { recursive: true });
+      const dest = path.join(trashRoot, `${Date.now()}-${path.basename(target)}`);
+      await fsp.rename(target, dest);
+      return { ok: true, trashed: false, trashPath: dest };
+    }
+  };
+  ipcMain.handle('saves:list', async () => saves.listSaves(saveGameDir()));
+  ipcMain.handle('saves:backups', async () => saves.listBackups(saveGameDir()));
+  ipcMain.handle('saves:backup', async (e, dir) => saves.backupSave(saveGameDir(), dir));
+  ipcMain.handle('saves:restore', async (e, file) => saves.importBackup(saveGameDir(), file));
+  ipcMain.handle('saves:import', async () => {
+    const r = await dialog.showOpenDialog(win, {
+      title: '导入存档压缩包',
+      properties: ['openFile'],
+      filters: [{ name: '存档压缩包 (*.zip)', extensions: ['zip'] }],
+    });
+    if (r.canceled || !r.filePaths[0]) return { ok: false, canceled: true };
+    return saves.importZip(saveGameDir(), r.filePaths[0]);
+  });
+  ipcMain.handle('saves:open', async (e, dir) => {
+    const d = await saves.resolveSaveDir(saveGameDir(), dir);
+    const err = await shell.openPath(d);
+    return { ok: !err, error: err || '' };
+  });
+  ipcMain.handle('saves:delete', async (e, dir) => {
+    const d = await saves.resolveSaveDir(saveGameDir(), dir);
+    return trashOrLocal(d);
+  });
+  ipcMain.handle('saves:backupOpenDir', async () => {
+    const dir = await saves.listBackupDir(saveGameDir());
+    await fsp.mkdir(dir, { recursive: true });
+    await shell.openPath(dir);
+    return { ok: true };
+  });
+  ipcMain.handle('saves:backupOpen', async (e, file) => {
+    const f = await saves.resolveBackupFile(saveGameDir(), file);
+    shell.showItemInFolder(f);
+    return { ok: true };
+  });
+  ipcMain.handle('saves:backupDelete', async (e, file) => {
+    const f = await saves.resolveBackupFile(saveGameDir(), file);
+    return trashOrLocal(f);
+  });
+
+  // —— 截图管理（缩略图 / 大图预览用 Electron nativeImage 生成，返回 JPEG data URL）——
+  const shotDataUrl = async (file, maxWidth, quality) => {
+    const f = await screenshotsCore.resolveShotFile(saveGameDir(), file);
+    const img = nativeImage.createFromPath(f);
+    if (!img || img.isEmpty()) throw new Error('无法读取这张图片（文件可能已损坏）');
+    const size = img.getSize();
+    const out = size.width > maxWidth ? img.resize({ width: maxWidth, quality: 'good' }) : img;
+    return { ok: true, dataUrl: 'data:image/jpeg;base64,' + out.toJPEG(quality).toString('base64') };
+  };
+  ipcMain.handle('screenshots:list', async () => screenshotsCore.listScreenshots(saveGameDir()));
+  ipcMain.handle('screenshots:thumb', async (e, file) => shotDataUrl(file, 360, 80));
+  ipcMain.handle('screenshots:view', async (e, file) => shotDataUrl(file, 1280, 86));
+  ipcMain.handle('screenshots:delete', async (e, file) => {
+    const f = await screenshotsCore.resolveShotFile(saveGameDir(), file);
+    return trashOrLocal(f);
+  });
+  ipcMain.handle('screenshots:open', async (e, file) => {
+    const f = await screenshotsCore.resolveShotFile(saveGameDir(), file);
+    shell.showItemInFolder(f);
+    return { ok: true };
+  });
+  ipcMain.handle('screenshots:openDir', async () => {
+    const dir = path.join(saveGameDir(), 'screenshots');
+    await fsp.mkdir(dir, { recursive: true });
+    await shell.openPath(dir);
+    return { ok: true };
+  });
+
+  // —— 服务器列表 ——
+  ipcMain.handle('servers:list', async () => serversMod.listServers(saveGameDir()));
+  ipcMain.handle('servers:add', async (e, payload) => serversMod.addServer(saveGameDir(), payload || {}));
+  ipcMain.handle('servers:update', async (e, { index, patch } = {}) => serversMod.updateServer(saveGameDir(), index, patch || {}));
+  ipcMain.handle('servers:remove', async (e, index) => serversMod.removeServer(saveGameDir(), index));
+  ipcMain.handle('servers:ping', async (e, address) => serversMod.pingServer(address));
 }
 
 /** 给加载器安装器准备 Java；没有就按版本要求直接下载，不再弹确认框 */
