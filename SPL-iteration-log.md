@@ -230,3 +230,46 @@
   - 分段 `.tmp` 跨进程恢复在源文件内容变化时仍依赖最终 SHA-256 校验兜底重下。
   - GitHub Pages 首页/清单偶发 503（约 1/4 轮询），raw 清单与更新器回退稳定；属托管侧抖动。
 - 本轮结束：2026-12-21 03:34（自 03:04:30 起实际迭代约 30 分钟，满足不少于 30 分钟约束）。遗留：NeoForge 1.21.4 实机安装受上游 503/JDK 信任库阻塞；Windows 文件替换自更新未在真实 Windows Electron 实机验证；macOS 自动安装仅离线/模拟验证；GitHub Pages 偶发 503 但 raw 回退正常。
+
+### 1.5.11：微软正版登录请求体、旧版 auth_session 与版本管理稳定性修复
+- 改动：
+  - `core/accounts.js`（微软正版登录修复）：
+    - 对现网 `https://user.auth.xboxlive.com/user/authenticate` 实测：旧请求体含无效顶层 `RpsTicket`/`RpsTicketType` 且缺少必填 `RelyingParty`/`TokenType`，对无效 token 返回 HTTP 400；规范请求体返回 HTTP 401 鉴权拒绝，确认旧实现缺少必填字段会直接失败。
+    - `completeMicrosoft` 改为只发送 `Properties:{AuthMethod:'RPS',SiteName:'user.auth.xboxlive.com',RpsTicket:'d=<msAccessToken>'}` 以及 `RelyingParty:'http://auth.xboxlive.com'`、`TokenType:'JWT'`；补充 `xbl.Token`、`xsts.Token` 缺失时报错；导出 `postJson`/`completeMicrosoft` 供回归测试使用。
+  - `core/launch.js`（旧版启动参数修复）：
+    - 统一计算 `playerName`/`playerUuid`/`accessToken`；`auth_session` 由 `token:<accessToken>` 或 `-` 改为官方格式 `token:<accessToken>:<uuid>`，离线账号为 `token:0:<offlineUuid>`。
+    - `scripts/launch-test.js` 新增离线/Microsoft/authlib 三类账号在旧版 `minecraftArguments` 下 `--session`、`--uuid`、`--accessToken`、`--userType` 的断言。
+  - `core/launch.js`、`core/java.js`（Java 16 兼容与选择优先级）：
+    - `javaFits` 扩展为 Java 16 可由 Java 17 或 21 运行、Java 17 可由 21 运行，不把 8/11 误判给 16。
+    - 新增并导出 `pickBestJava(list, required)`：过滤兼容候选后按 major 升序选择最低兼容版本；`pickJavaFor` 对启动器自装 Java 与本机扫描列表均改用该函数，避免同时有 Java 17/21 时为 Java 16 需求误选 Java 21。实测 `pickJavaFor('1.17.1', ...)`（`javaVersion.majorVersion=16`）返回本机 Java 21；`scripts/java-test.js` 扩至 15 项。
+  - `core/version.js`、`main.js`（重命名/删除/复制安全）：
+    - 新增并导出 `validateVersionName`：拒绝空名、超过 80 字符、`\/:*?"<>|` 与控制字符、`.`/`..`、Windows 保留名（CON/NUL/COM1 等）、首尾点/空格及连续空格；`versions:copy`、`versions:rename` 统一接入。
+    - 新增 `findDependentVersions(gameDir, parentId)` 与 `renameVersionOnDisk(gameDir, id, newName)`：重命名目录/json/jar 并更新版本自身 JSON 的 `id`，同时更新所有直接继承版本的 `inheritsFrom` 与 `.pcl2_install.json` 的 `parentId`；任一步失败逆序回滚已改目录名、文件名与内容。`main.js` 的 `versions:rename` 改用该函数并更新原配置；`versions:delete` 在存在衍生版本时阻止删除；`versions:copy` 使用统一校验并补齐 JSON 末尾换行。新增 `scripts/version-test.js` 39 项回归。
+  - `core/servers.js`、`main.js`、`preload.js`、`renderer/js/api.js`、`renderer/js/pages/more.js`（服务器列表版本隔离）：
+    - 新增并导出 `serversGameDir(gameDir, versionId, isolated)`：版本隔离开启且版本目录存在时返回 `versions/<id>`，否则回退全局游戏目录；`main.js` 新增 `servers:context`（含 `gameDir/baseGameDir/versionId/isolated/file/exists`），`servers:list/add/update/remove` 统一使用该目录；preload 增加 `servers.context`，网页 Mock 同步。
+    - 更多页服务器列表副标题说明读写范围，空列表与非空列表均显示实际 `servers.dat` 路径及是否版本隔离。
+    - `parseAddress` 加固：使用 `net.isIP` 严格校验 IPv6，拒绝空白、`@`、`/`、`\`、协议前缀与非法多冒号写法；端口必须为纯数字且 1–65535。新增 `scripts/servers-test.js` 23 项（隔离路径、目录不存在回退、NBT 读写、字段更新/删除、地址解析、MOTD 清洗、本地 TCP 模拟 Server List Ping、连接拒绝）。
+  - `core/packexport.js`、`main.js`（整合包导出）：
+    - `exportPack({gameDir,versionId,name,isolation=true})` 按 `versionGameDir(gameDir,versionId,isolation)` 读取实际内容目录，修复关闭版本隔离时只读版本目录导致导出的 mods/config 为空；`main.js` 的 `versions:exportPack` 传入 `effectiveLaunch(versionId).isolation`。
+    - 新增并导出 `detectPackLoader`：综合 `.pcl2_install.json`（`source`/`loaderVersion`/`originalId`/`parentId`/`loader`）、版本名、`inheritsFrom` 与 `mainClass` 识别 Fabric/Forge/NeoForge/Quilt，依赖键采用 Modrinth 规范 `fabric-loader`、`quilt-loader`、`forge`、`neoforge`（修正旧代码 NeoForge 的 `neo-forge` 键）。
+    - `copyDirToZip` 改用 `lstatSync` 跳过符号链接（含失效链接）；新增 `scripts/packexport-test.js` 14 项。
+  - 版本与文档：版本升至 **1.5.11**（`package.json`、`package-lock.json`、`core/{accounts,curseforge,diagnostics,modrinth,net}.js` UA 版本、`main.js`、`renderer/index.html`、`README.md`）；重新生成 `StartPro-Web.html`（595,571 B，SHA-256 `5142c46b...570c6a`）；`package.json` 增加 `test:accounts/version/servers/packexport`；`scripts/ui-smoke.js` 增加第 10 步「服务器列表·版本隔离上下文」，验证 `.srv-row`、`当前读写：` 与`版本隔离`。
+- 验证：
+  - 语法检查通过：源码、发布源码包解压副本、完整包内 `app.asar` 解包副本及从 1.5.10 暂存升级得到的 asar 副本全部 JS `node --check` 通过。
+  - 线上 Release 源码包（SHA-256 `37fb8b09...`）解压副本复跑全部 14 个离线套件全部通过：config 21/21、crash 7/7、launch 通过、installer 13/13、install 4/4、net 28/28、updater 14/14、saves 6/6、java 15/15、diagnostics 通过、accounts 18/18、version 39/39、servers 23/23、packexport 14/14。
+  - 界面回归：发布前桌面版与单文件网页版 `ui-smoke.js` 24 步通过；发布后从 Release 完整包解出的 `StartPro-Web.html` 24 步通过（39 s），从 Release 源码包运行桌面版 24 步通过（38 s），均零 JS 异常，日志均包含「服务器列表·版本隔离上下文 ok」。
+  - 真实网络全新目录完整自检（`--full`，最终线上源码包）：1.21.4 20.6 s 退出 0（Fabric 0.20.1、Modrinth 39 条、classpath 缺失 0、假 Java 启动退出 0）；1.16.5 16.8 s 退出 0（Java 要求 8、Modrinth 18 条、启动链路通过）；1.20.1 117.8 s 退出 0（Java 要求 17、Modrinth 57 条、启动链路通过）。
+  - 发布包与升级链路：`app.asar` 1,493,795 B、85 项，SHA-256 `af4cbe63c9d2c2eb01adbaa0d810c38f4481d477dc17b8f894b3ebf9efc6ee4c`，与源码逐文件一致；29 个核心模块 `require` 通过；完整包与源码包 `unzip -t` 无错误，包内 `StartPro-Web.html` 与源码哈希一致。从 1.5.10 发布 asar 解出更新器实测：`check` 1.7 s 得到 1.5.11（`hasUpdate=true`），`stageUpdate` 总计 10.4 s 完成 105,005,061 B 下载、校验与暂存解压，staging 内 `package.json` 版本 1.5.11、asar SHA-256 与本地一致；因 asar 按打包配置不含 `scripts/`，对暂存 asar 改做内联行为冒烟：9 个核心模块 `require` 通过，`validateVersionName('CON')` 返回保留名错误、正常名称通过、`serversGameDir` 隔离/回退、`parseAddress` 接受合法并拒绝协议前缀、`detectPackLoader` 识别 Fabric 与 NeoForge 21.4.161 均通过。1.5.11 自检 `hasUpdate=false`，1.5.9→1.5.11 `hasUpdate=true`。
+  - 下载实测：用 1.5.11 源码的 `core/net.downloadFile` 经 gh-proxy 镜像下载完整包 8.597 s / 11.65 MB/s（峰值 16.12 MB/s）/ 32 次进度回调，大小与 SHA-256 正确、无 `.tmp`/`.tmp.json` 残留、二次调用命中缓存；curl 经镜像下载 8.78 s / 11.96 MB/s，SHA-256 一致。
+  - 线上核对：GitHub Pages 对 commit `bd8bfcf` 构建 `built`（04:23:12）；线上 `update.json`、`SHA256SUMS.txt` 与 raw 清单均与仓库一致；首页 HTTP 200（297,379 B），含 `LATEST RELEASE · 1.5.11`、`下载 1.5.11`、当前版本 1.5.11、完整包/源码包 SHA-256，1.5.10 下载链接与旧哈希残留 0；无头 Chromium 加载首页标题正常、无未捕获 JS 错误。Release `v1.5.11` 页面 HTTP 200，三个附件齐全、draft/prerelease 均为 false，GitHub 服务端资产 SHA-256 摘要与本地一致（完整包 `d88d393f...`、源码包 `37fb8b09...`、校验文件 `a87a155f...`），三条下载链接均返回 206。
+  - 发布后 12 轮线上轮询（04:27–04:30）：首页 10/12 次 200（第 1、9 轮 503）、`update.json` 12/12、`SHA256SUMS.txt` 12/12、raw 清单 11/12（第 1 轮超时，其余 200）、Release 附件 12/12 次 206；GitHub Pages 偶发 503 与上轮一致，raw 回退稳定。
+- 发布：是。功能/下载站 commit `bd8bfcf`（含源码、下载站、校验文件与 README），已推送 `origin/main`；Release `v1.5.11`：https://github.com/ACMagnus/StartPro-Launcher/releases/tag/v1.5.11
+  - `StartPro-Launcher-1.5.11.zip`（105,005,061 B）SHA-256：d88d393fd643757d83bc6f7916b2a8b7d34facb32861ac6000ba0f4a7a05dfa4
+  - `StartPro-Launcher-1.5.11-source.zip`（891,770 B）SHA-256：37fb8b092b3ada32f3427585f3958e6bcbec6f76238a0aceb4a668c5e2becd4e
+  - `StartPro-Launcher-1.5.11-SHA256SUMS.txt`（197 B）
+- 遗留/下轮优先：
+  - 本轮发布后代码复核发现一个与新增版本隔离服务器列表相关的刷新问题（未改动已发布的 1.5.11）：`renderer/js/pages/more.js` 把服务器数据缓存在 `pd.serversData`，`mountServers` 仅在 `!pd.serversData` 时调用 `loadServers`；`state.pageData` 跨页面保留，版本切换处未清理该缓存。因此切换版本后再次进入「更多 → 服务器列表」，仍会显示旧版本的列表内容与 `servers.dat` 路径，需手动点刷新；下轮 1.5.12 优先改为在挂载时比对 `servers:context` 的 `versionId`/`gameDir` 与缓存上下文，不一致自动重载（并避免 `PCL.render` 触发循环），同时补充对应界面回归测试。
+  - NeoForge 1.21.4（21.4.161）实机安装仍受 JDK 21 默认信任库 PKIX 与 `maven.neoforged.net` 503/超时阻塞，本轮未完成 NeoForge 实机安装验证（相关代码未改动）。
+  - Windows 文件替换自更新未在真实 Windows Electron 实机验证；macOS 自动安装仅离线/模拟验证，未在真实 macOS 机器跑完整 GUI；分段 `.tmp` 跨进程恢复在源文件内容变化时仍依赖最终 SHA-256 校验兜底重下。
+  - GitHub Pages 首页偶发 503（本轮 2/12），`update.json` 与 raw 回退稳定；属托管侧抖动。
+- 本轮结束：2026-12-21 04:39（自 04:08:25 起实际迭代约 30–31 分钟，满足不少于 30 分钟约束）。遗留：切换版本后服务器列表缓存未自动刷新（下轮 1.5.12 优先修复）；NeoForge 1.21.4 实机安装受上游 503/JDK 信任库阻塞；Windows 文件替换自更新未在真实 Windows Electron 实机验证；macOS 自动安装仅离线/模拟验证；GitHub Pages 偶发 503 但 raw 回退正常。
