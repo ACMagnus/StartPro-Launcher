@@ -42,6 +42,7 @@ const java = require('./core/java');
 const fabric = lazyModule('./core/fabric');
 const forge = lazyModule('./core/forge');
 const modrinth = lazyModule('./core/modrinth');
+const starmoon = lazyModule('./core/starmoon');
 const curseforge = lazyModule('./core/curseforge');
 const optifine = lazyModule('./core/optifine');
 const quilt = lazyModule('./core/quilt');
@@ -573,7 +574,7 @@ function registerIpc() {
     if (!acc || acc.type !== 'msa' || !acc.accessToken) return { ok: false };
     try {
       const res = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.2.8' },
+        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.2.9' },
         signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) return { ok: false };
@@ -1277,6 +1278,28 @@ function registerIpc() {
     } catch (err) {
       task.done({ success: false, error: String(err.message || err) });
       return { ok: false, error: String(err.message || err) };
+    }
+  });
+  // —— 游玩辅助 · 彗星端 Star Moon（只用官方直链） ——
+  ipcMain.handle('starmoon:list', async () => starmoon.list());
+  ipcMain.handle('starmoon:install', async (e, payload = {}) => {
+    const targetVersion = payload.versionId || config.get('version');
+    const task = makeTask('mod', `下载彗星端 Star Moon ${payload.mcVersion || ''}`.trim());
+    try {
+      if (!targetVersion) throw new Error('请先选择一个游戏版本，再下载彗星端');
+      const r = await starmoon.install({
+        mcVersion: payload.mcVersion,
+        gameDir: config.get('gameDir'),
+        versionId: targetVersion,
+        isolation: effectiveLaunch(targetVersion).isolation,
+        onProgress: task.onProgress,
+      });
+      task.done({ success: true, file: r.fileName });
+      return { ...r, versionId: targetVersion };
+    } catch (err) {
+      const msg = String((err && err.message) || err);
+      task.done({ success: false, error: msg });
+      return { ok: false, error: msg };
     }
   });
   ipcMain.handle('modrinth:installPack', async (e, filePath) => {

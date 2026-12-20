@@ -157,6 +157,10 @@ contextBridge.exposeInMainWorld('pcl', {
     remove: (id) => invoke('accounts:remove', id),
     select: (id) => invoke('accounts:select', id),
   },
+  starmoon: {
+    list: () => invoke('starmoon:list'),
+    install: (payload) => invoke('starmoon:install', payload),
+  },
   modrinth: {
     search: (opts) => invoke('modrinth:search', opts),
     versions: (id, opts) => invoke('modrinth:versions', id, opts),

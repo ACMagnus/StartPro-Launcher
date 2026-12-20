@@ -586,6 +586,14 @@
       getSkin: async () => ({ ok: false }),
       pickIcon: async () => ({ ok: false, cancelled: true }),
     },
+    starmoon: {
+      list: async () => [],
+      install: async (payload) =>
+        simulateTask('mod', `下载彗星端 Star Moon ${payload.mcVersion || ''}`, [
+          { phase: 'download', title: '下载彗星端 · 官方直链', detail: `star-moon-${payload.mcVersion}.jar`, total: 100, delay: 45 },
+          { phase: 'finish', title: '彗星端已放入 mods', detail: '已保存到当前版本的 mods 文件夹', total: 1 }
+        ]),
+    },
     modrinth: {
       search: async ({ query, type, gameVersion, loader, limit = 12, offset = 0, sort = 'relevance' }) => {
         try {

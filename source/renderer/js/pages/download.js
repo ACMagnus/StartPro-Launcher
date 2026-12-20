@@ -6,7 +6,8 @@
   const SIDE = [
     { id: 'auto', label: '自动安装', icon: 'download', div: 'Minecraft' },
     { id: 'manual', label: '手动安装包', icon: 'wrench' },
-    { id: 'mod', label: 'Mod', icon: 'mod', div: '社区资源' },
+    { id: 'helper', label: '游玩辅助', icon: 'star', div: '社区资源' },
+    { id: 'mod', label: 'Mod', icon: 'mod' },
     { id: 'pack', label: '整合包', icon: 'package' },
     { id: 'datapack', label: '数据包', icon: 'folder' },
     { id: 'resource', label: '资源包', icon: 'image' },
@@ -22,6 +23,28 @@
     { id: 'quilt', label: 'Quilt', block: 'fabric', tag: '可装 Mod', tagCls: '', cls: 'mq-quilt', desc: 'Fabric 社区分支，兼容大多数 Fabric Mod' },
     { id: 'optifine', label: 'OptiFine', block: 'optifine', tag: '光影优化', tagCls: 'warn', desc: '高清材质与光影优化，也可以作为 Forge 的光影前置' },
   ];
+
+  /** 彗星端 Star Moon：Meteor Client 1.21 → 26.3 全正式版大杂烩包（官方直链） */
+  const STAR_MOON = [
+    { mc: '26.3', pkg: '26.3', build: '26.3-55', java: 25, size: 11232652, note: '19 个模组', latest: true },
+    { mc: '26.2', pkg: '26.2', build: '26.2-35', java: 25, size: 6903140 },
+    { mc: '26.1.2', pkg: '26.1.2', build: '26.1.2-42', java: 25, size: 5171385, note: '26.1–26.1.2 共用' },
+    { mc: '26.1.1', pkg: '26.1.2', build: '26.1.2-42', java: 25, size: 5171385, alias: true },
+    { mc: '26.1', pkg: '26.1.2', build: '26.1.2-42', java: 25, size: 5171385, alias: true },
+    { mc: '1.21.11', pkg: '1.21.11', build: '1.21.11-86', java: 21, size: 5164168 },
+    { mc: '1.21.10', pkg: '1.21.10', build: '1.21.10-57', java: 21, size: 5048754, note: '1.21.9–1.21.10 共用' },
+    { mc: '1.21.9', pkg: '1.21.10', build: '1.21.10-57', java: 21, size: 5048754, alias: true },
+    { mc: '1.21.8', pkg: '1.21.8', build: '1.21.8-69', java: 21, size: 4433625 },
+    { mc: '1.21.7', pkg: '1.21.7', build: '1.21.7-4', java: 21, size: 4365851 },
+    { mc: '1.21.6', pkg: '1.21.6', build: '1.21.6-7', java: 21, size: 4366243 },
+    { mc: '1.21.5', pkg: '1.21.5', build: '1.21.5-54', java: 21, size: 4343447 },
+    { mc: '1.21.4', pkg: '1.21.4', build: '1.21.4-42', java: 21, size: 4320227 },
+    { mc: '1.21.3', pkg: '1.21.2', build: '0.5.9', java: 21, size: 4278930, alias: true },
+    { mc: '1.21.2', pkg: '1.21.2', build: '0.5.9', java: 21, size: 4278930, note: '1.21.2–1.21.3 共用' },
+    { mc: '1.21.1', pkg: '1.21', build: '0.5.8', java: 21, size: 4275580, alias: true },
+    { mc: '1.21', pkg: '1.21', build: '0.5.8', java: 21, size: 4275580, note: '1.21–1.21.1 共用' },
+  ];
+  const STAR_MOON_SITE = 'https://acmagnus.github.io/star-moon-download/';
 
   const lwErr = (e) =>
     String((e && e.message) || e || '操作失败')
@@ -74,6 +97,124 @@
     return '';
   }
 
+  function helperHtml(state) {
+    const v = PCL.currentVersion();
+    const currentId = (v && v.id) || state.settings.version || '';
+    const gv = currentId ? gameVersionOfCurrent(state) : '';
+    const loader = currentId ? loaderOfCurrent(state) : '';
+    const loaderLabel = loader ? ({ fabric: 'Fabric', forge: 'Forge', neoforge: 'NeoForge', quilt: 'Quilt' }[loader] || loader) : '原版';
+    const matched = STAR_MOON.find((x) => x.mc === gv);
+
+    let bannerCls = '';
+    let bannerIco = Icons.star;
+    let bannerTitle = '';
+    let bannerDesc = '';
+    if (!currentId) {
+      bannerCls = 'warn';
+      bannerIco = Icons.alert;
+      bannerTitle = '还没有选择游戏版本';
+      bannerDesc = '彗星端要放进某个 Fabric 版本的 mods 文件夹。请先到「自动安装」装一个版本，再回来下载。';
+    } else if (!matched) {
+      bannerCls = 'warn';
+      bannerIco = Icons.alert;
+      bannerTitle = `当前版本 ${gv || currentId} 不在彗星端支持范围`;
+      bannerDesc = '彗星端覆盖 Minecraft 1.21 → 26.3 的正式版；可以从下面的列表挑对应版本下载，但当前版本运行时不会加载它。';
+    } else if (loader !== 'fabric') {
+      bannerCls = 'warn';
+      bannerIco = Icons.alert;
+      bannerTitle = `当前版本是 ${loaderLabel}${loader ? '' : '（原版）'}，彗星端需要 Fabric`;
+      bannerDesc = `先去「自动安装」选 ${gv} → Fabric 建好版本，再回来点「下载到 mods」；下载会直接放进那个版本的 mods 文件夹。`;
+    } else {
+      bannerTitle = `当前版本已匹配：${currentId}（Minecraft ${gv} · Fabric）`;
+      bannerDesc = `已自动高亮 ${gv} 对应的官方包，点「下载到 mods」会直接装进当前版本的 mods 文件夹。`;
+    }
+
+    const rows = STAR_MOON.map((x) => {
+      const isCur = !!gv && x.mc === gv;
+      const tags = [];
+      if (x.latest) tags.push('<em class="sm-chip hot">最新</em>');
+      if (x.alias) tags.push(`<em class="sm-chip alias">共用 ${PCL.esc(x.pkg)} 包</em>`);
+      else if (x.note) tags.push(`<em class="sm-chip note">${PCL.esc(x.note)}</em>`);
+      if (isCur) tags.push('<em class="sm-chip cur">当前版本</em>');
+      return `<div class="sm-row ${isCur ? 'current' : ''}" data-sm-row="${PCL.esc(x.mc)}">
+        <div class="sm-ver"><span>${PCL.esc(x.mc)}</span>${tags.join('')}</div>
+        <div class="sm-build">${PCL.esc(x.build)}${x.alias ? `<small>star-moon-${PCL.esc(x.pkg)}.jar</small>` : ''}</div>
+        <div class="sm-java">Java ${x.java}</div>
+        <div class="sm-size">${(x.size / 1048576).toFixed(1)} MB</div>
+        <button type="button" class="btn small primary sm-btn" data-sm-download="${PCL.esc(x.mc)}" data-sm-pkg="${PCL.esc(x.pkg)}">${Icons.download}<span>下载到 mods</span></button>
+      </div>`;
+    }).join('');
+
+    return `<div class="dl-head">
+      <div>
+        <div class="title">游玩辅助 <span class="hot-chip">彗星端 · Star Moon</span></div>
+        <div class="desc">Meteor Client 本体、汉化、依赖库全塞进一个 jar，覆盖 1.21 到 26.3 的正式版；官方直链下载，自动校验 SHA-256 并放进当前版本的 mods 文件夹。</div>
+      </div>
+      <button type="button" class="btn small outline sm-site-btn" id="btnStarMoonSite">${Icons.link}<span>Star Moon 官网</span></button>
+    </div>
+
+    <div class="sm-banner ${bannerCls}">
+      <span class="sm-banner-ico">${bannerIco}</span>
+      <div class="sm-banner-main">
+        <div class="sm-banner-title">${PCL.esc(bannerTitle)}</div>
+        <div class="sm-banner-desc">${PCL.esc(bannerDesc)}</div>
+        <div class="sm-banner-meta">
+          <span class="sm-meta-chip ${loader === 'fabric' ? 'ok' : ''}">${loader === 'fabric' ? Icons.check : Icons.info}<span>Fabric ${loader === 'fabric' ? '已就绪' : '必需'}</span></span>
+          <span class="sm-meta-chip">${Icons.download}<span>官方 GitHub Pages 直链</span></span>
+          <span class="sm-meta-chip">${Icons.box}<span>单 jar 大杂烩</span></span>
+        </div>
+      </div>
+    </div>
+
+    <div class="card sm-card">
+      <div class="sm-table">
+        <div class="sm-table-head">
+          <div>游戏版本</div>
+          <div>彗星端构建</div>
+          <div>Java</div>
+          <div>大小</div>
+          <div style="text-align:right">操作</div>
+        </div>
+        ${rows}
+      </div>
+      <div class="sm-foot">${Icons.info}<span>每个包已内置 Meteor 本体、汉化与依赖，需要 Fabric 加载器；下载后会自动替换当前版本 mods 里的旧 Star Moon 包，避免重复冲突。</span></div>
+    </div>`;
+  }
+
+  function mountHelper(root, state) {
+    PCL.$('#btnStarMoonSite', root)?.addEventListener('click', () => API.openExternal(STAR_MOON_SITE));
+    PCL.$$('[data-sm-download]', root).forEach((btn) =>
+      btn.addEventListener('click', async () => {
+        if (btn.disabled) return;
+        const mc = btn.dataset.smDownload;
+        const pkg = btn.dataset.smPkg;
+        const label = btn.querySelector('span');
+        const oldText = label ? label.textContent : btn.textContent;
+        btn.disabled = true;
+        if (label) label.textContent = '下载中…';
+        else btn.textContent = '下载中…';
+        try {
+          const v = PCL.currentVersion();
+          const versionId = (v && v.id) || state.settings.version || '';
+          const r = await API.starmoon.install({ mcVersion: mc, versionId });
+          if (!r || r.ok === false) throw new Error((r && r.error) || '下载失败');
+          const fileName = (r && r.fileName) || `star-moon-${pkg}.jar`;
+          let msg = `已下载 ${fileName} 到 mods`;
+          if (r.removed && r.removed.length) msg += `，并替换旧包 ${r.removed.join('、')}`;
+          PCL.toast(msg, 'success', 3600);
+        } catch (e) {
+          PCL.toast(lwErr(e), 'error', 5200);
+        } finally {
+          if (btn.isConnected) {
+            btn.disabled = false;
+            if (label) label.textContent = oldText;
+            else btn.textContent = oldText;
+          }
+        }
+      })
+    );
+  }
+
   P.download = {
     sidebar: true,
     render(state) {
@@ -88,6 +229,7 @@
       return `<div class="sidebar">${side}</div>
         <div class="grow" style="overflow-y:auto;padding-right:2px">
           ${tab === 'auto' ? autoHtml(state) : ''}
+          ${tab === 'helper' ? helperHtml(state) : ''}
           ${tab === 'manual' ? manualHtml(state) : ''}
           ${['mod', 'datapack', 'resource', 'shader'].includes(tab) ? searchHtml(state, tab) : ''}
           ${tab === 'pack' ? packHtml(state) : ''}
@@ -119,6 +261,8 @@
         mountPack(root, state);
       } else if (pd.dlTab === 'manual') {
         mountManual(root, state);
+      } else if (pd.dlTab === 'helper') {
+        mountHelper(root, state);
       }
     },
   };
