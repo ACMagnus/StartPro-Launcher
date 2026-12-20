@@ -123,3 +123,19 @@
   - Windows 专属的文件替换自更新流程仍未在真实 Windows Electron 实机验证。
   - 分段失败回退当前只复用从文件头起连续的完整分块；进程被强杀时留下的分段 `.tmp` 是预分配大小，跨进程重新下载会被判为大小不符而删除重下（单连接 `.tmp` 已支持跨进程续传）。
   - `downloadFile` 的 catch 仍把普通 `AbortError`（如 30 分钟总超时）和用户取消一起清理 `.tmp`，可考虑下一轮只对 `TASK_CANCELLED` 清理，保留超时残片继续续传。
+
+### 1.5.7：重复依赖库并发下载竞态修复
+- 问题（本轮收尾前回归额外发现）：对 1.16.5 全新目录重复执行 `selftest.js` 时两次在依赖库下载阶段失败：`ENOENT: no such file or directory, rename '.../lwjgl-glfw-3.2.2.jar.tmp' -> '.../lwjgl-glfw-3.2.2.jar'`。拉取官方 1.16.5 元数据核对发现 `libraries` 中有 8 组完全重复的依赖条目（如 `org.lwjgl:lwjgl-glfw:3.2.2` 出现两次）；并发池同时下载同一目标路径时，两个下载任务共用 `dest.tmp`，先完成的 rename 后另一个 rename 时报 ENOENT，属于真实安装稳定性 Bug。
+- 改动：
+  - `core/net.js`：新增模块级 `inflightDownloads`，同一目标路径的并发 `downloadFile` 调用合并为一次任务并共享 Promise，结束后自动清理；原实现重命名为 `downloadFileImpl`。
+  - `core/install.js`：新增 `uniqLibraries`，`installVersion` 与 `ensureLibraries` 在入口先对依赖列表去重，避免重复写盘和无效请求。
+  - `scripts/net-test.js`：新路由 `/same-dest` 与第 18 项测试，断言同一目标两次并发下载只发出 1 次请求、两个调用方都拿到正确字节且文件校验一致。
+  - 版本升至 1.5.7，同步 UA、README（测试 18 项）、`StartPro-Web.html`、下载站 `index.html`、`update.json`、`SHA256SUMS.txt`、根 `README.md`。
+- 验证：
+  - 全量 JS `node --check` 通过；`net-test.js` 18/18；`updater-test.js` 11/11；`diagnostics-test.js` 通过；`ui-smoke.js` 23 步通过。
+  - 全新目录复跑 `selftest.js 1.16.5` 通过（41/41 依赖库、Fabric 0.20.1、耗时 74.6 s），不再出现 `.tmp` rename ENOENT；全新目录 `selftest.js 1.21.4` 通过（23.9 s）。
+  - 线上下载镜像 1.5.7 源码包 SHA-256 匹配；1.5.6 客户端实测检查更新得到 1.5.7；发布源码包的 `StartPro-Web.html` 23 步界面冒烟通过、零 JS 异常。
+- 发布：是。commit `6eeb6bb`，Release `v1.5.7`：https://github.com/ACMagnus/StartPro-Launcher/releases/tag/v1.5.7
+  - `StartPro-Launcher-1.5.7.zip` SHA-256：10e5d7a4c48a59f8c199bf9d609c050bd1f6d495b8a6aad860b3075d26b687f4
+  - `StartPro-Launcher-1.5.7-source.zip` SHA-256：0fac213ce971561c019c25f10a85c4fadf96831e6c6d7f6671009890905578a2
+- 本轮结束：2026-12-21 00:40（自 00:05:12 起实际迭代约 35 分钟，满足不少于 30 分钟约束）。遗留：Windows 文件替换自更新未实机验证；分段 `.tmp` 跨进程恢复仍只支持单连接；普通 `AbortError` 超时残片清理策略可在下一轮优化。
