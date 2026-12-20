@@ -353,9 +353,12 @@ function registerIpc() {
   });
   ipcMain.handle('settings:set', (e, patch) => {
     if (patch && typeof patch.gameDir === 'string' && patch.gameDir.trim()) {
+      const prevDir = path.resolve(String(config.get('gameDir') || ''));
       const abs = path.resolve(patch.gameDir);
       const folders = Array.isArray(patch.gameFolders) ? patch.gameFolders : config.get('gameFolders') || [];
       patch = { ...patch, gameDir: abs, gameFolders: [...new Set([abs, ...folders])] };
+      // 手动换到另一个游戏目录时，旧版本的名称在新目录通常无效；未显式指定版本就清空，避免诊断/启动读到悬空版本
+      if (abs !== prevDir && !Object.prototype.hasOwnProperty.call(patch, 'version')) patch.version = '';
     }
     const data = config.set(patch);
     if (patch && patch.windowOpacity != null && win && !win.isDestroyed()) {
@@ -564,16 +567,13 @@ function registerIpc() {
     const src = versionMod.versionDir(gameDir, id);
     if (!fs.existsSync(src)) return { ok: false, error: '版本不存在' };
     const picked = await dialog.showSaveDialog(win, {
-      title: '导出整合包',
+      title: '导出整包备份',
       defaultPath: path.join(app.getPath('downloads'), `${id}.zip`),
       filters: [{ name: 'ZIP 压缩包', extensions: ['zip'] }],
     });
     if (picked.canceled || !picked.filePath) return { ok: false, canceled: true };
-    const AdmZip = getAdmZip();
-    const zip = new AdmZip();
-    zip.addLocalFolder(src, id, (p) => !/(^|[\\/])(natives|logs)([\\/]|$)/.test(p) && !/\.log$/i.test(p));
-    zip.writeZip(picked.filePath);
-    return { ok: true, path: picked.filePath };
+    const packExport = require('./core/packexport');
+    return packExport.exportVersionZip({ gameDir, versionId: id, outFile: picked.filePath });
   });
 
   ipcMain.handle('versions:settings:get', (e, id) => versionConf(id));
@@ -687,7 +687,7 @@ function registerIpc() {
     if (!acc || acc.type !== 'msa' || !acc.accessToken) return { ok: false };
     try {
       const res = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.11' },
+        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.12' },
         signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) return { ok: false };

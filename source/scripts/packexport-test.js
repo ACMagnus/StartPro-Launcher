@@ -9,7 +9,7 @@ const os = require('os');
 const path = require('path');
 const assert = require('assert');
 const AdmZip = require('adm-zip');
-const { exportPack, detectPackLoader } = require('../core/packexport');
+const { exportPack, exportVersionZip, detectPackLoader } = require('../core/packexport');
 
 let passed = 0;
 function ok(name, cond) {
@@ -116,10 +116,48 @@ function readPack(file) {
       console.log('SKIP 当前环境不支持符号链接，跳过链接跳过测试');
     }
 
-    // 6. 不存在的版本明确报错
+    // 6. 版本 ZIP 导出：包含版本 JSON/jar/mods/config，排除存档、日志、natives 与符号链接
+    const zipDir = makeVersion(gameDir, 'ZipExport', { type: 'release', mainClass: 'net.minecraft.client.main.Main' });
+    fs.writeFileSync(path.join(zipDir, 'ZipExport.jar'), 'client-jar');
+    for (const [sub, file, body] of [
+      ['mods', 'm.jar', 'mod-body'],
+      ['config', 'c.toml', 'cfg-body'],
+      ['saves', 'world/level.dat', 'private-world'],
+      ['logs', 'latest.log', 'private-log'],
+      ['natives', 'lib.so', 'native-lib'],
+      ['crash-reports', 'crash.txt', 'crash'],
+      ['.spl-trash', 'old.dat', 'trash'],
+    ]) {
+      fs.mkdirSync(path.join(zipDir, sub, path.dirname(file)), { recursive: true });
+      fs.writeFileSync(path.join(zipDir, sub, file), body);
+    }
+    fs.writeFileSync(path.join(zipDir, 'debug.log'), 'top-log');
+    fs.writeFileSync(path.join(zipDir, 'options.txt'), 'lang:zh_cn');
+    if (symlinkSupported) {
+      try { fs.symlinkSync(secret, path.join(zipDir, 'outside.txt')); } catch {}
+    }
+    const zipOut = path.join(root, 'out', 'version-export.zip');
+    const rv = exportVersionZip({ gameDir, versionId: 'ZipExport', outFile: zipOut });
+    const zv = new AdmZip(zipOut);
+    const zn = zv.getEntries().map((e) => e.entryName).sort();
+    ok('版本 ZIP 导出保留版本目录结构并包含 JSON/jar/Mod/配置/options',
+      rv.ok && rv.path === zipOut && rv.bytes > 0
+        && zn.includes('ZipExport/ZipExport.json') && zn.includes('ZipExport/ZipExport.jar')
+        && zn.includes('ZipExport/mods/m.jar') && zn.includes('ZipExport/config/c.toml')
+        && zn.includes('ZipExport/options.txt'));
+    ok('版本 ZIP 导出不包含存档、日志、natives、崩溃报告与回收站',
+      !zn.some((n) => /(^|\/)(saves|logs|natives|crash-reports|\.spl-trash)(\/|$)/.test(n))
+        && !zn.includes('ZipExport/debug.log') && !zn.includes('ZipExport/logs/latest.log'));
+    ok('版本 ZIP 导出跳过符号链接，不泄露版本目录外文件',
+      !zn.some((n) => /outside\.txt$/.test(n)));
+
+    // 7. 不存在的版本明确报错
     let missingErr = '';
     try { exportPack({ gameDir, versionId: 'NoSuchVersion', name: 'x' }); } catch (e) { missingErr = e.message; }
     ok('导出不存在的版本返回明确错误', /版本目录不存在/.test(missingErr));
+    let missingZipErr = '';
+    try { exportVersionZip({ gameDir, versionId: 'NoSuchVersion', outFile: path.join(root, 'x.zip') }); } catch (e) { missingZipErr = e.message; }
+    ok('版本 ZIP 导出不存在的版本返回明确错误', /版本不存在/.test(missingZipErr));
 
     console.log(`\n整合包导出回归：${passed}/${passed} 通过`);
   } finally {

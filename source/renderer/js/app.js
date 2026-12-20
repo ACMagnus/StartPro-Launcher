@@ -538,8 +538,36 @@
 
   /* ------------------------------ 设置读写 ------------------------------ */
   const PERSONAL_SETTING_KEYS = ['themeColor', 'colorBackground', 'backgroundImage', 'backgroundMusic', 'titleBar', 'showPclIcon', 'skinFile', 'skinModel'];
+
+  // 切换文件夹或版本后，清理「更多」页缓存的存档/截图/服务器列表，避免展示旧目录数据
+  PCL.syncGameDataCaches = (prev = {}, next = {}) => {
+    const pd = PCL.state.pageData || (PCL.state.pageData = {});
+    const prevDir = String(prev.gameDir || '');
+    const nextDir = String(next.gameDir || '');
+    const prevVersion = String(prev.version || '');
+    const nextVersion = String(next.version || '');
+    if (prevDir !== nextDir) {
+      pd._srvGen = (pd._srvGen || 0) + 1;
+      pd._savesGen = (pd._savesGen || 0) + 1;
+      pd._shotsGen = (pd._shotsGen || 0) + 1;
+      delete pd.serversData;
+      delete pd.savesData;
+      delete pd.shotsData;
+      delete pd._savesLoading;
+      delete pd._shotsLoading;
+      pd.versionDetail = null;
+      pd.vSettings = null;
+      pd.content = null;
+    } else if (prevVersion !== nextVersion) {
+      pd._srvGen = (pd._srvGen || 0) + 1;
+      delete pd.serversData;
+    }
+  };
+
   PCL.saveSettings = async (patch, silent = true) => {
+    const prev = PCL.state.settings || {};
     PCL.state.settings = await API.settings.set(patch);
+    PCL.syncGameDataCaches(prev, PCL.state.settings);
     // 只改动 AI、Java、内存等设置时不必重新读取背景、皮肤和音乐，避免设置页输入被媒体 I/O 拖慢
     if (Object.keys(patch || {}).some((k) => PERSONAL_SETTING_KEYS.includes(k))) {
       await PCL.applyPersonal();

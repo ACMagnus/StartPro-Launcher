@@ -204,9 +204,11 @@
       get: async () => ({ ...settings, accounts }),
       set: async (patch) => {
         const p = { ...(patch || {}) };
+        const prevDir = settings.gameDir || '';
         if (p.gameDir) {
           const list = Array.isArray(settings.gameFolders) ? settings.gameFolders : [];
           p.gameFolders = [...new Set([p.gameDir, ...list])];
+          if (p.gameDir !== prevDir && !Object.prototype.hasOwnProperty.call(p, 'version')) p.version = '';
         }
         settings = { ...settings, ...p };
         try { localStorage.setItem(LS_KEY, JSON.stringify(settings)); } catch (e) {}
@@ -735,22 +737,37 @@
       openDir: async () => ({ ok: true })
     },
     servers: {
-      _list: [{ index: 0, name: 'Hypixel', ip: 'mc.hypixel.net', acceptTextures: false }, { index: 1, name: '局域网测试', ip: '127.0.0.1:25565', acceptTextures: false }],
-      context: async () => ({ gameDir: '/home/user/.minecraft/versions/1.21.4-Fabric 0.16.10', baseGameDir: '/home/user/.minecraft', versionId: '1.21.4-Fabric 0.16.10', isolated: true, file: '/home/user/.minecraft/versions/1.21.4-Fabric 0.16.10/servers.dat', exists: true }),
-      list: async () => API.servers._list.map((x, i) => ({ ...x, index: i })),
+      _lists: {
+        '1.21.4-Fabric 0.16.10': [{ index: 0, name: 'Hypixel', ip: 'mc.hypixel.net', acceptTextures: false }, { index: 1, name: '局域网测试', ip: '127.0.0.1:25565', acceptTextures: false }],
+        '1.20.1-Forge 47.2.0': [{ index: 0, name: '1.20.1 测试服', ip: 'mc.example.org', acceptTextures: false }]
+      },
+      _current() {
+        const key = settings.version || '';
+        if (!API.servers._lists[key]) API.servers._lists[key] = [];
+        return API.servers._lists[key];
+      },
+      _ctx() {
+        const base = settings.gameDir || '/home/user/.minecraft';
+        const versionId = settings.version || '';
+        const isolated = settings.versionIsolation !== false && !!versionId;
+        const dir = isolated ? `${base}/versions/${versionId}` : base;
+        return { gameDir: dir, baseGameDir: base, versionId, isolated, file: `${dir}/servers.dat`, exists: true };
+      },
+      context: async () => API.servers._ctx(),
+      list: async () => API.servers._current().map((x, i) => ({ ...x, index: i })),
       add: async (payload) => {
         const name = String(payload.name || '').trim() || String(payload.ip || '').split(':')[0];
-        API.servers._list.push({ name, ip: String(payload.ip || '').trim(), acceptTextures: false });
-        return { ok: true, servers: API.servers._list.map((x, i) => ({ ...x, index: i })) };
+        API.servers._current().push({ name, ip: String(payload.ip || '').trim(), acceptTextures: false });
+        return { ok: true, servers: API.servers._current().map((x, i) => ({ ...x, index: i })) };
       },
       update: async (index, patch) => {
-        const s = API.servers._list[index];
+        const s = API.servers._current()[index];
         if (!s) throw new Error('服务器不存在或已被删除');
         if (patch.name !== undefined) s.name = String(patch.name).trim() || s.name;
         if (patch.ip !== undefined) s.ip = String(patch.ip).trim();
-        return { ok: true, servers: API.servers._list.map((x, i) => ({ ...x, index: i })) };
+        return { ok: true, servers: API.servers._current().map((x, i) => ({ ...x, index: i })) };
       },
-      remove: async (index) => { API.servers._list.splice(index, 1); return { ok: true, servers: API.servers._list.map((x, i) => ({ ...x, index: i })) }; },
+      remove: async (index) => { API.servers._current().splice(index, 1); return { ok: true, servers: API.servers._current().map((x, i) => ({ ...x, index: i })) }; },
       ping: async (ip) => ip.includes('127.0.0.1') ? { ok: false, host: ip, error: '连接被拒绝（服务器未开启或端口错误）' } : { ok: true, host: ip, port: 25565, latency: 68, version: 'Paper 1.21.4', protocol: 769, motd: 'A Minecraft Server\n欢迎游玩', online: 7, max: 20 }
     },
     lan: { start: async () => ({ ok: true }), stop: async () => ({ ok: true }) },

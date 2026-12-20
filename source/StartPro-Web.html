@@ -3218,7 +3218,7 @@ body:has(.launch-power) .web-note{display:none}
       <div class="brand">
         <span class="brand-mark">SPL</span>
         <span class="brand-logo">StartPro</span>
-        <span class="brand-ver" id="brandVer">1.5.11</span><span class="web-tag">WEB</span>
+        <span class="brand-ver" id="brandVer">1.5.12</span><span class="web-tag">WEB</span>
       </div>
       <div class="vdtb" id="vdBar" hidden>
         <button class="vd-back" id="vdBack" title="返回">
@@ -3516,9 +3516,11 @@ window.Icons = (() => {
       get: async () => ({ ...settings, accounts }),
       set: async (patch) => {
         const p = { ...(patch || {}) };
+        const prevDir = settings.gameDir || '';
         if (p.gameDir) {
           const list = Array.isArray(settings.gameFolders) ? settings.gameFolders : [];
           p.gameFolders = [...new Set([p.gameDir, ...list])];
+          if (p.gameDir !== prevDir && !Object.prototype.hasOwnProperty.call(p, 'version')) p.version = '';
         }
         settings = { ...settings, ...p };
         try { localStorage.setItem(LS_KEY, JSON.stringify(settings)); } catch (e) {}
@@ -4047,22 +4049,37 @@ window.Icons = (() => {
       openDir: async () => ({ ok: true })
     },
     servers: {
-      _list: [{ index: 0, name: 'Hypixel', ip: 'mc.hypixel.net', acceptTextures: false }, { index: 1, name: '局域网测试', ip: '127.0.0.1:25565', acceptTextures: false }],
-      context: async () => ({ gameDir: '/home/user/.minecraft/versions/1.21.4-Fabric 0.16.10', baseGameDir: '/home/user/.minecraft', versionId: '1.21.4-Fabric 0.16.10', isolated: true, file: '/home/user/.minecraft/versions/1.21.4-Fabric 0.16.10/servers.dat', exists: true }),
-      list: async () => API.servers._list.map((x, i) => ({ ...x, index: i })),
+      _lists: {
+        '1.21.4-Fabric 0.16.10': [{ index: 0, name: 'Hypixel', ip: 'mc.hypixel.net', acceptTextures: false }, { index: 1, name: '局域网测试', ip: '127.0.0.1:25565', acceptTextures: false }],
+        '1.20.1-Forge 47.2.0': [{ index: 0, name: '1.20.1 测试服', ip: 'mc.example.org', acceptTextures: false }]
+      },
+      _current() {
+        const key = settings.version || '';
+        if (!API.servers._lists[key]) API.servers._lists[key] = [];
+        return API.servers._lists[key];
+      },
+      _ctx() {
+        const base = settings.gameDir || '/home/user/.minecraft';
+        const versionId = settings.version || '';
+        const isolated = settings.versionIsolation !== false && !!versionId;
+        const dir = isolated ? `${base}/versions/${versionId}` : base;
+        return { gameDir: dir, baseGameDir: base, versionId, isolated, file: `${dir}/servers.dat`, exists: true };
+      },
+      context: async () => API.servers._ctx(),
+      list: async () => API.servers._current().map((x, i) => ({ ...x, index: i })),
       add: async (payload) => {
         const name = String(payload.name || '').trim() || String(payload.ip || '').split(':')[0];
-        API.servers._list.push({ name, ip: String(payload.ip || '').trim(), acceptTextures: false });
-        return { ok: true, servers: API.servers._list.map((x, i) => ({ ...x, index: i })) };
+        API.servers._current().push({ name, ip: String(payload.ip || '').trim(), acceptTextures: false });
+        return { ok: true, servers: API.servers._current().map((x, i) => ({ ...x, index: i })) };
       },
       update: async (index, patch) => {
-        const s = API.servers._list[index];
+        const s = API.servers._current()[index];
         if (!s) throw new Error('服务器不存在或已被删除');
         if (patch.name !== undefined) s.name = String(patch.name).trim() || s.name;
         if (patch.ip !== undefined) s.ip = String(patch.ip).trim();
-        return { ok: true, servers: API.servers._list.map((x, i) => ({ ...x, index: i })) };
+        return { ok: true, servers: API.servers._current().map((x, i) => ({ ...x, index: i })) };
       },
-      remove: async (index) => { API.servers._list.splice(index, 1); return { ok: true, servers: API.servers._list.map((x, i) => ({ ...x, index: i })) }; },
+      remove: async (index) => { API.servers._current().splice(index, 1); return { ok: true, servers: API.servers._current().map((x, i) => ({ ...x, index: i })) }; },
       ping: async (ip) => ip.includes('127.0.0.1') ? { ok: false, host: ip, error: '连接被拒绝（服务器未开启或端口错误）' } : { ok: true, host: ip, port: 25565, latency: 68, version: 'Paper 1.21.4', protocol: 769, motd: 'A Minecraft Server\n欢迎游玩', online: 7, max: 20 }
     },
     lan: { start: async () => ({ ok: true }), stop: async () => ({ ok: true }) },
@@ -4636,8 +4653,36 @@ window.Icons = (() => {
 
   /* ------------------------------ 设置读写 ------------------------------ */
   const PERSONAL_SETTING_KEYS = ['themeColor', 'colorBackground', 'backgroundImage', 'backgroundMusic', 'titleBar', 'showPclIcon', 'skinFile', 'skinModel'];
+
+  // 切换文件夹或版本后，清理「更多」页缓存的存档/截图/服务器列表，避免展示旧目录数据
+  PCL.syncGameDataCaches = (prev = {}, next = {}) => {
+    const pd = PCL.state.pageData || (PCL.state.pageData = {});
+    const prevDir = String(prev.gameDir || '');
+    const nextDir = String(next.gameDir || '');
+    const prevVersion = String(prev.version || '');
+    const nextVersion = String(next.version || '');
+    if (prevDir !== nextDir) {
+      pd._srvGen = (pd._srvGen || 0) + 1;
+      pd._savesGen = (pd._savesGen || 0) + 1;
+      pd._shotsGen = (pd._shotsGen || 0) + 1;
+      delete pd.serversData;
+      delete pd.savesData;
+      delete pd.shotsData;
+      delete pd._savesLoading;
+      delete pd._shotsLoading;
+      pd.versionDetail = null;
+      pd.vSettings = null;
+      pd.content = null;
+    } else if (prevVersion !== nextVersion) {
+      pd._srvGen = (pd._srvGen || 0) + 1;
+      delete pd.serversData;
+    }
+  };
+
   PCL.saveSettings = async (patch, silent = true) => {
+    const prev = PCL.state.settings || {};
     PCL.state.settings = await API.settings.set(patch);
+    PCL.syncGameDataCaches(prev, PCL.state.settings);
     // 只改动 AI、Java、内存等设置时不必重新读取背景、皮肤和音乐，避免设置页输入被媒体 I/O 拖慢
     if (Object.keys(patch || {}).some((k) => PERSONAL_SETTING_KEYS.includes(k))) {
       await PCL.applyPersonal();
@@ -5501,9 +5546,11 @@ window.Icons = (() => {
           API.versions.list().catch(() => []),
           API.settings.get().catch(() => state.settings),
         ]);
+        const prevSettings = state.settings || {};
         state.folders = Array.isArray(folders) && folders.length ? folders : state.folders;
         state.versions = Array.isArray(versions) ? versions : [];
-        state.settings = { ...state.settings, ...(settings || {}) };
+        state.settings = { ...prevSettings, ...(settings || {}) };
+        if (PCL.syncGameDataCaches) PCL.syncGameDataCaches(prevSettings, state.settings);
         const hasCurrent = state.versions.some((v) => v.id === state.settings.version);
         if (state.versions.length && !hasCurrent) {
           state.settings.version = state.versions[0].id;
@@ -9738,24 +9785,31 @@ window.Icons = (() => {
     const pd = state.pageData;
     if (pd._savesLoading) return;
     pd._savesLoading = true;
+    const gen = (pd._savesGen || 0) + 1;
+    pd._savesGen = gen;
+    const gameDir = String((state.settings && state.settings.gameDir) || '');
     if (!silent) {
-      pd.savesData = { loading: true, items: [], backups: [] };
+      pd.savesData = { loading: true, items: [], backups: [], gameDir };
       if (onSavesPage(state)) PCL.render();
     }
     try {
       const [items, backups] = await Promise.all([API.saves.list(), API.saves.backups()]);
-      pd.savesData = { items: items || [], backups: backups || [], loading: false };
+      if (pd._savesGen !== gen) return;
+      pd.savesData = { items: items || [], backups: backups || [], gameDir, loading: false };
     } catch (e) {
-      pd.savesData = { items: [], backups: [], error: safeErr(e, '读取存档失败'), loading: false };
+      if (pd._savesGen !== gen) return;
+      pd.savesData = { items: [], backups: [], error: safeErr(e, '读取存档失败'), gameDir, loading: false };
     } finally {
-      pd._savesLoading = false;
+      if (pd._savesGen === gen) pd._savesLoading = false;
     }
     if (onSavesPage(state)) PCL.render();
   }
 
   function mountSaves(root, state) {
     const pd = state.pageData;
+    const curDir = String((state.settings && state.settings.gameDir) || '');
     if (!pd.savesData) loadSaves(state);
+    else if (!pd.savesData.loading && !pd._savesLoading && !pd.savesData.error && pd.savesData.gameDir !== curDir) loadSaves(state);
 
     PCL.$$('[data-svtab]', root).forEach((btn) =>
       btn.addEventListener('click', () => {
@@ -9907,19 +9961,24 @@ window.Icons = (() => {
     const pd = state.pageData;
     if (pd._shotsLoading) return;
     pd._shotsLoading = true;
+    const gen = (pd._shotsGen || 0) + 1;
+    pd._shotsGen = gen;
+    const gameDir = String((state.settings && state.settings.gameDir) || '');
     if (!silent) {
-      const oldThumbs = (pd.shotsData && pd.shotsData.thumbs) || {};
-      pd.shotsData = { loading: true, items: [], thumbs: oldThumbs };
+      const oldThumbs = (pd.shotsData && pd.shotsData.gameDir === gameDir && pd.shotsData.thumbs) || {};
+      pd.shotsData = { loading: true, items: [], thumbs: oldThumbs, gameDir };
       if (onShotsPage(state)) PCL.render();
     }
     try {
       const items = await API.screenshots.list();
-      const oldThumbs = (pd.shotsData && pd.shotsData.thumbs) || {};
-      pd.shotsData = { items: items || [], thumbs: oldThumbs, loading: false };
+      if (pd._shotsGen !== gen) return;
+      const oldThumbs = (pd.shotsData && pd.shotsData.gameDir === gameDir && pd.shotsData.thumbs) || {};
+      pd.shotsData = { items: items || [], thumbs: oldThumbs, gameDir, loading: false };
     } catch (e) {
-      pd.shotsData = { items: [], thumbs: {}, error: safeErr(e, '读取截图失败'), loading: false };
+      if (pd._shotsGen !== gen) return;
+      pd.shotsData = { items: [], thumbs: {}, error: safeErr(e, '读取截图失败'), gameDir, loading: false };
     } finally {
-      pd._shotsLoading = false;
+      if (pd._shotsGen === gen) pd._shotsLoading = false;
     }
     if (onShotsPage(state)) PCL.render();
     pumpThumbs(state);
@@ -10002,7 +10061,9 @@ window.Icons = (() => {
 
   function mountShots(root, state) {
     const pd = state.pageData;
+    const curDir = String((state.settings && state.settings.gameDir) || '');
     if (!pd.shotsData) loadShots(state);
+    else if (!pd.shotsData.loading && !pd._shotsLoading && !pd.shotsData.error && pd.shotsData.gameDir !== curDir) loadShots(state);
     else pumpThumbs(state);
 
     PCL.$$('[data-shot]', root).forEach((btn) =>
@@ -10229,9 +10290,35 @@ window.Icons = (() => {
     });
   }
 
+  function serverContextSig(ctx) {
+    if (!ctx || typeof ctx !== 'object') return '';
+    return [ctx.versionId || '', ctx.gameDir || '', ctx.isolated ? '1' : '0', ctx.file || ''].join('|');
+  }
+
+  // 版本/文件夹可能在别处切换（版本管理、启动、重命名或文件夹菜单），挂载时核对真实上下文
+  async function verifyServersContext(state, cached, gen) {
+    const pd = state.pageData;
+    if (!API.servers || typeof API.servers.context !== 'function') return;
+    if (pd._srvCtxChecking === cached) return;
+    pd._srvCtxChecking = cached;
+    let ctx = null;
+    try {
+      ctx = await API.servers.context();
+    } catch {}
+    if (pd._srvCtxChecking === cached) delete pd._srvCtxChecking;
+    if (!ctx) return;
+    if (!onServersPage(state)) return;
+    if (pd.serversData !== cached || (pd._srvGen || 0) !== gen) return;
+    if (serverContextSig(cached.context) === serverContextSig(ctx)) return;
+    await loadServers(state, { autoPing: true });
+  }
+
   function mountServers(root, state) {
     const pd = state.pageData;
     if (!pd.serversData) loadServers(state, { autoPing: true });
+    else if (!pd.serversData.loading && !pd.serversData.error) {
+      verifyServersContext(state, pd.serversData, pd._srvGen || 0);
+    }
 
     PCL.$$('[data-srv]', root).forEach((btn) =>
       btn.addEventListener('click', () => {

@@ -385,24 +385,31 @@
     const pd = state.pageData;
     if (pd._savesLoading) return;
     pd._savesLoading = true;
+    const gen = (pd._savesGen || 0) + 1;
+    pd._savesGen = gen;
+    const gameDir = String((state.settings && state.settings.gameDir) || '');
     if (!silent) {
-      pd.savesData = { loading: true, items: [], backups: [] };
+      pd.savesData = { loading: true, items: [], backups: [], gameDir };
       if (onSavesPage(state)) PCL.render();
     }
     try {
       const [items, backups] = await Promise.all([API.saves.list(), API.saves.backups()]);
-      pd.savesData = { items: items || [], backups: backups || [], loading: false };
+      if (pd._savesGen !== gen) return;
+      pd.savesData = { items: items || [], backups: backups || [], gameDir, loading: false };
     } catch (e) {
-      pd.savesData = { items: [], backups: [], error: safeErr(e, '读取存档失败'), loading: false };
+      if (pd._savesGen !== gen) return;
+      pd.savesData = { items: [], backups: [], error: safeErr(e, '读取存档失败'), gameDir, loading: false };
     } finally {
-      pd._savesLoading = false;
+      if (pd._savesGen === gen) pd._savesLoading = false;
     }
     if (onSavesPage(state)) PCL.render();
   }
 
   function mountSaves(root, state) {
     const pd = state.pageData;
+    const curDir = String((state.settings && state.settings.gameDir) || '');
     if (!pd.savesData) loadSaves(state);
+    else if (!pd.savesData.loading && !pd._savesLoading && !pd.savesData.error && pd.savesData.gameDir !== curDir) loadSaves(state);
 
     PCL.$$('[data-svtab]', root).forEach((btn) =>
       btn.addEventListener('click', () => {
@@ -554,19 +561,24 @@
     const pd = state.pageData;
     if (pd._shotsLoading) return;
     pd._shotsLoading = true;
+    const gen = (pd._shotsGen || 0) + 1;
+    pd._shotsGen = gen;
+    const gameDir = String((state.settings && state.settings.gameDir) || '');
     if (!silent) {
-      const oldThumbs = (pd.shotsData && pd.shotsData.thumbs) || {};
-      pd.shotsData = { loading: true, items: [], thumbs: oldThumbs };
+      const oldThumbs = (pd.shotsData && pd.shotsData.gameDir === gameDir && pd.shotsData.thumbs) || {};
+      pd.shotsData = { loading: true, items: [], thumbs: oldThumbs, gameDir };
       if (onShotsPage(state)) PCL.render();
     }
     try {
       const items = await API.screenshots.list();
-      const oldThumbs = (pd.shotsData && pd.shotsData.thumbs) || {};
-      pd.shotsData = { items: items || [], thumbs: oldThumbs, loading: false };
+      if (pd._shotsGen !== gen) return;
+      const oldThumbs = (pd.shotsData && pd.shotsData.gameDir === gameDir && pd.shotsData.thumbs) || {};
+      pd.shotsData = { items: items || [], thumbs: oldThumbs, gameDir, loading: false };
     } catch (e) {
-      pd.shotsData = { items: [], thumbs: {}, error: safeErr(e, '读取截图失败'), loading: false };
+      if (pd._shotsGen !== gen) return;
+      pd.shotsData = { items: [], thumbs: {}, error: safeErr(e, '读取截图失败'), gameDir, loading: false };
     } finally {
-      pd._shotsLoading = false;
+      if (pd._shotsGen === gen) pd._shotsLoading = false;
     }
     if (onShotsPage(state)) PCL.render();
     pumpThumbs(state);
@@ -649,7 +661,9 @@
 
   function mountShots(root, state) {
     const pd = state.pageData;
+    const curDir = String((state.settings && state.settings.gameDir) || '');
     if (!pd.shotsData) loadShots(state);
+    else if (!pd.shotsData.loading && !pd._shotsLoading && !pd.shotsData.error && pd.shotsData.gameDir !== curDir) loadShots(state);
     else pumpThumbs(state);
 
     PCL.$$('[data-shot]', root).forEach((btn) =>
@@ -876,9 +890,35 @@
     });
   }
 
+  function serverContextSig(ctx) {
+    if (!ctx || typeof ctx !== 'object') return '';
+    return [ctx.versionId || '', ctx.gameDir || '', ctx.isolated ? '1' : '0', ctx.file || ''].join('|');
+  }
+
+  // 版本/文件夹可能在别处切换（版本管理、启动、重命名或文件夹菜单），挂载时核对真实上下文
+  async function verifyServersContext(state, cached, gen) {
+    const pd = state.pageData;
+    if (!API.servers || typeof API.servers.context !== 'function') return;
+    if (pd._srvCtxChecking === cached) return;
+    pd._srvCtxChecking = cached;
+    let ctx = null;
+    try {
+      ctx = await API.servers.context();
+    } catch {}
+    if (pd._srvCtxChecking === cached) delete pd._srvCtxChecking;
+    if (!ctx) return;
+    if (!onServersPage(state)) return;
+    if (pd.serversData !== cached || (pd._srvGen || 0) !== gen) return;
+    if (serverContextSig(cached.context) === serverContextSig(ctx)) return;
+    await loadServers(state, { autoPing: true });
+  }
+
   function mountServers(root, state) {
     const pd = state.pageData;
     if (!pd.serversData) loadServers(state, { autoPing: true });
+    else if (!pd.serversData.loading && !pd.serversData.error) {
+      verifyServersContext(state, pd.serversData, pd._srvGen || 0);
+    }
 
     PCL.$$('[data-srv]', root).forEach((btn) =>
       btn.addEventListener('click', () => {

@@ -11,6 +11,35 @@ const { versionDir, versionGameDir, readVersionJson, baseVersionId } = require('
 
 const COPY_DIRS = ['mods', 'resourcepacks', 'shaderpacks', 'config', 'defaultconfigs', 'datapacks'];
 const COPY_FILES = ['options.txt', 'optionsof.txt'];
+// 版本 ZIP 导出不包含存档、日志、运行期 natives 与启动器回收站，避免泄露个人数据/重复打包运行产物
+const VERSION_EXPORT_SKIP_DIRS = new Set(['saves', 'logs', 'natives', '.spl-trash', 'crash-reports']);
+
+function addVersionDirToZip(zip, srcDir, prefix, relRoot = '', topLevel = '') {
+  for (const name of fs.readdirSync(srcDir)) {
+    const rel = relRoot ? `${relRoot}/${name}` : name;
+    const top = topLevel || name;
+    if (VERSION_EXPORT_SKIP_DIRS.has(top)) continue;
+    if (/\.log$/i.test(name)) continue;
+    const src = path.join(srcDir, name);
+    let st;
+    try { st = fs.lstatSync(src); } catch { continue; }
+    if (st.isSymbolicLink()) continue; // 跳过符号链接，防止递归环或把版本目录外文件打进压缩包
+    if (st.isDirectory()) addVersionDirToZip(zip, src, prefix, rel, top);
+    else if (st.isFile()) zip.addFile(`${prefix}/${rel}`.replace(/\\/g, '/'), fs.readFileSync(src));
+  }
+}
+
+/** 导出单个版本的 ZIP 备份（保留 versions/<id>/ 目录结构，供手动恢复或迁移） */
+function exportVersionZip({ gameDir, versionId, outFile }) {
+  if (!outFile) throw new Error('缺少导出路径');
+  const vdir = versionDir(gameDir, versionId);
+  if (!fs.existsSync(vdir)) throw new Error('版本不存在');
+  const zip = new AdmZip();
+  addVersionDirToZip(zip, vdir, versionId);
+  fs.mkdirSync(path.dirname(outFile), { recursive: true });
+  zip.writeZip(outFile);
+  return { ok: true, path: outFile, bytes: fs.statSync(outFile).size };
+}
 
 function copyDirToZip(zip, srcDir, prefix) {
   if (!fs.existsSync(srcDir)) return;
@@ -109,4 +138,4 @@ function exportPack({ gameDir, versionId, name, isolation = true }) {
   return { ok: true, path: out, name: packName, base, isolation: isolation !== false, dependencies: { ...index.dependencies } };
 }
 
-module.exports = { exportPack, detectPackLoader };
+module.exports = { exportPack, exportVersionZip, detectPackLoader };

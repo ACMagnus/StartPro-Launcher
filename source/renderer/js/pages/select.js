@@ -213,9 +213,11 @@
           API.versions.list().catch(() => []),
           API.settings.get().catch(() => state.settings),
         ]);
+        const prevSettings = state.settings || {};
         state.folders = Array.isArray(folders) && folders.length ? folders : state.folders;
         state.versions = Array.isArray(versions) ? versions : [];
-        state.settings = { ...state.settings, ...(settings || {}) };
+        state.settings = { ...prevSettings, ...(settings || {}) };
+        if (PCL.syncGameDataCaches) PCL.syncGameDataCaches(prevSettings, state.settings);
         const hasCurrent = state.versions.some((v) => v.id === state.settings.version);
         if (state.versions.length && !hasCurrent) {
           state.settings.version = state.versions[0].id;
