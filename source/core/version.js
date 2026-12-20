@@ -210,6 +210,114 @@ function mergeArguments(parentArgs, childArgs) {
   };
 }
 
+/** 校验用户输入的版本名（重命名 / 复制）：返回可读错误文本，合法时返回空字符串 */
+function validateVersionName(input) {
+  const raw = String(input == null ? '' : input).trim();
+  if (!raw) return '请输入版本名称';
+  if (raw.length > 80) return '版本名称太长（最多 80 个字符）';
+  if (/[\\/:*?"<>|\x00-\x1f]/.test(raw)) return '版本名称不能包含 \\ / : * ? " < > | 或控制字符';
+  if (raw === '.' || raw === '..' || /^\.+$/.test(raw)) return '版本名称不能是 . 或 ..';
+  if (sanitizeVersionName(raw, '') !== raw) {
+    if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i.test(raw)) return '版本名称不能使用 Windows 保留名称（如 CON、NUL）';
+    if (/^\./.test(raw) || /[. ]$/.test(raw)) return '版本名称不能以点或空格开头/结尾';
+    return '版本名称格式不规范（请避免连续空格等特殊写法）';
+  }
+  return '';
+}
+
+/** 找出直接继承自 parentId 的版本（重命名时需要同步更新，删除时需要阻止） */
+async function findDependentVersions(gameDir, parentId) {
+  if (!parentId) return [];
+  let names = [];
+  try {
+    names = await fsp.readdir(versionsDir(gameDir));
+  } catch {
+    return [];
+  }
+  const out = [];
+  for (const name of names) {
+    if (!name || name === parentId) continue;
+    try {
+      const jp = path.join(versionDir(gameDir, name), `${name}.json`);
+      const json = JSON.parse(await fsp.readFile(jp, 'utf8'));
+      if (json && json.inheritsFrom === parentId) out.push(name);
+    } catch {}
+  }
+  return out.sort((a, b) => a.localeCompare(b, 'zh-CN'));
+}
+
+/**
+ * 重命名版本目录并同步更新所有直接继承它的版本 JSON / 安装元数据；
+ * 任一步失败自动回滚（目录名、json/jar 文件名、已改写的引用内容）。
+ */
+async function renameVersionOnDisk(gameDir, id, newName) {
+  const name = String(newName == null ? '' : newName).trim();
+  const invalid = validateVersionName(name);
+  if (invalid) throw new Error(invalid);
+  if (name === id) throw new Error('新名称和原版本相同');
+  const src = versionDir(gameDir, id);
+  const dst = versionDir(gameDir, name);
+  if (!fs.existsSync(src)) throw new Error('版本不存在');
+  if (fs.existsSync(dst)) throw new Error('同名版本已存在');
+
+  const dependents = await findDependentVersions(gameDir, id);
+  const depSnapshots = [];
+  for (const depId of dependents) {
+    const dir = versionDir(gameDir, depId);
+    const mainFile = path.join(dir, `${depId}.json`);
+    const mainRaw = await fsp.readFile(mainFile, 'utf8');
+    const installFile = path.join(dir, '.pcl2_install.json');
+    let installRaw = null;
+    try { installRaw = await fsp.readFile(installFile, 'utf8'); } catch {}
+    depSnapshots.push({ depId, mainFile, mainRaw, installFile, installRaw });
+  }
+  const oldJsonFile = path.join(src, `${id}.json`);
+  let oldJsonRaw = null;
+  try { oldJsonRaw = await fsp.readFile(oldJsonFile, 'utf8'); } catch {}
+
+  const rollbacks = [];
+  try {
+    await fsp.rename(src, dst);
+    rollbacks.push(async () => { try { await fsp.rename(dst, src); } catch {} });
+
+    for (const ext of ['json', 'jar']) {
+      const from = path.join(dst, `${id}.${ext}`);
+      const to = path.join(dst, `${name}.${ext}`);
+      if (fs.existsSync(from)) {
+        await fsp.rename(from, to);
+        rollbacks.push(async () => { try { await fsp.rename(to, from); } catch {} });
+      }
+    }
+    const newJsonFile = path.join(dst, `${name}.json`);
+    if (oldJsonRaw != null) {
+      const j = JSON.parse(oldJsonRaw);
+      j.id = name;
+      await fsp.writeFile(newJsonFile, JSON.stringify(j, null, 4) + '\n', 'utf8');
+      rollbacks.push(async () => { try { await fsp.writeFile(newJsonFile, oldJsonRaw, 'utf8'); } catch {} });
+    }
+    for (const snap of depSnapshots) {
+      const j = JSON.parse(snap.mainRaw);
+      j.inheritsFrom = name;
+      await fsp.writeFile(snap.mainFile, JSON.stringify(j, null, 4) + '\n', 'utf8');
+      rollbacks.push(async () => { try { await fsp.writeFile(snap.mainFile, snap.mainRaw, 'utf8'); } catch {} });
+      if (snap.installRaw != null) {
+        try {
+          const meta = JSON.parse(snap.installRaw);
+          if (meta && meta.parentId === id) {
+            meta.parentId = name;
+            await fsp.writeFile(snap.installFile, JSON.stringify(meta, null, 2) + '\n', 'utf8');
+            rollbacks.push(async () => { try { await fsp.writeFile(snap.installFile, snap.installRaw, 'utf8'); } catch {} });
+          }
+        } catch {}
+      }
+    }
+  } catch (err) {
+    for (let i = rollbacks.length - 1; i >= 0; i--) await rollbacks[i]();
+    throw err;
+  }
+  return { id: name, oldId: id, updatedDependents: dependents };
+}
+
 /** 版本根目录（版本隔离时会话目录，非隔离时游戏根目录） */
 function versionGameDir(gameDir, id, isolated) {
   return isolated ? versionDir(gameDir, id) : gameDir;
@@ -219,6 +327,9 @@ module.exports = {
   versionsDir,
   versionDir,
   sanitizeVersionName,
+  validateVersionName,
+  findDependentVersions,
+  renameVersionOnDisk,
   listLocalVersions,
   listLocalVersionsAsync,
   readVersionJson,

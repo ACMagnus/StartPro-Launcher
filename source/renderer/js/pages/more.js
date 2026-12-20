@@ -730,9 +730,11 @@
 
   function renderServers(pd) {
     const d = pd.serversData;
+    const ctx = d && d.context;
+    const scopeText = ctx && ctx.isolated ? `版本「${ctx.versionId}」的隔离目录` : '当前游戏目录';
     const head = headBar(
       '服务器列表',
-      '读写当前游戏目录的 servers.dat；测速使用 Minecraft 服务器列表查询，会返回延迟、版本、人数与 MOTD',
+      `读写${scopeText}的 servers.dat；测速使用 Minecraft 服务器列表查询，会返回延迟、版本、人数与 MOTD`,
       `<button class="btn small" data-srv="add">${Icons.plus}添加服务器</button>
        <button class="btn small primary" data-srv="pingAll">${Icons.wifi}全部测速</button>
        <button class="btn small" data-srv="refresh" title="刷新">${Icons.refresh}</button>`
@@ -743,15 +745,19 @@
     } else if (d.error) {
       inner = errorCard(d.error, 'data-srv="refresh"');
     } else if (!d.items.length) {
-      inner = emptyCard(
-        'globe',
-        '服务器列表是空的',
-        '添加常玩的服务器后，可以直接在启动器里查看延迟、在线人数与服务器标题；它们也会同步到游戏内的多人游戏列表。',
-        `<button class="btn small primary" data-srv="add">${Icons.plus}添加服务器</button>`
-      );
+      inner = `<div style="margin: 0 auto; max-width: 520px">
+        ${emptyCard(
+          'globe',
+          '服务器列表是空的',
+          '添加常玩的服务器后，可以直接在启动器里查看延迟、在线人数与服务器标题；它们也会同步到游戏内的多人游戏列表。',
+          `<button class="btn small primary" data-srv="add">${Icons.plus}添加服务器</button>`
+        )}
+        ${ctx && ctx.file ? `<div class="tiny muted mt-8" style="padding:0 4px;word-break:break-all">当前读写：${PCL.esc(ctx.file)}${ctx.isolated ? '（版本隔离）' : ''}</div>` : ''}
+      </div>`;
     } else {
       inner = `<div class="card more-card srv-card">${d.items.map((s, i) => renderServerRow(pd, s, i)).join('')}</div>
-        <div class="tiny muted mt-8" style="padding:0 4px">列表保存在 servers.dat，改动后重启游戏或重新打开多人游戏界面即可生效。</div>`;
+        <div class="tiny muted mt-8" style="padding:0 4px">列表保存在 servers.dat，改动后重启游戏或重新打开多人游戏界面即可生效。</div>
+        ${ctx && ctx.file ? `<div class="tiny muted mt-6" style="padding:0 4px;word-break:break-all" title="${PCL.esc(ctx.file)}">当前读写：${PCL.esc(ctx.file)}${ctx.isolated ? '（版本隔离）' : ''}</div>` : ''}`;
     }
     return head + inner;
   }
@@ -764,12 +770,13 @@
     pd.serversData = { loading: true, items: [], pings: {}, pinging: {} };
     if (onServersPage(state)) PCL.render();
     try {
-      const items = await API.servers.list();
+      const ctxPromise = API.servers.context ? API.servers.context().catch(() => null) : Promise.resolve(null);
+      const [context, items] = await Promise.all([ctxPromise, API.servers.list()]);
       if (pd._srvGen !== gen) return;
-      pd.serversData = { items: items || [], pings: {}, pinging: {}, loading: false };
+      pd.serversData = { items: items || [], context: context || null, pings: {}, pinging: {}, loading: false };
     } catch (e) {
       if (pd._srvGen !== gen) return;
-      pd.serversData = { items: [], pings: {}, pinging: {}, error: safeErr(e, '读取服务器列表失败'), loading: false };
+      pd.serversData = { items: [], context: null, pings: {}, pinging: {}, error: safeErr(e, '读取服务器列表失败'), loading: false };
     }
     if (onServersPage(state)) PCL.render();
     if (autoPing && pd.serversData && pd.serversData.items && pd.serversData.items.length) pingAll(state);

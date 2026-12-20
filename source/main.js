@@ -471,6 +471,10 @@ function registerIpc() {
     const gameDir = config.get('gameDir');
     const dir = versionMod.versionDir(gameDir, id);
     if (!fs.existsSync(dir)) return { ok: false, error: '版本不存在' };
+    const dependents = await versionMod.findDependentVersions(gameDir, id);
+    if (dependents.length) {
+      throw new Error(`无法删除：版本「${dependents.join('」「')}」继承自它，请先删除这些衍生版本`);
+    }
     await fsp.rm(dir, { recursive: true, force: true });
     // 清理该版本的独立设置与最近使用记录，避免同名版本重建后继承旧配置
     const vs = { ...(config.get('versionSettings') || {}) };
@@ -491,9 +495,9 @@ function registerIpc() {
   ipcMain.handle('versions:copy', async (e, id, newName) => {
     const gameDir = config.get('gameDir');
     const name = String(newName || '').trim();
-    if (!name) throw new Error('请输入新版本名称');
+    const invalid = versionMod.validateVersionName(name);
+    if (invalid) throw new Error(invalid);
     if (name === id) throw new Error('新版本名称不能和原版本相同');
-    if (/[\\/:*?"<>|]/.test(name)) throw new Error('版本名称不能包含 \\ / : * ? " < > |');
     const src = versionMod.versionDir(gameDir, id);
     const dst = versionMod.versionDir(gameDir, name);
     if (!fs.existsSync(src)) throw new Error('版本不存在');
@@ -509,7 +513,7 @@ function registerIpc() {
     if (fs.existsSync(jsonPath)) {
       const j = JSON.parse(await fsp.readFile(jsonPath, 'utf8'));
       j.id = name;
-      await fsp.writeFile(jsonPath, JSON.stringify(j, null, 4));
+      await fsp.writeFile(jsonPath, JSON.stringify(j, null, 4) + '\n', 'utf8');
     }
     // 复制原版本的独立设置（尤其是版本隔离），否则副本行为会与原版不一致
     const vs = config.get('versionSettings') || {};
@@ -520,39 +524,7 @@ function registerIpc() {
     if (runningVersionId === id) throw new Error('该版本正在运行，请先结束游戏');
     const gameDir = config.get('gameDir');
     const name = String(newName || '').trim();
-    if (!name) throw new Error('请输入新版本名称');
-    if (name === id) throw new Error('新名称和原版本相同');
-    if (/[\\/:*?"<>|]/.test(name) || name === '.' || name === '..') throw new Error('版本名称不能包含 \\ / : * ? " < > |');
-    if (name.length > 80) throw new Error('版本名称太长（最多 80 个字符）');
-    const src = versionMod.versionDir(gameDir, id);
-    const dst = versionMod.versionDir(gameDir, name);
-    if (!fs.existsSync(src)) throw new Error('版本不存在');
-    if (fs.existsSync(dst)) throw new Error('同名版本已存在');
-    await fsp.rename(src, dst);
-    try {
-      for (const ext of ['json', 'jar']) {
-        const from = path.join(dst, `${id}.${ext}`);
-        const to = path.join(dst, `${name}.${ext}`);
-        if (fs.existsSync(from)) await fsp.rename(from, to);
-      }
-      const jsonPath = path.join(dst, `${name}.json`);
-      if (fs.existsSync(jsonPath)) {
-        const j = JSON.parse(await fsp.readFile(jsonPath, 'utf8'));
-        j.id = name;
-        await fsp.writeFile(jsonPath, JSON.stringify(j, null, 4), 'utf8');
-      }
-    } catch (err) {
-      // 回滚目录与文件名，避免版本半改状态
-      try {
-        for (const ext of ['json', 'jar']) {
-          const from = path.join(dst, `${name}.${ext}`);
-          const to = path.join(dst, `${id}.${ext}`);
-          if (fs.existsSync(from)) await fsp.rename(from, to);
-        }
-        await fsp.rename(dst, src);
-      } catch {}
-      throw err;
-    }
+    const r = await versionMod.renameVersionOnDisk(gameDir, id, name);
     const vs = { ...(config.get('versionSettings') || {}) };
     if (vs[id]) { vs[name] = { ...vs[id] }; delete vs[id]; }
     const vl = (config.get('versionList') || []).map((v) => (v.id === id ? { ...v, id: name } : v));
@@ -560,7 +532,7 @@ function registerIpc() {
     const patch = { versionSettings: vs, versionList: vl, starredVersions: starred };
     if (config.get('version') === id) patch.version = name;
     config.set(patch);
-    return { ok: true, id: name, oldId: id };
+    return { ok: true, id: name, oldId: id, updatedDependents: r.updatedDependents || [] };
   });
 
   ipcMain.handle('versions:repair', async (e, id) => {
@@ -715,7 +687,7 @@ function registerIpc() {
     if (!acc || acc.type !== 'msa' || !acc.accessToken) return { ok: false };
     try {
       const res = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.10' },
+        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.11' },
         signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) return { ok: false };
@@ -1513,7 +1485,13 @@ function registerIpc() {
   });
   ipcMain.handle('versions:exportPack', async (e, id, name) => {
     try {
-      return packexport.exportPack({ gameDir: config.get('gameDir'), versionId: id || config.get('version'), name });
+      const versionId = id || config.get('version');
+      return packexport.exportPack({
+        gameDir: config.get('gameDir'),
+        versionId,
+        name,
+        isolation: effectiveLaunch(versionId).isolation,
+      });
     } catch (err) {
       return { ok: false, error: String(err.message || err) };
     }
@@ -1916,10 +1894,36 @@ function registerIpc() {
   });
 
   // —— 服务器列表 ——
-  ipcMain.handle('servers:list', async () => serversMod.listServers(saveGameDir()));
-  ipcMain.handle('servers:add', async (e, payload) => serversMod.addServer(saveGameDir(), payload || {}));
-  ipcMain.handle('servers:update', async (e, { index, patch } = {}) => serversMod.updateServer(saveGameDir(), index, patch || {}));
-  ipcMain.handle('servers:remove', async (e, index) => serversMod.removeServer(saveGameDir(), index));
+  // 版本隔离开启时，游戏实际读写 versions/<id>/servers.dat，而不是全局 .minecraft/servers.dat
+  const serversGameDir = () => {
+    const base = config.get('gameDir');
+    const versionId = config.get('version');
+    if (!versionId) return base;
+    try {
+      return serversMod.serversGameDir(base, versionId, effectiveLaunch(versionId).isolation);
+    } catch {
+      return base;
+    }
+  };
+  const serversContext = () => {
+    const base = config.get('gameDir');
+    const versionId = config.get('version') || '';
+    const dir = serversGameDir();
+    const file = serversMod.serversDatPath(dir);
+    return {
+      gameDir: dir,
+      baseGameDir: base,
+      versionId,
+      isolated: path.resolve(dir) !== path.resolve(base),
+      file,
+      exists: fs.existsSync(file),
+    };
+  };
+  ipcMain.handle('servers:context', () => serversContext());
+  ipcMain.handle('servers:list', async () => serversMod.listServers(serversGameDir()));
+  ipcMain.handle('servers:add', async (e, payload) => serversMod.addServer(serversGameDir(), payload || {}));
+  ipcMain.handle('servers:update', async (e, { index, patch } = {}) => serversMod.updateServer(serversGameDir(), index, patch || {}));
+  ipcMain.handle('servers:remove', async (e, index) => serversMod.removeServer(serversGameDir(), index));
   ipcMain.handle('servers:ping', async (e, address) => serversMod.pingServer(address));
 }
 

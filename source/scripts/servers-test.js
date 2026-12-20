@@ -1,0 +1,137 @@
+'use strict';
+/**
+ * 服务器列表回归：版本隔离目录选择、servers.dat NBT 读写、地址解析、MOTD 清洗与本地 Server List Ping。
+ * 运行：node scripts/servers-test.js
+ */
+const fs = require('fs');
+const fsp = fs.promises;
+const os = require('os');
+const path = require('path');
+const net = require('net');
+const zlib = require('zlib');
+const assert = require('assert');
+const servers = require('../core/servers');
+const { readNbt } = require('../core/nbt');
+
+let passed = 0;
+function ok(name, cond) {
+  assert(cond, name);
+  passed++;
+  console.log('PASS', name);
+}
+
+function varInt(v) {
+  const out = [];
+  v = v >>> 0;
+  do {
+    let b = v & 0x7f;
+    v >>>= 7;
+    if (v) b |= 0x80;
+    out.push(b);
+  } while (v);
+  return Buffer.from(out);
+}
+
+function statusFrame(obj) {
+  const text = Buffer.from(JSON.stringify(obj), 'utf8');
+  const body = Buffer.concat([varInt(0), varInt(text.length), text]);
+  return Buffer.concat([varInt(body.length), body]);
+}
+
+(async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'spl-servers-test-'));
+  const base = path.join(root, 'game');
+  const vid = '1.21.4-Fabric 0.16.10';
+  let mockServer = null;
+  try {
+    // 1. 版本隔离路径选择
+    ok('未选择版本时使用全局游戏目录', servers.serversGameDir(base, '', true) === base);
+    ok('版本隔离开启时定位到 versions/<id>',
+      (() => { fs.mkdirSync(path.join(base, 'versions', vid), { recursive: true }); return path.resolve(servers.serversGameDir(base, vid, true)) === path.resolve(path.join(base, 'versions', vid)); })());
+    ok('版本隔离开启但版本目录不存在时回退到全局游戏目录', servers.serversGameDir(base, 'not-installed', true) === base);
+    ok('版本隔离关闭时仍使用全局游戏目录', servers.serversGameDir(base, vid, false) === base);
+    ok('非法版本名回退到全局游戏目录', servers.serversGameDir(base, '../evil', true) === base);
+
+    // 2. 隔离目录写入：不影响全局 servers.dat，读回字段正确
+    const isoDir = servers.serversGameDir(base, vid, true);
+    const add1 = await servers.addServer(isoDir, { ip: 'play.example.com:25570', name: '' });
+    ok('添加服务器返回更新后的列表并使用主机名补全名称',
+      add1.ok && add1.servers.length === 1 && add1.servers[0].name === 'play.example.com' && add1.servers[0].ip === 'play.example.com:25570');
+    ok('隔离目录生成了 gzip NBT 的 servers.dat，全局目录未受影响',
+      fs.existsSync(servers.serversDatPath(isoDir)) && zlib.gunzipSync(fs.readFileSync(servers.serversDatPath(isoDir))).length > 0
+        && !fs.existsSync(servers.serversDatPath(base)) && (await servers.listServers(base)).length === 0);
+    const parsedNbt = readNbt(zlib.gunzipSync(fs.readFileSync(servers.serversDatPath(isoDir))));
+    ok('servers.dat 顶层结构为标准 servers 列表',
+      parsedNbt.data && Array.isArray(parsedNbt.data.servers) && parsedNbt.data.servers[0].ip === 'play.example.com:25570'
+        && parsedNbt.data.servers[0].acceptTextures === 0);
+    const add2 = await servers.addServer(isoDir, { ip: 'mc.hypixel.net', name: 'Hypixel' });
+    ok('追加服务器保留已有条目', add2.servers.length === 2 && add2.servers[1].name === 'Hypixel');
+    const upd = await servers.updateServer(isoDir, 0, { name: '主服务器', ip: '127.0.0.1:25565' });
+    ok('更新服务器名称与地址', upd.ok && upd.servers[0].name === '主服务器' && upd.servers[0].ip === '127.0.0.1:25565');
+    let badUpdate = '';
+    try { await servers.updateServer(isoDir, 0, { ip: 'http://bad host' }); } catch (e) { badUpdate = e.message; }
+    ok('更新时拒绝非法服务器地址', /格式不正确/.test(badUpdate));
+    let badIndex = '';
+    try { await servers.removeServer(isoDir, 99); } catch (e) { badIndex = e.message; }
+    ok('删除不存在的索引给出明确错误', /不存在/.test(badIndex));
+    const rem = await servers.removeServer(isoDir, 0);
+    ok('删除服务器后列表与文件同步', rem.ok && rem.servers.length === 1 && rem.servers[0].name === 'Hypixel'
+      && (await servers.listServers(isoDir)).length === 1);
+
+    // 3. 地址解析与 MOTD 清洗
+    const a1 = servers.parseAddress('play.example.com');
+    const a2 = servers.parseAddress('play.example.com:25570');
+    const a3 = servers.parseAddress('[2001:db8::1]:25566');
+    ok('地址解析支持默认端口、自定义端口与 IPv6 方括号',
+      a1.host === 'play.example.com' && a1.port === 25565 && !a1.explicitPort
+        && a2.port === 25570 && a2.explicitPort
+        && a3.host === '2001:db8::1' && a3.port === 25566 && a3.explicitPort);
+    for (const bad of ['', 'host:abc', 'host:70000', '[2001:db8::1', 'a b']) {
+      let threw = false;
+      try { servers.parseAddress(bad); } catch { threw = true; }
+      assert(threw, `应拒绝地址 ${bad}`);
+      passed++;
+      console.log(`PASS 非法地址被拒绝：${JSON.stringify(bad)}`);
+    }
+    ok('MOTD 清洗支持字符串/文本对象/extra 组合并去除颜色代码',
+      servers.flattenMOTD('§aHello') === 'Hello'
+        && servers.flattenMOTD({ text: '§bA', extra: [{ text: ' ' }, { text: 'B' }] }) === 'A B'
+        && servers.flattenMOTD({ translate: 'multiplayer.status', with: ['x'] }) === 'multiplayer.statusx');
+
+    // 4. 本地模拟 Minecraft Server List Ping（不访问外网）
+    mockServer = net.createServer((sock) => {
+      let sent = false;
+      sock.on('data', () => {
+        if (sent) return;
+        sent = true;
+        sock.write(statusFrame({
+          version: { name: 'Paper 1.21.4', protocol: 769 },
+          players: { online: 7, max: 20 },
+          description: { text: '§aA Minecraft Server\n', extra: [{ text: '欢迎游玩' }] },
+        }));
+      });
+      sock.on('error', () => {});
+    });
+    await new Promise((res, rej) => { mockServer.once('error', rej); mockServer.listen(0, '127.0.0.1', res); });
+    const port = mockServer.address().port;
+    const ping = await servers.pingServer(`127.0.0.1:${port}`, { timeout: 2500 });
+    ok('Server List Ping 返回延迟、版本、人数与清洗后的 MOTD',
+      ping.ok === true && ping.version === 'Paper 1.21.4' && ping.protocol === 769
+        && ping.online === 7 && ping.max === 20 && ping.latency >= 1
+        && ping.motd.includes('A Minecraft Server') && ping.motd.includes('欢迎游玩') && !ping.motd.includes('§'));
+    await new Promise((res) => mockServer.close(res));
+    mockServer = null;
+    const pingRefused = await servers.pingServer(`127.0.0.1:${port}`, { timeout: 1200 });
+    ok('连接被拒绝时返回 ok=false 与可读原因', pingRefused.ok === false && /连接被拒绝/.test(pingRefused.error));
+    const pingInvalid = await servers.pingServer('host:99999');
+    ok('测速非法地址返回 ok=false 而不抛异常', pingInvalid.ok === false && /端口号|格式不正确/.test(pingInvalid.error));
+
+    console.log(`\n服务器列表回归：${passed}/${passed} 通过`);
+  } finally {
+    if (mockServer) await new Promise((res) => mockServer.close(res));
+    await fsp.rm(root, { recursive: true, force: true }).catch(() => {});
+  }
+})().catch((e) => {
+  console.error(e && e.stack ? e.stack : e);
+  process.exit(1);
+});

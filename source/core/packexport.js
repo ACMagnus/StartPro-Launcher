@@ -7,7 +7,7 @@
 const fs = require('fs');
 const path = require('path');
 const AdmZip = require('adm-zip');
-const { versionDir, readVersionJson, baseVersionId } = require('./version');
+const { versionDir, versionGameDir, readVersionJson, baseVersionId } = require('./version');
 
 const COPY_DIRS = ['mods', 'resourcepacks', 'shaderpacks', 'config', 'defaultconfigs', 'datapacks'];
 const COPY_FILES = ['options.txt', 'optionsof.txt'];
@@ -16,22 +16,68 @@ function copyDirToZip(zip, srcDir, prefix) {
   if (!fs.existsSync(srcDir)) return;
   for (const name of fs.readdirSync(srcDir)) {
     const src = path.join(srcDir, name);
-    const st = fs.statSync(src);
+    let st;
+    try { st = fs.lstatSync(src); } catch { continue; }
+    if (st.isSymbolicLink()) continue; // 跳过符号链接，避免递归环、失效链接与把外部文件打进整合包
     if (st.isDirectory()) {
       copyDirToZip(zip, src, path.join(prefix, name));
-    } else {
+    } else if (st.isFile()) {
       zip.addFile(path.join(prefix, name).replace(/\\/g, '/'), fs.readFileSync(src));
     }
   }
 }
 
-function exportPack({ gameDir, versionId, name }) {
+/** 根据版本名、inheritsFrom、安装器元数据与主类推断 .mrpack 需要的加载器及版本 */
+function detectPackLoader({ versionId, raw, meta, base }) {
+  const originalId = String(meta.originalId || '');
+  const candidates = [versionId, raw && raw.inheritsFrom, originalId, meta.parentId, meta.loader].filter(Boolean).map(String);
+  const src = String(meta.source || '').toLowerCase();
+  const mainClass = String((raw && raw.mainClass) || '');
+  const kinds = ['neoforge', 'fabric', 'quilt', 'forge'];
+  let kind = '';
+  if (kinds.includes(src)) kind = src;
+  if (!kind) {
+    for (const c of candidates) {
+      const hit = kinds.find((k) => new RegExp(k, 'i').test(c));
+      if (hit) { kind = hit; break; }
+    }
+  }
+  if (!kind) {
+    if (/quilt/i.test(mainClass)) kind = 'quilt';
+    else if (/fabric/i.test(mainClass)) kind = 'fabric';
+    else if (/neoforge/i.test(mainClass)) kind = 'neoforge';
+    else if (/forge|modlauncher|bootstraplauncher/i.test(mainClass)) kind = 'forge';
+  }
+  if (!kind) return null;
+  let ver = '';
+  if (src === kind && meta.loaderVersion) ver = String(meta.loaderVersion).trim();
+  const patterns = {
+    fabric: /(?:fabric)[- _]*v?(\d+(?:\.\d+)+(?:[-\w.]*)?)/i,
+    quilt: /(?:quilt)[- _]*v?(\d+(?:\.\d+)+(?:[-\w.]*)?)/i,
+    neoforge: /(?:neo[- _]?forge)[- _]*v?(\d+(?:\.\d+)+(?:[-\w.]*)?)/i,
+    forge: /(?:forge)[- _]*v?(\d+(?:\.\d+)+(?:[-\w.]*)?)/i,
+  };
+  if (!ver) {
+    for (const c of [originalId, meta.parentId, versionId, raw && raw.inheritsFrom].filter(Boolean).map(String)) {
+      const m = c.match(patterns[kind]);
+      if (m && m[1]) { ver = m[1]; break; }
+    }
+  }
+  const key = { fabric: 'fabric-loader', quilt: 'quilt-loader', neoforge: 'neoforge', forge: 'forge' }[kind];
+  return { key, version: ver };
+}
+
+function exportPack({ gameDir, versionId, name, isolation = true }) {
   const vdir = versionDir(gameDir, versionId);
   if (!fs.existsSync(vdir)) throw new Error('版本目录不存在');
   let raw = {};
   try { raw = readVersionJson(versionId, gameDir) || {}; } catch {}
+  let meta = {};
+  try { meta = JSON.parse(fs.readFileSync(path.join(vdir, '.pcl2_install.json'), 'utf8')) || {}; } catch {}
   const base = baseVersionId(versionId, gameDir) || raw.inheritsFrom || versionId;
   const packName = String(name || versionId).trim() || versionId;
+  // 版本隔离开启时内容在 versions/<id>，关闭时在全局游戏目录；必须按实际运行目录导出
+  const runDir = versionGameDir(gameDir, versionId, isolation !== false);
 
   const zip = new AdmZip();
   const index = {
@@ -43,23 +89,16 @@ function exportPack({ gameDir, versionId, name }) {
     files: [],
     dependencies: { minecraft: base },
   };
-  // 从版本链里找加载器 ID（例如 1.20.1-Fabric 0.15.0 / 1.20.1-forge-47.2.0）
-  const ids = [versionId, raw.inheritsFrom].filter(Boolean).map(String);
-  const loaderId = ids.find((x) => /fabric|quilt|forge|neoforge/i.test(x)) || '';
-  if (loaderId) {
-    const m = loaderId.match(/(?:fabric|quilt|forge|neoforge)[- _]*v?(\d+(?:\.\d+)+(?:[-\w.]*)?)/i);
-    const ver = m ? m[1] : '';
-    if (/quilt/i.test(loaderId)) index.dependencies['quilt-loader'] = ver;
-    else if (/neoforge/i.test(loaderId)) index.dependencies['neo-forge'] = ver;
-    else if (/forge/i.test(loaderId)) index.dependencies['forge'] = ver;
-    else if (/fabric/i.test(loaderId)) index.dependencies['fabric-loader'] = ver;
-  }
+  const loader = detectPackLoader({ versionId, raw, meta, base });
+  if (loader && loader.version) index.dependencies[loader.key] = loader.version;
   zip.addFile('modrinth.index.json', Buffer.from(JSON.stringify(index, null, 2), 'utf8'));
 
-  for (const dir of COPY_DIRS) copyDirToZip(zip, path.join(vdir, dir), path.join('overrides', dir));
+  for (const dir of COPY_DIRS) copyDirToZip(zip, path.join(runDir, dir), path.join('overrides', dir));
   for (const file of COPY_FILES) {
-    const src = path.join(vdir, file);
-    if (fs.existsSync(src)) zip.addFile(`overrides/${file}`, fs.readFileSync(src));
+    const src = path.join(runDir, file);
+    let st = null;
+    try { st = fs.lstatSync(src); } catch {}
+    if (st && st.isFile() && !st.isSymbolicLink()) zip.addFile(`overrides/${file}`, fs.readFileSync(src));
   }
 
   const outDir = path.join(gameDir, 'exports');
@@ -67,7 +106,7 @@ function exportPack({ gameDir, versionId, name }) {
   const safeName = packName.replace(/[\\/:*?"<>|]/g, '_').replace(/^\.+/, '').replace(/\.\./g, '_') || 'pack';
   const out = path.join(outDir, `${safeName}.mrpack`);
   zip.writeZip(out);
-  return { ok: true, path: out, name: packName, base };
+  return { ok: true, path: out, name: packName, base, isolation: isolation !== false, dependencies: { ...index.dependencies } };
 }
 
-module.exports = { exportPack };
+module.exports = { exportPack, detectPackLoader };

@@ -2,7 +2,7 @@
 
 StartPro Launcher（简称 SPL）是以 Plain Craft Launcher 2（PCL2）界面为蓝本的开源 Minecraft 启动器：**布局与配色按 PCL2 实机截图逐页对齐**，底层是真实的 Mojang 下载与启动流程，而不是只有外壳的演示页。
 
-Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.10**。
+Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.11**。
 
 作者：**竹下一刀魂**。
 
@@ -108,6 +108,10 @@ StartPro/
     ├── installer-test.js 加载器命名、临时目录清理与安装器日志回归
     ├── install-test.js  基础版本安装与资源失败警告回归
     ├── java-test.js     Java 自动安装、跨平台解压与深层目录探测回归
+    ├── accounts-test.js 微软 Xbox/XSTS 登录请求体与账号流程回归
+    ├── version-test.js  版本重命名引用同步、版本名校验与回滚回归
+    ├── servers-test.js  服务器列表版本隔离、NBT 读写与本地 Ping 回归
+    ├── packexport-test.js 整合包导出隔离目录与加载器依赖识别回归
     └── preview-server.js 纯浏览器预览
 ```
 
@@ -168,12 +172,16 @@ node scripts/ui-smoke.js          # 界面：无头 Chromium 逐页点击，捕�
 node scripts/diagnostics-test.js   # 全面检查：完整版本应通过，缺库版本应报失败
 node scripts/updater-test.js       # 更新检查：重试、备用源与坏清单处理
 node scripts/net-test.js           # 下载看门狗、分段回退与断点续传（28 项）：断流/卡死中断、备用源切换、校验、超时参数透传、分块失败/卡死快速回退、单连接与分段前缀续传、跨进程分段恢复与块哈希校验、identity 编码、完整 .tmp 复用
-node scripts/launch-test.js        # 启动链路：重复依赖库去重、版本修复统计、Java 兼容规则、UTF-8 拆块与日志行拼接
+node scripts/launch-test.js        # 启动链路：重复依赖库去重、版本修复统计、Java 16/17/21 兼容、auth_session 与直连参数、UTF-8 拆块与日志行拼接
+node scripts/accounts-test.js      # 账号：Xbox Live/XSTS/Minecraft 请求体、设备码轮询、refresh 续期、外置登录（18 项）
+node scripts/version-test.js       # 版本目录：版本名校验、继承依赖查询、重命名同步 inheritsFrom/安装元数据与失败回滚（39 项）
+node scripts/servers-test.js       # 服务器列表：版本隔离路径、servers.dat 读写、地址校验、MOTD 与本地 Server List Ping（23 项）
+NODE_PATH=/tmp/tools/node_modules node scripts/packexport-test.js  # 整合包导出：隔离开关内容目录、Fabric/Forge/NeoForge/Quilt 依赖识别与符号链接跳过（14 项）
 NODE_PATH=/tmp/tools/node_modules node scripts/saves-test.js  # 存档导入：正常导入 / 同名自动改名 / 拒绝路径穿越、绝对路径与符号链接
 node scripts/config-test.js        # 配置持久化：原子写入、备份自动恢复、损坏保留、默认值深拷贝、主配置/set/导入去原型污染键（21 项）
 node scripts/crash-test.js         # 崩溃分析：2MB+ latest.log 尾部异常、crash-report 头部 Description、全局日志回退
 node scripts/installer-test.js     # 加载器：自定义版本名规范化、Forge 独立临时目录与失败清理、跨块 UTF-8 日志
-NODE_PATH=/tmp/tools/node_modules node scripts/java-test.js  # Java 安装：Windows/Linux/macOS 解压命令、unzip 降级、macOS 深层目录探测、模拟完整安装与失败清理（11 项）
+NODE_PATH=/tmp/tools/node_modules node scripts/java-test.js  # Java 安装：选择优先级、Windows/Linux/macOS 解压命令、unzip 降级、macOS 深层目录探测、模拟完整安装与失败清理（15 项）
 NODE_PATH=/tmp/tools/node_modules node scripts/install-test.js  # 基础版本安装：自定义命名落盘、部分资源失败返回警告
 NODE_PATH=/tmp/tools/node_modules node scripts/updater-test.js  # 更新检查与暂存解压安全（14 项）
 ```

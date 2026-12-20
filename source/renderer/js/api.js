@@ -736,6 +736,7 @@
     },
     servers: {
       _list: [{ index: 0, name: 'Hypixel', ip: 'mc.hypixel.net', acceptTextures: false }, { index: 1, name: '局域网测试', ip: '127.0.0.1:25565', acceptTextures: false }],
+      context: async () => ({ gameDir: '/home/user/.minecraft/versions/1.21.4-Fabric 0.16.10', baseGameDir: '/home/user/.minecraft', versionId: '1.21.4-Fabric 0.16.10', isolated: true, file: '/home/user/.minecraft/versions/1.21.4-Fabric 0.16.10/servers.dat', exists: true }),
       list: async () => API.servers._list.map((x, i) => ({ ...x, index: i })),
       add: async (payload) => {
         const name = String(payload.name || '').trim() || String(payload.ip || '').split(':')[0];

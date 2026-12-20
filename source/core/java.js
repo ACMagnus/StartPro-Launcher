@@ -260,6 +260,14 @@ async function requiredJava(versionId, gameDir) {
   return { major, source: 'release-time' };
 }
 
+/** 从候选列表中挑选最合适的 Java：精确匹配优先，其次选择版本号最低的兼容 Java（避免 1.17 误用 Java 21） */
+function pickBestJava(list, required) {
+  const fits = (list || []).filter((j) => j && javaFits(required, j.major));
+  if (!fits.length) return null;
+  fits.sort((a, b) => Number(a.major) - Number(b.major));
+  return fits[0];
+}
+
 /** 挑选满足要求的 Java：优先精确匹配，其次更高版本 */
 async function pickJavaFor(versionId, gameDir, settingsJava, rootDir) {
   const req = await requiredJava(versionId, gameDir);
@@ -271,12 +279,12 @@ async function pickJavaFor(versionId, gameDir, settingsJava, rootDir) {
   }
   // 其次看启动器自己装过的 Java，通常只有一个，探测很快
   const managed = await installedJava(rootDir);
-  let fit = managed.find((j) => fits(j.major));
+  let fit = pickBestJava(managed, req.major);
   if (fit) return { required: req, java: fit, list: managed };
   // 最后才扫描本机（带 5 分钟内存缓存 + 异步扫描，不卡主进程）
   const list = await detectJavaList(settingsJava ? [settingsJava] : []);
-  fit = list.find((j) => fits(j.major)) || null;
+  fit = pickBestJava(list, req.major);
   return { required: req, java: fit, list };
 }
 
-module.exports = { platformSpec, javaCatalog, javaPackage, installJava, installedJava, requiredJava, pickJavaFor, javaRoot, findJavaExe, extractCommand, extractZip: unzip };
+module.exports = { platformSpec, javaCatalog, javaPackage, installJava, installedJava, requiredJava, pickJavaFor, pickBestJava, javaRoot, findJavaExe, extractCommand, extractZip: unzip };

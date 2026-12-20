@@ -35,7 +35,7 @@ async function loginAuthlib({ server, username, password }) {
   const clientToken = crypto.randomBytes(16).toString('hex');
   const res = await fetch(`${base}/authserver/authenticate`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'User-Agent': 'StartPro/1.5.10' },
+    headers: { 'Content-Type': 'application/json', 'User-Agent': 'StartPro/1.5.11' },
     body: JSON.stringify({
       username,
       password,
@@ -80,7 +80,7 @@ async function postJson(url, body, token) {
     headers: {
       'Content-Type': 'application/json',
       Accept: 'application/json',
-      'User-Agent': 'StartPro/1.5.10',
+      'User-Agent': 'StartPro/1.5.11',
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
     },
     body: JSON.stringify(body),
@@ -120,20 +120,23 @@ async function pollMicrosoft(clientId, deviceCode) {
 
 /** 用微软 access token 完成 Xbox / XSTS / Minecraft 认证，返回账号对象 */
 async function completeMicrosoft(msAccessToken, refreshToken = '') {
+  // Xbox Live user.auth 接口要求 RelyingParty + TokenType；缺少时即使 token 有效也会直接返回 HTTP 400
   const xbl = await postJson('https://user.auth.xboxlive.com/user/authenticate', {
     Properties: {
       AuthMethod: 'RPS',
       SiteName: 'user.auth.xboxlive.com',
       RpsTicket: `d=${msAccessToken}`,
     },
-    RpsTicket: `d=${msAccessToken}`,
-    RpsTicketType: 'ticket',
+    RelyingParty: 'http://auth.xboxlive.com',
+    TokenType: 'JWT',
   });
+  if (!xbl || !xbl.Token) throw new Error('Xbox Live 验证未返回 Token');
   const xsts = await postJson('https://xsts.auth.xboxlive.com/xsts/authorize', {
     Properties: { SandboxId: 'RETAIL', UserTokens: [xbl.Token] },
     RelyingParty: 'rp://api.minecraftservices.com/',
     TokenType: 'JWT',
   });
+  if (!xsts || !xsts.Token) throw new Error('Xbox 安全令牌验证未返回 Token');
   const uhs = xsts.DisplayClaims && xsts.DisplayClaims.xui && xsts.DisplayClaims.xui[0] ? xsts.DisplayClaims.xui[0].uhs : '';
   if (!uhs) throw new Error('Xbox 验证返回缺少 UHS');
   const mc = await postJson('https://api.minecraftservices.com/authentication/login_with_xbox', {
@@ -141,7 +144,7 @@ async function completeMicrosoft(msAccessToken, refreshToken = '') {
   });
   if (!mc.access_token) throw new Error('Minecraft 登录未返回 access_token');
   const profileRes = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-    headers: { Authorization: `Bearer ${mc.access_token}`, 'User-Agent': 'StartPro/1.5.10' },
+    headers: { Authorization: `Bearer ${mc.access_token}`, 'User-Agent': 'StartPro/1.5.11' },
     signal: AbortSignal.timeout(20000),
   });
   if (!profileRes.ok) throw new Error('该微软账号没有 Minecraft Java 版所有权');
@@ -185,4 +188,4 @@ async function loginMicrosoft(clientId) {
   return startMicrosoft(clientId);
 }
 
-module.exports = { addOffline, loginAuthlib, loginMicrosoft, startMicrosoft, pollMicrosoft, refreshMicrosoft, dashUuid };
+module.exports = { addOffline, loginAuthlib, loginMicrosoft, startMicrosoft, pollMicrosoft, refreshMicrosoft, completeMicrosoft, dashUuid };

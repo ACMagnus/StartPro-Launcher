@@ -15,6 +15,7 @@ const crypto = require('crypto');
 const assert = require('assert');
 const AdmZip = require('adm-zip');
 const java = require('../core/java');
+const { pickBestJava } = java;
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'spl-java-test-'));
 let pass = 0;
@@ -26,6 +27,13 @@ const ok = (name, cond) => {
 const sha256 = (b) => crypto.createHash('sha256').update(b).digest('hex');
 
 async function main() {
+  // 0. Java 选择优先级：精确匹配优先，其次最低兼容版本
+  const candidates = [{ major: 21 }, { major: 17 }, { major: 11 }];
+  ok('Java 17 需求优先精确选择 Java 17 而不是 Java 21', pickBestJava(candidates, 17).major === 17);
+  ok('Java 16 需求在缺少 Java 16 时选择 Java 17 而不是 Java 21', pickBestJava(candidates, 16).major === 17);
+  ok('Java 8 需求不会误选 Java 11/17/21', pickBestJava(candidates, 8) === null);
+  ok('Java 21 需求在候选只有 Java 17 时返回 null', pickBestJava([{ major: 17 }, { major: 11 }], 21) === null);
+
   // 1. 解压命令：Windows 环境变量，Linux/macOS 参数数组 unzip
   const trickyZip = "C:\\Users\\O'Brien\\$tmp\\jdk.zip";
   const trickyOut = "C:\\Users\\O'Brien\\$tmp\\out";

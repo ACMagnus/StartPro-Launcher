@@ -1,0 +1,136 @@
+'use strict';
+/**
+ * 版本目录操作回归：版本名校验、继承依赖查询、重命名同步更新 inheritsFrom / 安装元数据与失败回滚。
+ * 运行：node scripts/version-test.js
+ */
+const fs = require('fs');
+const fsp = fs.promises;
+const os = require('os');
+const path = require('path');
+const assert = require('assert');
+const { validateVersionName, findDependentVersions, renameVersionOnDisk, mergeVersionJson } = require('../core/version');
+
+let passed = 0;
+function ok(name, cond) {
+  assert(cond, name);
+  passed++;
+  console.log('PASS', name);
+}
+
+function writeJson(file, obj) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(obj, null, 2) + '\n', 'utf8');
+}
+
+function makeVersion(gameDir, id, json, jar = 'jar') {
+  const dir = path.join(gameDir, 'versions', id);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, `${id}.json`), JSON.stringify({ id, ...json }, null, 2) + '\n', 'utf8');
+  fs.writeFileSync(path.join(dir, `${id}.jar`), jar, 'utf8');
+  return dir;
+}
+
+(async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'spl-version-test-'));
+  const gameDir = path.join(root, 'game');
+  try {
+    // 1. 版本名校验：拦截路径分隔符、Windows 保留名、首尾点与过长名称
+    for (const good of ['My Pack', '1.21.4-Fabric 0.16.10', '测试版本', 'v1.0-beta']) {
+      ok(`合法版本名通过：${good}`, validateVersionName(good) === '');
+    }
+    const badNames = ['', '   ', '.', '..', 'a/b', 'a\\b', 'bad:name', 'CON', 'nul.txt', 'com1', '.hidden', 'name.', 'a  b', 'x'.repeat(81)];
+    for (const bad of badNames) {
+      const msg = validateVersionName(bad);
+      assert(msg, `应拒绝版本名: ${JSON.stringify(bad)}`);
+      passed++;
+      console.log(`PASS 非法版本名被拒绝：${JSON.stringify(bad)} → ${msg}`);
+    }
+
+    // 2. 构造 base ← fabric ← pack 继承链，其中 fabric 使用自定义名称
+    makeVersion(gameDir, 'base', { type: 'release', mainClass: 'net.minecraft.client.main.Main', libraries: [] });
+    const fabricDir = makeVersion(gameDir, 'fabric-cn-1', { type: 'fabric', inheritsFrom: 'base', mainClass: 'net.fabricmc.loader.impl.launch.knot.KnotClient' });
+    writeJson(path.join(fabricDir, '.pcl2_install.json'), { source: 'fabric', parentId: 'base', loaderVersion: '0.16.10' });
+    const packDir = makeVersion(gameDir, 'pack-1', { type: 'modpack', inheritsFrom: 'fabric-cn-1' });
+    writeJson(path.join(packDir, '.pcl2_install.json'), { source: 'modrinth-pack', parentId: 'fabric-cn-1', baseVersion: 'base' });
+
+    ok('查询直接继承 base 的版本', JSON.stringify(await findDependentVersions(gameDir, 'base')) === JSON.stringify(['fabric-cn-1']));
+    ok('查询直接继承 fabric-cn-1 的版本', JSON.stringify(await findDependentVersions(gameDir, 'fabric-cn-1')) === JSON.stringify(['pack-1']));
+    ok('没有衍生版本时返回空列表', (await findDependentVersions(gameDir, 'pack-1')).length === 0);
+    ok('不存在的父版本返回空列表', (await findDependentVersions(gameDir, 'missing')).length === 0);
+
+    // 3. 重命名 base：子版本 json 与安装元数据同步更新，孙版本不受影响
+    const r1 = await renameVersionOnDisk(gameDir, 'base', 'base-new');
+    ok('重命名 base 成功并报告受影响子版本', r1.id === 'base-new' && r1.oldId === 'base' && JSON.stringify(r1.updatedDependents) === JSON.stringify(['fabric-cn-1']));
+    const newBaseDir = path.join(gameDir, 'versions', 'base-new');
+    ok('重命名后旧目录消失、新目录与 json/jar 文件存在',
+      !fs.existsSync(path.join(gameDir, 'versions', 'base')) && fs.existsSync(path.join(newBaseDir, 'base-new.json')) && fs.existsSync(path.join(newBaseDir, 'base-new.jar')));
+    ok('重命名后版本 JSON 的 id 同步更新',
+      JSON.parse(fs.readFileSync(path.join(newBaseDir, 'base-new.json'), 'utf8')).id === 'base-new');
+    const fabricJsonAfterBase = JSON.parse(fs.readFileSync(path.join(fabricDir, 'fabric-cn-1.json'), 'utf8'));
+    const fabricMetaAfterBase = JSON.parse(fs.readFileSync(path.join(fabricDir, '.pcl2_install.json'), 'utf8'));
+    ok('子版本 inheritsFrom 与安装元数据 parentId 同步指向新名称',
+      fabricJsonAfterBase.inheritsFrom === 'base-new' && fabricMetaAfterBase.parentId === 'base-new');
+    ok('孙版本仍指向 fabric-cn-1 且继承链合并正常',
+      JSON.parse(fs.readFileSync(path.join(packDir, 'pack-1.json'), 'utf8')).inheritsFrom === 'fabric-cn-1'
+        && mergeVersionJson('pack-1', gameDir).mainClass === 'net.fabricmc.loader.impl.launch.knot.KnotClient');
+
+    // 4. 重命名中间层 fabric：pack 的 inheritsFrom / parentId 同步更新，自身安装元数据保留正确父版本
+    const r2 = await renameVersionOnDisk(gameDir, 'fabric-cn-1', 'My Fabric');
+    ok('重命名 fabric 为自定义名称成功并更新子整合包', JSON.stringify(r2.updatedDependents) === JSON.stringify(['pack-1']));
+    const newFabricDir = path.join(gameDir, 'versions', 'My Fabric');
+    ok('自定义名称目录与 json/jar 建立', fs.existsSync(path.join(newFabricDir, 'My Fabric.json')) && fs.existsSync(path.join(newFabricDir, 'My Fabric.jar')));
+    const packJsonAfter = JSON.parse(fs.readFileSync(path.join(packDir, 'pack-1.json'), 'utf8'));
+    const packMetaAfter = JSON.parse(fs.readFileSync(path.join(packDir, '.pcl2_install.json'), 'utf8'));
+    const fabricMetaAfter = JSON.parse(fs.readFileSync(path.join(newFabricDir, '.pcl2_install.json'), 'utf8'));
+    ok('整合包 inheritsFrom 与 parentId 指向新 fabric 名称',
+      packJsonAfter.inheritsFrom === 'My Fabric' && packMetaAfter.parentId === 'My Fabric');
+    ok('被重命名版本自己的 parentId 仍指向 base-new',
+      fabricMetaAfter.parentId === 'base-new');
+    ok('重命名后整条继承链可正常合并', mergeVersionJson('pack-1', gameDir).mainClass === 'net.fabricmc.loader.impl.launch.knot.KnotClient');
+
+    // 5. 重名、同名、非法名称均拒绝且不改动现有目录
+    makeVersion(gameDir, 'occupied', { type: 'release' });
+    for (const [label, target] of [['同名已存在', 'occupied'], ['与原名称相同', 'pack-1'], ['Windows 保留名称', 'CON'], ['包含路径分隔符', 'bad/name'], ['以点结尾', 'bad.']]) {
+      const newName = label === '与原名称相同' ? 'pack-1' : target;
+      let msg = '';
+      try { await renameVersionOnDisk(gameDir, 'pack-1', newName); } catch (e) { msg = e.message; }
+      assert(msg, `${label} 应抛错`);
+      passed++;
+      console.log(`PASS 重命名被拒绝（${label}）：${msg}`);
+    }
+    ok('被拒绝的重命名不会改动原版本目录', fs.existsSync(path.join(packDir, 'pack-1.json')) && fs.existsSync(path.join(gameDir, 'versions', 'occupied', 'occupied.json')));
+
+    // 6. 中途写入失败回滚：目标子版本 JSON 不可写时，目录、文件名与已写内容全部恢复
+    if (typeof process.getuid === 'function' && process.getuid() !== 0) {
+      const g2 = path.join(root, 'game-rollback');
+      const aDir = makeVersion(g2, 'a', { type: 'release' });
+      const bDir = makeVersion(g2, 'b', { type: 'fabric', inheritsFrom: 'a' });
+      fs.chmodSync(path.join(bDir, 'b.json'), 0o444);
+      fs.chmodSync(bDir, 0o555);
+      let rollbackErr = '';
+      try {
+        await renameVersionOnDisk(g2, 'a', 'a2');
+      } catch (e) {
+        rollbackErr = e.message;
+      } finally {
+        fs.chmodSync(bDir, 0o755);
+        fs.chmodSync(path.join(bDir, 'b.json'), 0o644);
+      }
+      const bJson = JSON.parse(fs.readFileSync(path.join(bDir, 'b.json'), 'utf8'));
+      const aJsonPath = path.join(aDir, 'a.json');
+      ok('依赖 JSON 写入失败时重命名抛错并完整回滚',
+        !!rollbackErr && fs.existsSync(aJsonPath) && !fs.existsSync(path.join(g2, 'versions', 'a2'))
+          && fs.existsSync(path.join(aDir, 'a.jar')) && JSON.parse(fs.readFileSync(aJsonPath, 'utf8')).id === 'a'
+          && bJson.inheritsFrom === 'a');
+    } else {
+      console.log('SKIP 当前为 root，跳过权限型回滚测试');
+    }
+
+    console.log(`\n版本目录操作回归：${passed}/${passed} 通过`);
+  } finally {
+    await fsp.rm(root, { recursive: true, force: true }).catch(() => {});
+  }
+})().catch((e) => {
+  console.error(e && e.stack ? e.stack : e);
+  process.exit(1);
+});

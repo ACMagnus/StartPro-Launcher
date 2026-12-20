@@ -19,11 +19,19 @@ function offlineUuid(name) {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-/** Java 版本兼容规则：精确匹配，或 Java 17 版本可由 Java 21 运行（1.17–1.20.4 通用） */
+/**
+ * Java 版本兼容规则：
+ * - 精确匹配；
+ * - 1.17 版本 JSON 要求 Java 16，可由 Java 17/21 运行（与 PCL 的 1.17–1.20.4 使用 Java 17 一致）；
+ * - Java 17 版本可由 Java 21 运行（1.17–1.20.4 通用）。
+ */
 function javaFits(required, major) {
   const need = Number(required);
   const have = Number(major);
-  return have === need || (need === 17 && have === 21);
+  if (have === need) return true;
+  if (need === 16 && (have === 17 || have === 21)) return true;
+  if (need === 17 && have === 21) return true;
+  return false;
 }
 
 /** 选择默认最大内存：物理内存 1/4，限制在 512~8192 */
@@ -143,16 +151,20 @@ function buildLaunch(opts) {
   fs.mkdirSync(runDir, { recursive: true });
 
   const assetIndexId = version.assetIndex ? version.assetIndex.id : version.assets || 'legacy';
+  const playerName = account.name || 'Player';
+  const playerUuid = account.uuid || offlineUuid(playerName);
+  const accessToken = account.accessToken || '0';
   const vars = {
-    auth_player_name: account.name || 'Player',
+    auth_player_name: playerName,
     version_name: versionId,
     game_directory: runDir,
     assets_root: path.join(gameDir, 'assets'),
     game_assets: path.join(gameDir, 'assets', 'virtual', assetIndexId),
     assets_index_name: assetIndexId,
-    auth_uuid: account.uuid || offlineUuid(account.name || 'Player'),
-    auth_access_token: account.accessToken || '0',
-    auth_session: account.accessToken ? `token:${account.accessToken}` : '-',
+    auth_uuid: playerUuid,
+    auth_access_token: accessToken,
+    // 官方格式为 token:<accessToken>:<uuid>；旧版 --session 与部分认证组件会校验第三段 UUID
+    auth_session: `token:${accessToken}:${playerUuid}`,
     user_type: account.type === 'msa' ? 'msa' : account.type === 'authlib' ? 'mojang' : 'legacy',
     version_type: version.type || 'release',
     user_properties: account.properties ? JSON.stringify(account.properties) : '{}',

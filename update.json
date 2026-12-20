@@ -1,7 +1,7 @@
 {
-  "version": "1.5.10",
-  "notes": "修复 Java 自动安装：Linux/macOS 的 zip 解压从 GNU tar 改为 unzip，缺少或失败时自动降级内置 adm-zip；修复 macOS Temurin Contents/Home/bin/java 因目录层级上限被漏掉导致重复下载的问题，支持镜像符号链接；解压或探测失败时清理半成品目录但保留已校验下载包。主配置加载与运行时 set 递归剔除 __proto__/constructor 等原型污染键，备份导入统一清洗，配置 JSON 补末尾换行。新增 Java 回归 11 项、配置测试扩至 21 项；真实 Adoptium Java 21（198 MB）下载安装 8.5 秒并命中缓存；下载 28 项、更新 14 项、崩溃 7 项、启动 26 项、安装器 13 项、基础安装 4 项、存档 6 项、全面检查、桌面/网页 23 步冒烟与 1.21.4 完整自检全部通过。",
-  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.10/StartPro-Launcher-1.5.10.zip",
-  "sha256": "08710b04072ed9dba4d45c15fde46b9288cdaaf57ebc2e7c339a92d48223d1e1",
+  "version": "1.5.11",
+  "notes": "修复微软正版登录：Xbox Live user.auth 请求体补齐 RelyingParty 与 TokenType，移除无效字段（现网无 token 实测 400→401 鉴权校验）；旧版 auth_session 补齐第三段 UUID；Java 16 需求可由 Java 17/21 运行并优先选择最低兼容版本。版本重命名同步更新衍生版本 inheritsFrom 与安装元数据并支持失败回滚，有衍生版本时阻止删除父版本；服务器列表按选中版本隔离目录读写 servers.dat 并显示实际路径，严格校验服务器地址；整合包导出按隔离目录读取内容、识别 Fabric/Forge/NeoForge/Quilt 依赖并跳过符号链接。新增账号 18 项、版本目录 39 项、服务器 23 项、整合包导出 14 项回归，Java 测试扩至 15 项；全量离线回归、桌面/网页 24 步冒烟、1.21.4 完整自检与 asar/压缩包校验全部通过。",
+  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.11/StartPro-Launcher-1.5.11.zip",
+  "sha256": "d88d393fd643757d83bc6f7916b2a8b7d34facb32861ac6000ba0f4a7a05dfa4",
   "publishedAt": "2026-12-21"
 }

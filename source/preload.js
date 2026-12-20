@@ -202,6 +202,7 @@ contextBridge.exposeInMainWorld('pcl', {
     openDir: () => invoke('screenshots:openDir'),
   },
   servers: {
+    context: () => invoke('servers:context'),
     list: () => invoke('servers:list'),
     add: (payload) => invoke('servers:add', payload),
     update: (index, patch) => invoke('servers:update', { index, patch }),

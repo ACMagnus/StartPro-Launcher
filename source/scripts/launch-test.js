@@ -7,7 +7,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const assert = require('assert');
-const { buildLaunch, launchGame, checkLaunchFiles, javaFits, serverLaunchArgs, parseServerAddress } = require('../core/launch');
+const { buildLaunch, launchGame, checkLaunchFiles, javaFits, serverLaunchArgs, parseServerAddress, offlineUuid } = require('../core/launch');
 const { repairVersion } = require('../core/repair');
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'spl-launch-test-'));
@@ -61,9 +61,42 @@ fs.writeFileSync(path.join(gameDir, 'libraries', 'com', 'example', 'a', '1.0', '
   check('版本修复同样按去重后的依赖库统计（不再把重复条目算两次）',
     repaired.checked.libraries === 2 && repaired.totalFixed === 0 && repaired.errors.length === 0);
 
-  // 2. Java 兼容规则：1.17–1.20.4 需要的 Java 17 可由 Java 21 运行
+  // 2. Java 兼容规则：1.17–1.20.4 需要的 Java 17 可由 Java 21 运行；1.17 的 Java 16 需求可由 Java 17/21 运行
   check('Java 17 兼容 Java 21，但不把 Java 11/17 误判给其他需求',
     javaFits(17, 17) && javaFits(17, 21) && !javaFits(17, 11) && !javaFits(21, 17) && javaFits(8, 8) && !javaFits(8, 21));
+  check('Java 16 需求（Minecraft 1.17）可由 Java 17/21 运行，但不接受 Java 8/11',
+    javaFits(16, 16) && javaFits(16, 17) && javaFits(16, 21) && !javaFits(16, 8) && !javaFits(16, 11) && !javaFits(8, 16));
+
+  // 2.6 旧版启动占位符：auth_session 必须为 token:<accessToken>:<uuid>，离线账号使用 token:0:<uuid>
+  const legacyDir = path.join(gameDir, 'versions', '1.7.10');
+  fs.mkdirSync(legacyDir, { recursive: true });
+  fs.writeFileSync(path.join(legacyDir, '1.7.10.json'), JSON.stringify({
+    id: '1.7.10',
+    type: 'release',
+    mainClass: 'net.minecraft.client.main.Main',
+    releaseTime: '2014-05-14T17:00:00+00:00',
+    assetIndex: { id: 'legacy' },
+    assets: 'legacy',
+    libraries: [],
+    minecraftArguments: '--username ${auth_player_name} --uuid ${auth_uuid} --accessToken ${auth_access_token} --session ${auth_session} --userType ${user_type}',
+    downloads: { client: { size: 3 } },
+  }, null, 2));
+  fs.writeFileSync(path.join(legacyDir, '1.7.10.jar'), 'jar');
+  const argAfter = (args, key) => { const i = args.indexOf(key); return i >= 0 ? args[i + 1] : undefined; };
+  const legacyOffline = buildLaunch({ versionId: '1.7.10', gameDir, isolation: true, account: { name: 'Steve', type: 'offline' }, javaPath: '/fake/java', maxMemory: 1024 });
+  check('离线旧版启动使用 token:0:<offlineUuid> 格式的 auth_session',
+    argAfter(legacyOffline.args, '--session') === `token:0:${offlineUuid('Steve')}`
+      && argAfter(legacyOffline.args, '--uuid') === offlineUuid('Steve')
+      && argAfter(legacyOffline.args, '--userType') === 'legacy');
+  const msaUuid = '11111111-2222-3333-4444-555555555555';
+  const legacyMsa = buildLaunch({ versionId: '1.7.10', gameDir, isolation: true, account: { name: 'Alex', type: 'msa', uuid: msaUuid, accessToken: 'msa-token' }, javaPath: '/fake/java', maxMemory: 1024 });
+  check('微软账号旧版启动 auth_session 包含 accessToken 与第三段 UUID',
+    argAfter(legacyMsa.args, '--session') === `token:msa-token:${msaUuid}`
+      && argAfter(legacyMsa.args, '--accessToken') === 'msa-token'
+      && argAfter(legacyMsa.args, '--userType') === 'msa');
+  const legacyAuthlib = buildLaunch({ versionId: '1.7.10', gameDir, isolation: true, account: { name: 'Ext', type: 'authlib', uuid: msaUuid, accessToken: 'ygg-token' }, javaPath: '/fake/java', maxMemory: 1024 });
+  check('外置登录旧版启动 auth_session 与 userType 正确',
+    argAfter(legacyAuthlib.args, '--session') === `token:ygg-token:${msaUuid}` && argAfter(legacyAuthlib.args, '--userType') === 'mojang');
 
   // 3. 启动参数与日志流：UTF-8 多字节被拆块、行被拆块、末尾无换行行都必须正确保留
   const built = buildLaunch({

@@ -10,12 +10,24 @@ const net = require('net');
 const dns = require('dns');
 const zlib = require('zlib');
 const { readNbt, writeServersNbt } = require('./nbt');
+const { versionGameDir } = require('./version');
 
 function serversDatPath(gameDir) {
   return path.join(gameDir, 'servers.dat');
 }
 
-/** 解析 host[:port]，支持 [IPv6]:port */
+/** 当前选中版本实际使用的游戏目录：版本隔离时落到 versions/<id>，否则为全局游戏目录 */
+function serversGameDir(gameDir, versionId, isolated) {
+  if (!versionId) return gameDir;
+  try {
+    const dir = versionGameDir(gameDir, versionId, !!isolated);
+    return fs.existsSync(dir) ? dir : gameDir;
+  } catch {
+    return gameDir;
+  }
+}
+
+/** 解析 host[:port]，支持 [IPv6]:port 与裸 IPv6；拒绝协议前缀、空白与路径等非法写法 */
 function parseAddress(input) {
   let raw = String(input == null ? '' : input).trim();
   if (!raw) throw new Error('服务器地址不能为空');
@@ -25,20 +37,30 @@ function parseAddress(input) {
   if (raw.startsWith('[')) {
     const m = /^\[([^\]]+)\](?::(\d+))?$/.exec(raw);
     if (!m) throw new Error('IPv6 地址格式不正确');
-    host = m[1];
+    host = m[1].trim();
+    if (net.isIP(host) !== 6) throw new Error('服务器地址格式不正确：方括号中应为 IPv6 地址');
     if (m[2]) {
       port = Number(m[2]);
       explicitPort = true;
     }
   } else {
-    const idx = raw.lastIndexOf(':');
-    if (idx > -1 && raw.indexOf(':') === idx) {
-      host = raw.slice(0, idx);
-      port = Number(raw.slice(idx + 1));
+    const colons = (raw.match(/:/g) || []).length;
+    if (colons === 0) {
+      host = raw;
+    } else if (colons === 1) {
+      const idx = raw.indexOf(':');
+      host = raw.slice(0, idx).trim();
+      const portText = raw.slice(idx + 1);
+      if (!/^\d+$/.test(portText)) throw new Error('服务器地址格式不正确：端口必须为数字');
+      port = Number(portText);
       explicitPort = true;
+    } else {
+      // 多个冒号：仅接受合法裸 IPv6 地址（默认端口；显式端口请写 [::1]:25565）
+      if (net.isIP(raw) !== 6) throw new Error('服务器地址格式不正确，请填写 host、host:port 或 [IPv6]:port');
+      host = raw;
     }
   }
-  if (!host) throw new Error('服务器地址不能为空');
+  if (!host || /[\s/@\\]/.test(host)) throw new Error('服务器地址格式不正确，请填写 host、host:port 或 [IPv6]:port');
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('端口号必须在 1–65535 之间');
   return { host, port, explicitPort };
 }
@@ -328,4 +350,5 @@ module.exports = {
   parseAddress,
   flattenMOTD,
   serversDatPath,
+  serversGameDir,
 };
