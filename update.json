@@ -1,7 +1,7 @@
 {
-  "version": "1.5.1",
-  "notes": "更新检查更抗抖动：官方 update.json 偶发 503、超时或坏 JSON 时自动重试最多 3 次，并在 GitHub Pages 不可用时自动回退到仓库 main 分支的 raw 清单，不再一次失败就误报；新增更新检查离线测试（11 项）。",
-  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.1/StartPro-Launcher-1.5.1.zip",
-  "sha256": "59524863cfa5c5c0e15c0f0e10fb5c12d33ab2366ced06544d56b18bc7e78981",
+  "version": "1.5.2",
+  "notes": "下载更稳更快：单连接下载新增 15 秒无数据看门狗，等待响应头或传输中途卡死会立即断开并重试 / 切换备用源，不再挂满 30 分钟；慢速但持续有数据不会误杀；新增 7 项下载看门狗离线测试。",
+  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.2/StartPro-Launcher-1.5.2.zip",
+  "sha256": "9a20c127a8ae1f8fb818b393ca44777c3f31d90e7a49a4c6b06530cb532ef423",
   "publishedAt": "2026-12-20"
 }

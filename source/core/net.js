@@ -9,7 +9,7 @@ const { Readable, Transform } = require('stream');
 const { pipeline } = require('stream/promises');
 const fsp = fs.promises;
 
-const UA = 'StartPro/1.5.1 (Electron)';
+const UA = 'StartPro/1.5.2 (Electron)';
 
 /* ---------- 任务取消：所有进行中的任务共用一组 AbortController ---------- */
 const cancelControllers = new Set();
@@ -111,6 +111,7 @@ async function exists(p) {
 const SEG_MIN = 2 * 1024 * 1024;
 const SEG_TIMEOUT = 3 * 60 * 1000;
 const BLOCK_IDLE = Number(process.env.SPL_BLOCK_IDLE) || 15000; // 单块 15 秒没有收到任何字节就判定连接卡死并重连
+const DL_IDLE = Number(process.env.SPL_DL_IDLE) || 15000; // 单连接下载同样有 15 秒无数据看门狗，卡死就断开换线重试
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** 并发连接数随体积增长，上限 24，避免大文件被单连接限速（8MB 起就并发，模组包也能吃满带宽） */
@@ -295,7 +296,7 @@ async function downloadSegmented(url, dest, size, { timeout = 30 * 60 * 1000, on
   }
 }
 
-async function downloadOnce(url, dest, { timeout = 30 * 60 * 1000, size = 0, onProgress = null } = {}) {
+async function downloadOnce(url, dest, { timeout = 30 * 60 * 1000, size = 0, onProgress = null, idleTimeout = DL_IDLE } = {}) {
   throwIfCancelled();
   await fsp.mkdir(path.dirname(dest), { recursive: true });
   const tmp = dest + '.tmp';
@@ -305,43 +306,70 @@ async function downloadOnce(url, dest, { timeout = 30 * 60 * 1000, size = 0, onP
   } catch {}
   const headers = { 'User-Agent': UA };
   if (start > 0) headers.Range = `bytes=${start}-`;
-  const res = await fetch(url, { headers, signal: reqSignal(timeout) });
-  // 服务器不支持 Range 时必须从头覆盖，不能接着旧 tmp 追加
-  const append = start > 0 && res.status === 206;
-  if (!res.ok && res.status !== 206) throw new Error(`HTTP ${res.status}`);
-  let received = append ? start : 0;
-  const declared = Number(res.headers.get('content-length') || 0);
-  const total = size || (declared ? received + declared : 0);
-  let lastReport = 0;
-  const report = (force = false) => {
-    if (!onProgress) return;
-    const now = Date.now();
-    if (!force && now - lastReport < 250) return;
-    lastReport = now;
-    onProgress(total ? Math.min(total, received) : received, total);
+  // 看门狗：连接建立、等响应头或流式读取阶段只要超过 idleTimeout 没有任何新字节，
+  // 就主动中断这条连接，让 downloadFile 立刻切换备用源 / 重试，而不是死等 30 分钟总超时。
+  const stallController = new AbortController();
+  const baseSignal = reqSignal(timeout);
+  const signal = baseSignal && AbortSignal.any ? AbortSignal.any([baseSignal, stallController.signal]) : (baseSignal || stallController.signal);
+  let idleTimer = null;
+  const armIdle = () => {
+    if (!idleTimeout || idleTimeout <= 0) return;
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => {
+      try { stallController.abort(); } catch {}
+    }, idleTimeout);
   };
-  report(true);
-  const out = append ? fs.createWriteStream(tmp, { flags: 'a' }) : fs.createWriteStream(tmp, { flags: 'w' });
-  // 流式落盘：整合包/客户端 jar 动辄上百 MB，整段读进内存会直接把启动器顶崩
-  if (res.body) {
-    const counter = new Transform({
-      transform(chunkBuf, enc, cb) {
-        received += chunkBuf.length;
-        report();
-        cb(null, chunkBuf);
-      },
-    });
-    await pipeline(Readable.fromWeb(res.body), counter, out);
-  } else {
-    out.destroy();
-    const buf = Buffer.from(await res.arrayBuffer());
-    if (append) await fsp.appendFile(tmp, buf);
-    else await fsp.writeFile(tmp, buf);
-    received += buf.length;
+  try {
+    armIdle();
+    const res = await fetch(url, { headers, signal });
+    armIdle();
+    // 服务器不支持 Range 时必须从头覆盖，不能接着旧 tmp 追加
+    const append = start > 0 && res.status === 206;
+    if (!res.ok && res.status !== 206) throw new Error(`HTTP ${res.status}`);
+    let received = append ? start : 0;
+    const declared = Number(res.headers.get('content-length') || 0);
+    const total = size || (declared ? received + declared : 0);
+    let lastReport = 0;
+    const report = (force = false) => {
+      if (!onProgress) return;
+      const now = Date.now();
+      if (!force && now - lastReport < 250) return;
+      lastReport = now;
+      onProgress(total ? Math.min(total, received) : received, total);
+    };
+    report(true);
+    const out = append ? fs.createWriteStream(tmp, { flags: 'a' }) : fs.createWriteStream(tmp, { flags: 'w' });
+    // 流式落盘：整合包/客户端 jar 动辄上百 MB，整段读进内存会直接把启动器顶崩
+    if (res.body) {
+      const counter = new Transform({
+        transform(chunkBuf, enc, cb) {
+          armIdle();
+          received += chunkBuf.length;
+          report();
+          cb(null, chunkBuf);
+        },
+      });
+      await pipeline(Readable.fromWeb(res.body), counter, out);
+    } else {
+      out.destroy();
+      const buf = Buffer.from(await res.arrayBuffer());
+      armIdle();
+      if (append) await fsp.appendFile(tmp, buf);
+      else await fsp.writeFile(tmp, buf);
+      received += buf.length;
+    }
+    await fsp.rename(tmp, dest);
+    report(true);
+    return (await fsp.stat(dest)).size;
+  } catch (e) {
+    if (isCancelled()) throw cancelError();
+    if (stallController.signal.aborted) {
+      throw new Error(`连接超时：${Math.round(idleTimeout / 100) / 10} 秒没有收到数据`);
+    }
+    throw e;
+  } finally {
+    clearTimeout(idleTimer);
   }
-  await fsp.rename(tmp, dest);
-  report(true);
-  return (await fsp.stat(dest)).size;
 }
 
 /**
@@ -457,4 +485,4 @@ function applyMirror(url, mirror) {
     .replace('https://resources.download.minecraft.net', 'https://bmclapi2.bangbang93.com/assets');
 }
 
-module.exports = { fetchJson, fetchText, downloadFile, pool, sha1File, sha256File, exists, applyMirror, UA, segmentsFor, blockSizeFor, probeRemote, isProxyUrl, SEG_MIN, downloadSegmented, downloadOnce, addCancelController, removeCancelController, cancelAllActive, cancelError, isCancelled, throwIfCancelled, reqSignal };
+module.exports = { fetchJson, fetchText, downloadFile, pool, sha1File, sha256File, exists, applyMirror, UA, segmentsFor, blockSizeFor, probeRemote, isProxyUrl, SEG_MIN, downloadSegmented, downloadOnce, DL_IDLE, addCancelController, removeCancelController, cancelAllActive, cancelError, isCancelled, throwIfCancelled, reqSignal };
