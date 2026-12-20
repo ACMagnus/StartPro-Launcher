@@ -48,6 +48,17 @@ function rulesAllow(lib, features = {}) {
 }
 
 /** 版本 JSON 里某个库需要下载的实际文件 */
+
+function uniqLibraries(list) {
+  const seen = new Set();
+  return (list || []).filter((l) => {
+    const k = JSON.stringify(l);
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+}
+
 function libraryArtifact(lib) {
   if (!rulesAllow(lib)) return null;
   if (lib.downloads && lib.downloads.artifact) return lib.downloads.artifact;
@@ -106,7 +117,7 @@ async function installVersion(versionId, ctx) {
   // 2) 依赖库 + 资源文件 + 客户端 jar 全部并行：
   //    资源索引很小，先拉索引，再把资源下载与依赖库下载同时跑，
   //    整体耗时从“三段相加”变成“取最长一段”，大版本安装快 30%–50%。
-  const libs = (versionJson.libraries || []).filter((l) => rulesAllow(l));
+  const libs = uniqLibraries((versionJson.libraries || []).filter((l) => rulesAllow(l)));
   const nativesDir = path.join(vdir, 'natives');
   await fsp.mkdir(nativesDir, { recursive: true });
 
@@ -329,7 +340,7 @@ function tryRequire(name) {
 
 /** 下载加载器 profile 里的依赖库（Fabric / Quilt 等），缺失时自动回退官方 Maven */
 async function ensureLibraries(libraries, { gameDir, mirror = 'official', onProgress = () => {} } = {}) {
-  const libs = (libraries || []).filter((l) => rulesAllow(l));
+  const libs = uniqLibraries((libraries || []).filter((l) => rulesAllow(l)));
   let done = 0;
   const report = () => onProgress(done, libs.length);
   report();

@@ -1,7 +1,7 @@
 {
-  "version": "1.5.6",
-  "notes": "补丁：修复单文件网页版 StartPro-Web.html 构建时 favicon 未内嵌、打开后资源加载报错的问题，改为匹配任意 icon 资源并内嵌 icon-web.png；网页版 23 步界面冒烟无 JS 异常，桌面版下载 17 项、更新 11 项与 1.21.4 真实自检全部通过。",
-  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.6/StartPro-Launcher-1.5.6.zip",
-  "sha256": "a4453f2f28d55e2bae96f2cfd35f02d8ba3445cc53c6178d1ce333709637d3b9",
+  "version": "1.5.7",
+  "notes": "修复 1.16.5 等元数据重复依赖库并发下载互相踩 .tmp 导致 ENOENT 的竞态：同一目标路径的并发下载合并为一次任务，安装与 ensureLibraries 入口先对依赖列表去重；下载离线测试 18 项、更新 11 项、界面冒烟 23 步、1.16.5 与 1.21.4 真实自检全部通过。",
+  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.7/StartPro-Launcher-1.5.7.zip",
+  "sha256": "10e5d7a4c48a59f8c199bf9d609c050bd1f6d495b8a6aad860b3075d26b687f4",
   "publishedAt": "2026-12-21"
 }

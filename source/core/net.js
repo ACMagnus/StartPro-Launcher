@@ -9,7 +9,7 @@ const { Readable, Transform } = require('stream');
 const { pipeline } = require('stream/promises');
 const fsp = fs.promises;
 
-const UA = 'StartPro/1.5.6 (Electron)';
+const UA = 'StartPro/1.5.7 (Electron)';
 
 /* ---------- 任务取消：所有进行中的任务共用一组 AbortController ---------- */
 const cancelControllers = new Set();
@@ -427,7 +427,7 @@ async function downloadOnce(url, dest, { timeout = 30 * 60 * 1000, size = 0, onP
 /**
  * 下载单个文件（带重试 + 可选的 sha1 校验）
  */
-async function downloadFile(url, dest, opts = {}) {
+async function downloadFileImpl(url, dest, opts = {}) {
   const { sha1 = null, sha256 = null, size = 0, retries = 3, onProgress = null, fallbackUrls = [] } = opts;
   throwIfCancelled();
   if (await exists(dest)) {
@@ -546,6 +546,21 @@ function applyMirror(url, mirror) {
     .replace('https://piston-data.mojang.com', 'https://bmclapi2.bangbang93.com')
     .replace('https://libraries.minecraft.net', 'https://bmclapi2.bangbang93.com/maven')
     .replace('https://resources.download.minecraft.net', 'https://bmclapi2.bangbang93.com/assets');
+}
+
+const inflightDownloads = new Map();
+/**
+ * 同一目标路径的并发下载合并为一次任务，避免重复依赖项同时写同一个 .tmp 导致 rename ENOENT。
+ */
+function downloadFile(url, dest, opts = {}) {
+  const key = path.resolve(dest);
+  const running = inflightDownloads.get(key);
+  if (running) return running;
+  const task = downloadFileImpl(url, dest, opts).finally(() => {
+    if (inflightDownloads.get(key) === task) inflightDownloads.delete(key);
+  });
+  inflightDownloads.set(key, task);
+  return task;
 }
 
 module.exports = { fetchJson, fetchText, downloadFile, pool, sha1File, sha256File, exists, applyMirror, UA, segmentsFor, blockSizeFor, probeRemote, isProxyUrl, SEG_MIN, downloadSegmented, downloadOnce, DL_IDLE, addCancelController, removeCancelController, cancelAllActive, cancelError, isCancelled, throwIfCancelled, reqSignal };

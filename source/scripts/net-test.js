@@ -65,6 +65,14 @@ async function main() {
   };
   const server = http.createServer((req, res) => {
     counts[req.url] = (counts[req.url] || 0) + 1;
+    if (req.url === '/same-dest') {
+      hits['same-dest'] = (hits['same-dest'] || 0) + 1;
+      setTimeout(() => {
+        res.writeHead(200, { 'Content-Length': payload.length, 'Content-Type': 'application/octet-stream' });
+        res.end(payload);
+      }, 150);
+      return;
+    }
     const range = rangeOf(req);
     if (req.url === '/seg-ok') {
       if (range) {
@@ -421,6 +429,14 @@ async function main() {
     const p11 = dest('seg-resume-ignored.bin');
     const r11 = await net.downloadFile(`${base}/seg-resume-ignored`, p11, { sha1: bigSha1, size: big.length, retries: 1, timeout: 60000 });
     ok('续传请求被服务端忽略 Range 时自动从头覆盖且校验一致', fs.readFileSync(p11).equals(big) && hits['ignored-resume-start'] === MB);
+
+    // 12. 同一目标并发下载（真实元数据里存在重复依赖库条目）：合并为一次请求，不能互相踩 .tmp
+    const p12 = dest('same-dest.bin');
+    const [r12a, r12b] = await Promise.all([
+      net.downloadFile(`${base}/same-dest`, p12, { sha1, size: payload.length, retries: 1, timeout: 60000 }),
+      net.downloadFile(`${base}/same-dest`, p12, { sha1, size: payload.length, retries: 1, timeout: 60000 }),
+    ]);
+    ok('同一目标并发下载合并为一次请求且结果正确', fs.readFileSync(p12).equals(payload) && r12a.bytes === payload.length && r12b.bytes === payload.length && hits['same-dest'] === 1);
 
     console.log(`\n下载看门狗与分段回退测试：${pass}/${pass} 通过`);
   } finally {
