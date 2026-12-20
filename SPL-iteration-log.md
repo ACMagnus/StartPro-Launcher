@@ -39,3 +39,24 @@
   - `StartPro-Launcher-1.5.2.zip` SHA-256：9a20c127a8ae1f8fb818b393ca44777c3f31d90e7a49a4c6b06530cb532ef423
   - `StartPro-Launcher-1.5.2-source.zip` SHA-256：97b4935d46b4102a65f2622ca1cdcfb1502d860897562b6f01afd0a8716dd28c
 - 遗留/边界：Windows 专属的替换文件自更新流程仍未在真实 Windows 上实机验证；单连接看门狗解决“连上后不吐数据”的卡死，分段下载路径原本已有单块 15 秒看门狗与 4 次重试，本轮未改动其重试次数。下一轮可继续排查分段回退到单连接时的总耗时，或补其他 PCL2 风格细节。
+
+## 2026-12-20 23:05（第一轮 · 整点任务）
+- 基线：1.5.2（commit bc40369）
+- 改动：分段下载失败时立即叫停其余分块并快速回退单连接
+  - 问题：分段下载中某个分块重试耗尽后，`Promise.allSettled` 仍会等其余工作线程把剩下所有分块下完，最后才丢弃临时文件回退单连接，白白浪费带宽与时间；服务端中途对某个 Range 返回 200 时，其余工作线程被中止后还会逐级退避重试一轮。
+  - `core/net.js` 的 `downloadSegmented` 新增 `segmentFailed` 标志与 `abortWorkers()`：任一分块重试耗尽即置位、主动中止其余分块，`Promise.allSettled` 立即收束并清理临时文件回退 `downloadOnce`；其他工作线程在 catch 中看到 `segmentFailed / rangeUnsupported` 时不再退避重试，直接退出；取消任务时也主动通知其余分块退出，取消响应更快。
+  - 新增 `scripts/net-test.js` 3 项离线测试（总计 10 项）：大文件分段正常路径、某个分块持续 500 时快速回退单连接成功（其余慢分块约 15 秒才发完，实测全程 < 4.5 秒）、分段中途某 Range 返回 200 时快速回退成功（< 3 秒）。
+  - 版本升至 1.5.3，同步更新器 UA、README（下载加速说明与测试命令）、`StartPro-Web.html`、下载站 `index.html`、`update.json`、`SHA256SUMS.txt`、根 `README.md`。
+- 验证：
+  - 全量 JS `node --check` 通过。
+  - `node scripts/net-test.js` 10/10 通过（总计 2.4 秒）。
+  - `node scripts/updater-test.js` 11/11 通过。
+  - `node scripts/diagnostics-test.js` 通过（完整版本 100 分、缺库版本 80 分）。
+  - `node scripts/ui-smoke.js` 22 步通过，无 JS 异常。
+  - 真实网络链路自检 `selftest.js 1.21.4` 通过：1.21.4 安装（客户端 27.0 MB、70 个依赖库）、Fabric 0.20.1 安装、Modrinth 搜索均成功，用时 14.5 秒；启动参数已带 `-Dminecraft.launcher.version=1.5.3`。
+  - 线上 `update.json` 检查：1.5.2 客户端得到 1.5.3、`hasUpdate=true`；raw 回退清单同为 1.5.3；下载站首页已显示 1.5.3 与两个新校验值；gh-proxy 镜像直链返回 200、长度 105194898。
+  - 完整包与源码包 `unzip -tq` 无错误；解包 app.asar 核对 `package.json` 为 1.5.3 且 `core/net.js` 含 `segmentFailed` 快速回退逻辑。
+- 发布：是。commit `bc358b3` 已推送；GitHub Release `v1.5.3`：https://github.com/ACMagnus/StartPro-Launcher/releases/tag/v1.5.3 ；下载站已生效：https://acmagnus.github.io/StartPro-Launcher/ 。
+  - `StartPro-Launcher-1.5.3.zip` SHA-256：5f835c0427e2561b3241023b2f0868ac76bb1b76d020e109c1a29585a1f3f073
+  - `StartPro-Launcher-1.5.3-source.zip` SHA-256：3238589022a362608670c33c4c19c83278e1ee51b1bd08a970f7f28c94a4ef94
+- 遗留/边界：Windows 专属的替换文件自更新流程仍未在真实 Windows 上实机验证；单个分块连续无数据仍要经过 4 次尝试（每次最多 15 秒）才判定该分块失败并触发快速回退，全线路卡死时进入回退前的等待时间仍可继续压缩；回退单连接后会从 0 重新下载，不支持断点复用已完成的分段。`scripts/selftest.js` 的 fake-java 在 `/bin/sh` 下仍有 `Bad substitution` 提示，属于测试脚本自身问题，不影响真实安装/启动链路判定。
