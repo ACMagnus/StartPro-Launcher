@@ -9,7 +9,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 const { fetchJson, downloadFile } = require('./net');
-const { probeJava, detectJavaList, invalidateJavaCache } = require('./launch');
+const { probeJava, detectJavaList, invalidateJavaCache, javaFits } = require('./launch');
 
 const API_BASE = 'https://api.adoptium.net/v3';
 
@@ -193,7 +193,7 @@ async function requiredJava(versionId, gameDir) {
 /** 挑选满足要求的 Java：优先精确匹配，其次更高版本 */
 async function pickJavaFor(versionId, gameDir, settingsJava, rootDir) {
   const req = await requiredJava(versionId, gameDir);
-  const fits = (major) => major === req.major || (req.major === 17 && major === 21);
+  const fits = (major) => javaFits(req.major, major);
   // 快路径：设置里手动指定的 Java 已满足要求，直接使用，不再扫描整机
   if (settingsJava) {
     const info = await probeJava(settingsJava).catch(() => null);

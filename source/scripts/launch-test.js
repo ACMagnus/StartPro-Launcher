@@ -1,0 +1,108 @@
+'use strict';
+/**
+ * 启动链路离线回归：依赖库去重统计、Java 兼容规则、UTF-8 多字节日志与无换行尾行拼接。
+ * 运行：node scripts/launch-test.js
+ */
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const assert = require('assert');
+const { buildLaunch, launchGame, checkLaunchFiles, javaFits } = require('../core/launch');
+const { repairVersion } = require('../core/repair');
+
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'spl-launch-test-'));
+const gameDir = path.join(root, 'game');
+const vdir = path.join(gameDir, 'versions', '1.17.1');
+fs.mkdirSync(path.join(gameDir, 'libraries', 'com', 'example', 'a', '1.0'), { recursive: true });
+fs.mkdirSync(vdir, { recursive: true });
+
+const libA = {
+  name: 'com.example:a:1.0',
+  downloads: { artifact: { path: 'com/example/a/1.0/a-1.0.jar', url: 'https://example.invalid/a.jar', size: 3 } },
+};
+const libB = {
+  name: 'com.example:b:1.0',
+  downloads: { artifact: { path: 'com/example/b/1.0/b-1.0.jar', url: 'https://example.invalid/b.jar', size: 3 } },
+};
+fs.writeFileSync(path.join(vdir, '1.17.1.json'), JSON.stringify({
+  id: '1.17.1',
+  type: 'release',
+  mainClass: 'net.minecraft.client.main.Main',
+  releaseTime: '2021-07-06T12:00:00+00:00',
+  assetIndex: { id: 'test' },
+  assets: 'test',
+  libraries: [libA, libA, libB],
+  downloads: { client: { size: 3 } },
+}, null, 2));
+fs.writeFileSync(path.join(vdir, '1.17.1.jar'), 'jar');
+fs.writeFileSync(path.join(gameDir, 'libraries', 'com', 'example', 'a', '1.0', 'a-1.0.jar'), 'aaa');
+
+(async () => {
+  let failed = 0;
+  const check = (name, cond) => {
+    if (!cond) {
+      console.error('FAIL', name);
+      failed++;
+    } else {
+      console.log('PASS', name);
+    }
+  };
+
+  // 1. 重复依赖库只统计一次、缺失列表不重复
+  const r1 = checkLaunchFiles('1.17.1', gameDir);
+  check('重复依赖库去重统计：总数 2 且只列出 1 个缺失库',
+    r1.totalLibraries === 2 && !r1.ok && r1.missingClient === false && r1.missingLibraries.length === 1
+    && r1.missingLibraries[0] === 'com/example/b/1.0/b-1.0.jar');
+  fs.mkdirSync(path.join(gameDir, 'libraries', 'com', 'example', 'b', '1.0'), { recursive: true });
+  fs.writeFileSync(path.join(gameDir, 'libraries', 'com', 'example', 'b', '1.0', 'b-1.0.jar'), 'bbb');
+  const r2 = checkLaunchFiles('1.17.1', gameDir);
+  check('补齐缺失依赖库后启动前检查通过', r2.ok && r2.missingLibraries.length === 0 && r2.totalLibraries === 2);
+  const repaired = await repairVersion('1.17.1', { gameDir, mirror: 'official' });
+  check('版本修复同样按去重后的依赖库统计（不再把重复条目算两次）',
+    repaired.checked.libraries === 2 && repaired.totalFixed === 0 && repaired.errors.length === 0);
+
+  // 2. Java 兼容规则：1.17–1.20.4 需要的 Java 17 可由 Java 21 运行
+  check('Java 17 兼容 Java 21，但不把 Java 11/17 误判给其他需求',
+    javaFits(17, 17) && javaFits(17, 21) && !javaFits(17, 11) && !javaFits(21, 17) && javaFits(8, 8) && !javaFits(8, 21));
+
+  // 3. 启动参数与日志流：UTF-8 多字节被拆块、行被拆块、末尾无换行行都必须正确保留
+  const built = buildLaunch({
+    versionId: '1.17.1', gameDir, isolation: true,
+    account: { name: 'Steve', type: 'offline' }, javaPath: '/fake/java', maxMemory: 1024,
+  });
+  check('启动参数包含主类与 -Xmx1024M', built.mainClass === 'net.minecraft.client.main.Main' && built.args.includes('-Xmx1024M'));
+
+  const fakeJava = path.join(root, 'fake-java.sh');
+  const nodeCode = 'const out=process.stdout;out.write(Buffer.from("e4b8","hex"));setTimeout(()=>{out.write(Buffer.from("ad0a41","hex"));setTimeout(()=>{out.write("B\\n");process.stderr.write("错误\\n");},30);},30);';
+  fs.writeFileSync(fakeJava, `#!/bin/sh\n"${process.execPath}" -e '${nodeCode}'\n`);
+  fs.chmodSync(fakeJava, 0o755);
+
+  const lines = [];
+  let exitCode = null;
+  const result = launchGame({
+    versionId: '1.17.1', gameDir, isolation: true,
+    account: { name: 'Steve', type: 'offline' }, javaPath: fakeJava, maxMemory: 1024,
+  }, {
+    onLog: (line) => lines.push(line),
+    onExit: (code) => { exitCode = code; },
+  });
+  await new Promise((resolve) => result.proc.once('close', () => setTimeout(resolve, 120)));
+  check('进程正常退出', exitCode === 0);
+  check('跨块拆分的 UTF-8 中文字符完整拼接为“中”', lines.includes('中'));
+  check('被拆开的两行日志正确拼接（A + B → AB，不拆成两行）', lines.includes('AB') && !lines.includes('A') && !lines.includes('B'));
+  check('stderr 中文日志完整输出', lines.includes('错误'));
+  check('退出提示写入日志回调', lines.some((l) => l.includes('游戏进程退出，代码 0')));
+  const logText = fs.readFileSync(result.logFile, 'utf8');
+  check('日志文件包含完整中文与退出提示', logText.includes('中\nAB\n错误\n') && logText.includes('游戏进程退出，代码 0'));
+
+  fs.rmSync(root, { recursive: true, force: true });
+  if (failed) {
+    console.error(`启动链路测试失败 ${failed} 项`);
+    process.exit(1);
+  }
+  console.log('启动链路离线回归测试通过');
+})().catch((e) => {
+  console.error(e && e.stack ? e.stack : e);
+  try { fs.rmSync(root, { recursive: true, force: true }); } catch {}
+  process.exit(1);
+});

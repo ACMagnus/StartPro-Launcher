@@ -11,6 +11,7 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const assert = require('assert');
+const { spawn } = require('child_process');
 const net = require('../core/net');
 
 const payload = Buffer.alloc(128 * 1024);
@@ -74,6 +75,37 @@ async function main() {
       return;
     }
     const range = rangeOf(req);
+    if (req.url.startsWith('/resume-proc')) {
+      const mode = /mode=fast/.test(req.url) ? 'fast' : 'slow';
+      if (range) {
+        const [s, e] = range;
+        const send = () => {
+          if (res.destroyed) return;
+          if (mode === 'fast' && !(s === 0 && e === 0)) {
+            if (!hits['resume-fast-ranges']) hits['resume-fast-ranges'] = [];
+            hits['resume-fast-ranges'].push(req.headers.range);
+          }
+          res.writeHead(206, {
+            'Content-Length': e - s + 1,
+            'Content-Range': `bytes ${s}-${e}/${big.length}`,
+            'Accept-Ranges': 'bytes',
+            'Content-Type': 'application/octet-stream',
+          });
+          res.end(big.subarray(s, e + 1));
+        };
+        // 探测与第 0 个分块立即返回；其余分块在 slow 模式延迟 2.5 秒，便于在中途强杀子进程。
+        if (mode === 'fast' || s === 0) send();
+        else {
+          const t = setTimeout(() => { timers.delete(t); send(); }, 2500);
+          timers.add(t);
+          res.on('close', () => { clearTimeout(t); timers.delete(t); });
+        }
+      } else {
+        res.writeHead(200, { 'Content-Length': big.length, 'Accept-Ranges': 'bytes' });
+        res.end(big);
+      }
+      return;
+    }
     if (req.url === '/seg-ok') {
       if (range) {
         const [s, e] = range;
@@ -362,6 +394,21 @@ async function main() {
     const r5 = await net.downloadFile(`${base}/slow-stream`, p4, { sha1, size: payload.length, retries: 1, idleTimeout: 250 });
     ok('慢速但持续有数据不会被看门狗误杀', fs.readFileSync(p4).equals(payload) && r5.bytes === payload.length);
 
+    // 4.5 downloadFile 必须把调用方的 idleTimeout/timeout 透传到底层下载
+    const p4idle = dest('opts-idle.bin');
+    await assert.rejects(
+      () => net.downloadFile(`${base}/slow-stream`, p4idle, { sha1, size: payload.length, retries: 1, timeout: 60000, idleTimeout: 30 }),
+      /下载失败/
+    );
+    ok('downloadFile 透传调用方指定的 idleTimeout（30ms 看门狗优先生效）', !fs.existsSync(p4idle));
+    const p4timeout = dest('opts-timeout.bin');
+    const t4timeout = Date.now();
+    await assert.rejects(
+      () => net.downloadFile(`${base}/never`, p4timeout, { size: payload.length, retries: 1, timeout: 100, idleTimeout: 0 }),
+      /下载失败/
+    );
+    ok('downloadFile 透传调用方指定的总超时 timeout', Date.now() - t4timeout < 1200 && !fs.existsSync(p4timeout) && !fs.existsSync(p4timeout + '.tmp.json'));
+
     // 5. 校验失败自动尝试备用源
     const p5 = dest('checksum.bin');
     counts['/ok'] = 0;
@@ -437,6 +484,63 @@ async function main() {
       net.downloadFile(`${base}/same-dest`, p12, { sha1, size: payload.length, retries: 1, timeout: 60000 }),
     ]);
     ok('同一目标并发下载合并为一次请求且结果正确', fs.readFileSync(p12).equals(payload) && r12a.bytes === payload.length && r12b.bytes === payload.length && hits['same-dest'] === 1);
+
+    // 13. 分段下载跨进程续传：子进程下完第 0 个 1MB 分块后被强杀，下一进程校验分块哈希并只补下剩余 3 块。
+    // 同时验证已完成分块被篡改时能够识别并重新下载（块哈希校验有效）。
+    const p13 = dest('resume-proc-corrupt.bin');
+    const p13b = dest('resume-proc-valid.bin');
+    const childScript = path.join(tmpRoot, 'resume-child.js');
+    fs.writeFileSync(
+      childScript,
+      `const net=require(${JSON.stringify(path.resolve(__dirname, '../core/net.js'))});` +
+      `net.downloadFile(process.argv[2], process.argv[3], { size: ${big.length}, retries: 1, timeout: 60000 })` +
+      `.then(() => process.exit(0)).catch(e => { console.error(e && e.message); process.exit(1); });`
+    );
+    const child = spawn(process.execPath, [childScript, `${base}/resume-proc?mode=slow`, p13], {
+      env: { ...process.env, SPL_BLOCK_IDLE: '5000', SPL_DL_IDLE: '5000' },
+      stdio: 'ignore',
+    });
+    const metaFile = p13 + '.tmp.json';
+    let childMeta = null;
+    const waitMeta = Date.now() + 8000;
+    while (Date.now() < waitMeta) {
+      try {
+        childMeta = JSON.parse(fs.readFileSync(metaFile, 'utf8'));
+        if (childMeta.done && childMeta.done[0] === 1) break;
+      } catch {}
+      await new Promise((r) => setTimeout(r, 30));
+    }
+    const childExited = new Promise((r) => child.once('exit', r));
+    if (child.exitCode === null) child.kill('SIGKILL');
+    await childExited;
+    const killedMidway = !!(childMeta && childMeta.done && childMeta.done[0] === 1 && childMeta.done.filter(Boolean).length === 1 && fs.existsSync(p13 + '.tmp'));
+    ok('分段下载中途写入了可恢复的进度元数据（第 0 块完成、其余未完成）', killedMidway);
+    fs.copyFileSync(p13 + '.tmp', p13b + '.tmp');
+    fs.copyFileSync(metaFile, p13b + '.tmp.json');
+    // 篡改 p13 临时文件第 0 块中的一个字节，模拟断电/坏块
+    const badFd = fs.openSync(p13 + '.tmp', 'r+');
+    fs.writeSync(badFd, Buffer.from([255, 0]), 0, 2, 100);
+    fs.closeSync(badFd);
+
+    hits['resume-fast-ranges'] = [];
+    const r13 = await net.downloadFile(`${base}/resume-proc?mode=fast`, p13, { sha1: bigSha1, size: big.length, retries: 1, timeout: 60000 });
+    const corruptRanges = hits['resume-fast-ranges'].slice();
+    ok(
+      '已完成分块被篡改时校验哈希失败并重新下载该块，最终文件一致',
+      fs.readFileSync(p13).equals(big) && corruptRanges.includes(`bytes=0-${MB - 1}`) && corruptRanges.length === 4
+        && !fs.existsSync(p13 + '.tmp') && !fs.existsSync(metaFile)
+    );
+
+    hits['resume-fast-ranges'] = [];
+    const r13b = await net.downloadFile(`${base}/resume-proc?mode=fast`, p13b, { sha1: bigSha1, size: big.length, retries: 1, timeout: 60000 });
+    const validRanges = hits['resume-fast-ranges'].slice();
+    ok(
+      '进程被强杀后下一进程复用校验通过的已完成分块，只请求剩余 3 个分块',
+      !r13b.cached && fs.readFileSync(p13b).equals(big) && validRanges.length === 3
+        && !validRanges.some((r) => r.startsWith('bytes=0-'))
+        && validRanges.includes(`bytes=${MB}-${2 * MB - 1}`)
+        && !fs.existsSync(p13b + '.tmp') && !fs.existsSync(p13b + '.tmp.json')
+    );
 
     console.log(`\n下载看门狗与分段回退测试：${pass}/${pass} 通过`);
   } finally {

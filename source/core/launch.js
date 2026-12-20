@@ -8,6 +8,7 @@ const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
 const { spawn, execFile } = require('child_process');
+const { StringDecoder } = require('string_decoder');
 const { mergeVersionJson, versionGameDir, versionDir } = require('./version');
 const { rulesAllow, libraryArtifact, osName } = require('./install');
 const LAUNCHER_VERSION = require('../package.json').version;
@@ -16,6 +17,13 @@ const LAUNCHER_VERSION = require('../package.json').version;
 function offlineUuid(name) {
   const hex = crypto.createHash('md5').update(`OfflinePlayer:${name}`, 'utf8').digest('hex');
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+/** Java 版本兼容规则：精确匹配，或 Java 17 版本可由 Java 21 运行（1.17–1.20.4 通用） */
+function javaFits(required, major) {
+  const need = Number(required);
+  const have = Number(major);
+  return have === need || (need === 17 && have === 21);
 }
 
 /** 选择默认最大内存：物理内存 1/4，限制在 512~8192 */
@@ -589,17 +597,38 @@ function launchGame(opts, hooks = {}) {
     logStream.write(line + '\n');
     if (hooks.onLog) hooks.onLog(line);
   };
+  // 按完整行解码输出：UTF-8 多字节字符和一行日志可能被拆到多个 data 块里，
+  // 用 StringDecoder + 行缓冲拼接后再生效，避免中文乱码、日志行被截断或丢失末尾无换行的内容。
+  const attachLineReader = (stream) => {
+    const decoder = new StringDecoder('utf8');
+    let pending = '';
+    stream.on('data', (chunk) => {
+      pending += decoder.write(chunk);
+      const lines = pending.split(/\r?\n/);
+      pending = lines.pop() || '';
+      for (const line of lines) if (line) onLine(line);
+    });
+    return () => {
+      pending += decoder.end();
+      if (pending) {
+        onLine(pending);
+        pending = '';
+      }
+    };
+  };
+  const flushStdout = attachLineReader(proc.stdout);
+  const flushStderr = attachLineReader(proc.stderr);
   let exited = false;
   const finish = (code, err) => {
     if (exited) return;
     exited = true;
+    flushStdout();
+    flushStderr();
     if (err) onLine(`[StartPro] 启动失败：${err.message}`);
     else onLine(`[StartPro] 游戏进程退出，代码 ${code}`);
     logStream.end();
     if (hooks.onExit) hooks.onExit(code, err);
   };
-  proc.stdout.on('data', (d) => d.toString('utf8').split(/\r?\n/).forEach((l) => l && onLine(l)));
-  proc.stderr.on('data', (d) => d.toString('utf8').split(/\r?\n/).forEach((l) => l && onLine(l)));
   proc.on('close', (code) => finish(code));
   proc.on('error', (e) => finish(-1, e));
 
@@ -639,12 +668,11 @@ function checkLaunchFiles(versionId, gameDir) {
     if (!rulesAllow(lib)) continue;
     const art = libraryArtifact(lib);
     if (!art || !art.path) continue;
-    total++;
     const abs = path.join(gameDir, 'libraries', art.path);
-    if (!fs.existsSync(abs) && !seen.has(abs)) {
-      seen.add(abs);
-      missing.push(art.path);
-    }
+    if (seen.has(abs)) continue;
+    seen.add(abs);
+    total++;
+    if (!fs.existsSync(abs)) missing.push(art.path);
   }
   const clientJar = resolveClientJar(versionId, gameDir);
   const missingClient = !clientJar;
@@ -657,4 +685,4 @@ function checkLaunchFiles(versionId, gameDir) {
   };
 }
 
-module.exports = { buildLaunch, launchGame, detectJavaList, invalidateJavaCache, probeJava, offlineUuid, defaultMemory, resolveClientJar, checkLaunchFiles };
+module.exports = { buildLaunch, launchGame, detectJavaList, invalidateJavaCache, probeJava, offlineUuid, defaultMemory, resolveClientJar, checkLaunchFiles, javaFits };

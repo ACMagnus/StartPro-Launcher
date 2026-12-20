@@ -8,8 +8,8 @@ const fsp = fs.promises;
 const path = require('path');
 const os = require('os');
 const { listLocalVersions, versionDir, readVersionJson, mergeVersionJson, baseVersionId } = require('./version');
-const { rulesAllow, libraryArtifact } = require('./install');
-const { detectJavaList, probeJava, resolveClientJar } = require('./launch');
+const { rulesAllow, libraryArtifact, uniqLibraries } = require('./install');
+const { detectJavaList, probeJava, resolveClientJar, javaFits } = require('./launch');
 
 function nowIso() { return new Date().toISOString(); }
 
@@ -40,7 +40,7 @@ async function checkDisk(dir) {
 async function ping(url) {
   const started = Date.now();
   try {
-    const res = await fetch(url, { headers: { 'User-Agent': 'StartPro/1.5.7' }, signal: AbortSignal.timeout(6000) });
+    const res = await fetch(url, { headers: { 'User-Agent': 'StartPro/1.5.8' }, signal: AbortSignal.timeout(6000) });
     try { if (res.body && res.body.cancel) await res.body.cancel(); } catch {}
     return { ok: res.ok, status: res.status, ms: Date.now() - started };
   } catch (e) {
@@ -142,15 +142,21 @@ async function runDiagnostics(opts = {}) {
     else add('version', 'jar', '客户端 jar', 'fail', '找不到客户端 jar；原版和衍生版本都需要父版本的 jar。', { label: '重新安装', act: 'page', page: 'download' });
 
     if (merged) {
-      const libs = (merged.libraries || []).filter((l) => rulesAllow(l));
+      const libs = uniqLibraries((merged.libraries || []).filter((l) => rulesAllow(l)));
       const missing = [];
+      const missingSeen = new Set();
       for (const lib of libs) {
         const art = libraryArtifact(lib);
         if (!art || !art.path) continue;
         const p = path.join(gameDir, 'libraries', art.path);
+        let absent = false;
         try {
-          if (!fs.statSync(p).isFile()) missing.push(path.basename(art.path));
-        } catch { missing.push(path.basename(art.path)); }
+          if (!fs.statSync(p).isFile()) absent = true;
+        } catch { absent = true; }
+        if (absent && !missingSeen.has(p)) {
+          missingSeen.add(p);
+          missing.push(path.basename(art.path));
+        }
       }
       add('version', 'libraries', '依赖库', missing.length ? 'fail' : 'pass',
         missing.length ? `缺少 ${missing.length}/${libs.length} 个依赖库：${missing.slice(0, 4).join('、')}${missing.length > 4 ? '…' : ''}` : `${libs.length} 个依赖库全部存在。`,
@@ -188,11 +194,13 @@ async function runDiagnostics(opts = {}) {
     const majors = [...new Set(javas.map((j) => Number(j.major)).filter(Boolean))].sort((a, b) => a - b);
     add('java', 'detect', 'Java 运行环境', 'pass', `检测到 ${javas.length} 个 Java：${majors.map((m) => 'Java ' + m).join(' / ')}。`);
   }
-  const match = javas.find((j) => Number(j.major) === req);
+  const match = javas.find((j) => javaFits(req, j.major));
   if (match) {
-    add('java', 'match', 'Java 版本匹配', 'pass', `当前需要 Java ${req}，已找到：${match.path}（${match.version}）。`);
-  } else if (configuredJava && Number(configuredJava.major) === req) {
-    add('java', 'match', 'Java 版本匹配', 'pass', `当前需要 Java ${req}，已配置：${configuredJava.path}（${configuredJava.version}）。`);
+    const compat = Number(match.major) !== req ? `（兼容 Java ${req} 版本）` : '';
+    add('java', 'match', 'Java 版本匹配', 'pass', `当前需要 Java ${req}，已找到：${match.path}（Java ${match.major}${compat}，${match.version}）。`);
+  } else if (configuredJava && javaFits(req, configuredJava.major)) {
+    const compat = Number(configuredJava.major) !== req ? `（兼容 Java ${req} 版本）` : '';
+    add('java', 'match', 'Java 版本匹配', 'pass', `当前需要 Java ${req}，已配置：${configuredJava.path}（Java ${configuredJava.major}${compat}，${configuredJava.version}）。`);
   } else {
     add('java', 'match', 'Java 版本匹配', 'fail', `当前版本需要 Java ${req}，但没有找到匹配的 Java。`, { label: '去安装 Java ' + req, act: 'settings', tab: 'game' });
   }

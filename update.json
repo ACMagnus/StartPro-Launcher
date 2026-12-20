@@ -1,7 +1,7 @@
 {
-  "version": "1.5.7",
-  "notes": "修复 1.16.5 等元数据重复依赖库并发下载互相踩 .tmp 导致 ENOENT 的竞态：同一目标路径的并发下载合并为一次任务，安装与 ensureLibraries 入口先对依赖列表去重；下载离线测试 18 项、更新 11 项、界面冒烟 23 步、1.16.5 与 1.21.4 真实自检全部通过。",
-  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.7/StartPro-Launcher-1.5.7.zip",
-  "sha256": "10e5d7a4c48a59f8c199bf9d609c050bd1f6d495b8a6aad860b3075d26b687f4",
+  "version": "1.5.8",
+  "notes": "分段下载支持跨进程断点恢复：每完成一个分块写入进度与块 SHA-256 元数据，进程被强杀后下一进程校验并复用已完成分块、只补下剩余分块，损坏块自动重下；修复 downloadFile 忽略 timeout / idleTimeout 的问题，普通超时保留可续传 .tmp；启动前检查、版本修复、全面检查统一对重复依赖库去重，全面检查 Java 兼容规则与启动一致（1.17–1.20.4 可用 Java 21）；游戏日志改为完整行缓冲 + UTF-8 解码；存档导入 zip 校验条目并拒绝路径穿越、绝对路径与符号链接，重复导入自动改名不覆盖。下载测试 23 项、更新 11 项、启动链路回归 11 项、存档导入安全 6 项、界面冒烟 23 步、1.21.4 与 1.16.5 全新目录自检全部通过。",
+  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.8/StartPro-Launcher-1.5.8.zip",
+  "sha256": "ea1a2b90efdd361220925a1daced2434c7792e0de1130fc8615102bbbccda5df",
   "publishedAt": "2026-12-21"
 }

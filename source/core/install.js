@@ -365,4 +365,4 @@ async function ensureLibraries(libraries, { gameDir, mirror = 'official', onProg
   return libs.length;
 }
 
-module.exports = { installVersion, rulesAllow, libraryArtifact, osName, archName, extractNatives, ensureLibraries };
+module.exports = { installVersion, rulesAllow, libraryArtifact, osName, archName, extractNatives, ensureLibraries, uniqLibraries };

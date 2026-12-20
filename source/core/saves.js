@@ -216,8 +216,36 @@ async function zipDir(srcDir, destZip) {
   zip.writeZip(destZip);
 }
 
+/** 解压前校验 zip 条目：拒绝 ../、绝对路径、盘符路径、NUL 与符号链接，防止外部存档包写出目标目录 */
+function validateZipEntries(zipFile, targetDir) {
+  let AdmZip = null;
+  try {
+    AdmZip = require('adm-zip');
+  } catch {
+    return;
+  }
+  const entries = new AdmZip(zipFile).getEntries();
+  if (entries.length > 200000) throw new Error('压缩包文件数量异常，已拒绝导入');
+  const root = path.resolve(targetDir);
+  const prefix = root + path.sep;
+  for (const e of entries) {
+    const raw = String(e.entryName || '').replace(/\\/g, '/');
+    if (!raw) continue;
+    if (raw.includes('\0') || raw.startsWith('/') || /^[a-zA-Z]:/.test(raw)) {
+      throw new Error(`压缩包包含非法路径：${raw}`);
+    }
+    if (raw.split('/').some((p) => p === '..')) throw new Error(`压缩包包含非法路径：${raw}`);
+    const dest = path.resolve(root, raw);
+    if (dest !== root && !dest.startsWith(prefix)) throw new Error(`压缩包包含非法路径：${raw}`);
+    const attr = Number((e.header && e.header.attr) || 0);
+    const mode = (attr >>> 16) & 0o170000;
+    if (mode === 0o120000) throw new Error(`压缩包包含符号链接：${raw}`);
+  }
+}
+
 async function extractZip(zipFile, targetDir) {
   await fsp.mkdir(targetDir, { recursive: true });
+  validateZipEntries(zipFile, targetDir);
   try {
     if (process.platform === 'win32') {
       await run('powershell.exe', [

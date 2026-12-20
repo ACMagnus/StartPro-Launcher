@@ -31,10 +31,12 @@ fs.chmodSync(java, 0o755);
 // 缺一个依赖库的版本
 const badDir = path.join(gameDir, 'versions', '2.0');
 fs.mkdirSync(badDir, { recursive: true });
+const missingLib = { name: 'com.example:missing:1.0', downloads: { artifact: { path: 'com/example/missing/1.0/missing-1.0.jar', url: 'https://example.invalid/x.jar', size: 1 } } };
 fs.writeFileSync(path.join(badDir, '2.0.json'), JSON.stringify({
   id: '2.0', type: 'release', mainClass: 'x', assetIndex: { id: 'test' }, assets: 'test',
   javaVersion: { majorVersion: 21 }, downloads: { client: {} },
-  libraries: [{ name: 'com.example:missing:1.0', downloads: { artifact: { path: 'com/example/missing/1.0/missing-1.0.jar', url: 'https://example.invalid/x.jar', size: 1 } } }],
+  // 官方版本 JSON 可能存在完全重复的依赖库条目，检查结果必须按唯一库统计
+  libraries: [missingLib, missingLib],
 }));
 fs.writeFileSync(path.join(badDir, '2.0.jar'), 'jar');
 
@@ -53,11 +55,29 @@ fs.writeFileSync(path.join(badDir, '2.0.jar'), 'jar');
   console.log('完整版本：', good.ok, good.score, good.counts, goodFail.map((c) => c.id));
   console.log('缺库版本：', bad.ok, bad.score, bad.counts, badFail.map((c) => c.id));
 
+  // Java 17 版本 + 仅提供 Java 21：启动链路允许 Java 21 运行，诊断也必须判定匹配，不能误报失败
+  const oldDir = path.join(gameDir, 'versions', '1.17.1');
+  fs.mkdirSync(oldDir, { recursive: true });
+  fs.writeFileSync(path.join(oldDir, '1.17.1.json'), JSON.stringify({
+    id: '1.17.1', type: 'release', mainClass: 'net.minecraft.client.main.Main',
+    assetIndex: { id: 'test' }, assets: 'test', javaVersion: { majorVersion: 17 },
+    libraries: [], downloads: { client: { size: 1 } },
+  }));
+  fs.writeFileSync(path.join(oldDir, '1.17.1.jar'), 'jar');
+  const legacy = await runDiagnostics({ ...common, versionId: '1.17.1' });
+  const legacyJava = legacy.checks.find((c) => c.id === 'match');
+  console.log('Java 17 版本 + Java 21 环境：', legacy.ok, legacy.score, legacyJava && legacyJava.status, legacyJava && legacyJava.detail);
+
   let failed = 0;
   if (!good.ok) { console.error('完整版本不应失败'); failed++; }
   if (goodFail.length) { console.error('完整版本存在失败项'); failed++; }
   if (!badFail.some((c) => c.id === 'libraries')) { console.error('未识别缺失依赖库'); failed++; }
+  else if (!/缺少 1\/1 个依赖库/.test((badFail.find((c) => c.id === 'libraries') || {}).detail || '')) {
+    console.error('重复依赖库被重复计数：', (badFail.find((c) => c.id === 'libraries') || {}).detail);
+    failed++;
+  }
   if (bad.ok) { console.error('缺库版本不应通过'); failed++; }
+  if (!legacyJava || legacyJava.status !== 'pass') { console.error('Java 17 版本使用 Java 21 时不应误报 Java 不匹配'); failed++; }
   fs.rmSync(root, { recursive: true, force: true });
   if (failed) process.exit(1);
   console.log('全面检查引擎测试通过');

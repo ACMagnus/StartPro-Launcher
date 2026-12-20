@@ -9,7 +9,7 @@ const fsp = fs.promises;
 const path = require('path');
 const { fetchJson, downloadFile, pool, applyMirror } = require('./net');
 const { versionDir, mergeVersionJson, readVersionJson, baseVersionId } = require('./version');
-const { rulesAllow, libraryArtifact, osName, extractNatives } = require('./install');
+const { rulesAllow, libraryArtifact, osName, extractNatives, uniqLibraries } = require('./install');
 
 const ASSET_CONCURRENCY = Number(process.env.SPL_ASSET_CONCURRENCY) || 96;
 
@@ -75,16 +75,23 @@ async function repairVersion(versionId, opts = {}) {
     fixed.client = 1;
   }
 
-  // 2) 依赖库 + natives
-  const libs = (merged.libraries || []).filter((l) => rulesAllow(l));
+  // 2) 依赖库 + natives（与安装流程一致先去重，避免官方 JSON 重复条目被统计两次或并发补两次）
+  const libs = uniqLibraries((merged.libraries || []).filter((l) => rulesAllow(l)));
   const missingLibs = [];
+  const missingTargets = new Set();
+  const queueMissing = (item) => {
+    const key = path.resolve(item.dest);
+    if (missingTargets.has(key)) return;
+    missingTargets.add(key);
+    missingLibs.push(item);
+  };
   checked.libraries = libs.length;
   for (const lib of libs) {
     const art = libraryArtifact(lib);
     if (art && art.url && art.path) {
       const dest = path.join(gameDir, 'libraries', art.path);
       const st = await sizeOf(dest);
-      if (st < 0 || (art.size && st !== art.size)) missingLibs.push({ lib, art, dest });
+      if (st < 0 || (art.size && st !== art.size)) queueMissing({ lib, art, dest });
     }
     if (lib.natives) {
       const key = lib.natives[osName()];
@@ -95,7 +102,7 @@ async function repairVersion(versionId, opts = {}) {
         const dest = path.join(gameDir, 'libraries', cls.path);
         const st = await sizeOf(dest);
         if (st < 0 || (cls.size && st !== cls.size)) {
-          missingLibs.push({ lib, art: cls, dest, native: true });
+          queueMissing({ lib, art: cls, dest, native: true });
         }
       }
     }

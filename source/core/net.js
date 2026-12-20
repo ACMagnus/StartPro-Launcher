@@ -9,7 +9,7 @@ const { Readable, Transform } = require('stream');
 const { pipeline } = require('stream/promises');
 const fsp = fs.promises;
 
-const UA = 'StartPro/1.5.7 (Electron)';
+const UA = 'StartPro/1.5.8 (Electron)';
 
 /* ---------- 任务取消：所有进行中的任务共用一组 AbortController ---------- */
 const cancelControllers = new Set();
@@ -108,6 +108,69 @@ async function exists(p) {
   }
 }
 
+function hashFileRange(file, start, length) {
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash('sha256');
+    const rs = fs.createReadStream(file, { start, end: start + length - 1 });
+    rs.on('error', reject);
+    rs.on('data', (c) => hash.update(c));
+    rs.on('end', () => resolve(hash.digest('hex')));
+  });
+}
+
+const SEG_META_VERSION = 1;
+function segMetaPath(tmp) {
+  return tmp + '.json';
+}
+async function removeSegmentMeta(tmp) {
+  await fsp.unlink(segMetaPath(tmp)).catch(() => {});
+}
+async function writeSegmentMeta(tmp, size, block, done, hashes) {
+  const metaFile = segMetaPath(tmp);
+  const tempFile = `${metaFile}.${process.pid}.writing`;
+  const body = JSON.stringify({
+    v: SEG_META_VERSION,
+    size,
+    block,
+    totalBlocks: done.length,
+    done: Array.from(done),
+    hashes: hashes.slice(),
+  });
+  try {
+    await fsp.writeFile(tempFile, body, 'utf8');
+    await fsp.rename(tempFile, metaFile);
+  } catch {
+    await fsp.unlink(tempFile).catch(() => {});
+  }
+}
+/** 读取并校验上一次进程留下的分段进度；逐块校验 SHA-256，损坏或不完整的块会被丢弃重下 */
+async function readSegmentMeta(tmp, size, block, totalBlocks) {
+  try {
+    const raw = JSON.parse(await fsp.readFile(segMetaPath(tmp), 'utf8'));
+    if (!raw || raw.v !== SEG_META_VERSION || raw.size !== size || raw.block !== block || raw.totalBlocks !== totalBlocks) return null;
+    if (!Array.isArray(raw.done) || !Array.isArray(raw.hashes) || raw.done.length !== totalBlocks || raw.hashes.length !== totalBlocks) return null;
+    const st = await fsp.stat(tmp).catch(() => null);
+    if (!st || st.size !== size) return null;
+    const done = new Uint8Array(totalBlocks);
+    const hashes = new Array(totalBlocks).fill(null);
+    for (let i = 0; i < totalBlocks; i++) {
+      if (!raw.done[i]) continue;
+      const expectedHash = raw.hashes[i];
+      if (typeof expectedHash !== 'string' || expectedHash.length !== 64) continue;
+      const start = i * block;
+      const length = Math.min(size, start + block) - start;
+      const actual = await hashFileRange(tmp, start, length).catch(() => null);
+      if (actual === expectedHash) {
+        done[i] = 1;
+        hashes[i] = expectedHash;
+      }
+    }
+    return { done, hashes };
+  } catch {
+    return null;
+  }
+}
+
 const SEG_MIN = 2 * 1024 * 1024;
 const SEG_TIMEOUT = 3 * 60 * 1000;
 const BLOCK_IDLE = Number(process.env.SPL_BLOCK_IDLE) || 15000; // 单块 15 秒没有收到任何字节就判定连接卡死并重连
@@ -171,14 +234,35 @@ async function downloadSegmented(url, dest, size, { timeout = 30 * 60 * 1000, on
   const tmp = dest + '.tmp';
   await fsp.mkdir(path.dirname(dest), { recursive: true });
 
-  // 预分配目标临时文件，所有工作线程用同一个 FileHandle 按偏移写入（pwrite），
-  // 不需要先写分片再拼接，也不存在多个写流竞争截断的问题。
-  const fh = await fsp.open(tmp, 'w+');
-  await fh.truncate(size);
+  // 读取上一次进程被中断时留下的分段进度（.tmp.json 记录了已完成分块及其 SHA-256）。
+  // 校验通过的已完成分块直接复用，只下载剩余分块；没有元数据或校验失败才按全新任务预分配。
+  const resumed = await readSegmentMeta(tmp, size, block, totalBlocks);
+  const fh = await fsp.open(tmp, resumed ? 'r+' : 'w+');
+  if (!resumed) {
+    await removeSegmentMeta(tmp); // 丢弃失效元数据，避免中途被强杀时留下与新文件不匹配的旧进度
+    await fh.truncate(size);
+  }
 
   const segBytes = new Uint32Array(totalBlocks);
   const blockDone = new Uint8Array(totalBlocks); // 已完整写好的分块；回退单连接时复用最前面的连续分块
+  const blockHashes = new Array(totalBlocks).fill(null);
   let nextBlock = 0;
+  if (resumed) {
+    for (let i = 0; i < totalBlocks; i++) {
+      if (!resumed.done[i]) continue;
+      blockDone[i] = 1;
+      blockHashes[i] = resumed.hashes[i];
+      const start = i * block;
+      segBytes[i] = Math.min(size, start + block) - start;
+    }
+  }
+  let metaChain = Promise.resolve();
+  const persistMeta = () => {
+    // 多个分块可能同时完成：串行写元数据，且每次写入时取最新的 blockDone/blockHashes，避免进度回退。
+    metaChain = metaChain.then(() => writeSegmentMeta(tmp, size, block, blockDone, blockHashes)).catch(() => {});
+    return metaChain;
+  };
+  if (resumed) await persistMeta();
   let rangeUnsupported = false;
   let segmentFailed = false; // 任一分块重试耗尽后立即叫停其余分块，尽快回退单连接，不白等整包下完
   const stalledBlocks = new Set(); // 出现过 15 秒无数据的分块编号，用于尽快识别整条分段线路卡死
@@ -238,6 +322,7 @@ async function downloadSegmented(url, dest, size, { timeout = 30 * 60 * 1000, on
         idle.refresh();
         let written = 0;
         segBytes[bi] = 0;
+        const blockHash = crypto.createHash('sha256');
         // 每个块用独立的写流顺序落盘（pipeline 自动处理背压），块内失败只需重下这一小块
         const out = fs.createWriteStream(tmp, { flags: 'r+', start });
         const counter = new Transform({
@@ -245,6 +330,7 @@ async function downloadSegmented(url, dest, size, { timeout = 30 * 60 * 1000, on
             idle.refresh();
             written += chunkBuf.length;
             segBytes[bi] = Math.min(written, expected);
+            blockHash.update(chunkBuf);
             report();
             cb(null, chunkBuf);
           },
@@ -252,6 +338,9 @@ async function downloadSegmented(url, dest, size, { timeout = 30 * 60 * 1000, on
         await pipeline(Readable.fromWeb(res.body), counter, out);
         if (written !== expected) throw new Error('SEGMENT_SHORT');
         blockDone[bi] = 1;
+        blockHashes[bi] = blockHash.digest('hex');
+        // 记录已完成分块与块哈希，进程被强杀后下一轮可校验并只补下剩余分块
+        await persistMeta();
         // 该分块已恢复并下完，不再计入“卡死分块”
         stalledBlocks.delete(bi);
         blockStalls = 0;
@@ -292,11 +381,19 @@ async function downloadSegmented(url, dest, size, { timeout = 30 * 60 * 1000, on
     throw lastErr || new Error('SEGMENT_FAILED');
   };
 
+  const takeBlock = () => {
+    while (nextBlock < totalBlocks) {
+      const bi = nextBlock++;
+      if (!blockDone[bi]) return bi;
+    }
+    return -1;
+  };
+
   const worker = async () => {
     while (!rangeUnsupported && !segmentFailed) {
       if (isCancelled()) throw cancelError();
-      const bi = nextBlock++;
-      if (bi >= totalBlocks) return;
+      const bi = takeBlock();
+      if (bi < 0) return;
       await writeBlock(bi);
     }
   };
@@ -312,6 +409,8 @@ async function downloadSegmented(url, dest, size, { timeout = 30 * 60 * 1000, on
   if (failed) {
     // 复用已完成的连续前缀：只保留从文件开头起、已经完整写好的分块，
     // 让 downloadOnce 从这里带 Range 续传，不再把已经下好的部分全部丢掉重下。
+    await metaChain;
+    await removeSegmentMeta(tmp);
     let prefixBlocks = 0;
     while (prefixBlocks < totalBlocks && blockDone[prefixBlocks]) prefixBlocks++;
     const prefixBytes = Math.min(size, prefixBlocks * block);
@@ -326,6 +425,8 @@ async function downloadSegmented(url, dest, size, { timeout = 30 * 60 * 1000, on
     return downloadOnce(url, dest, { timeout, size, onProgress });
   }
   try {
+    await metaChain;
+    await removeSegmentMeta(tmp);
     const st = await fsp.stat(tmp).catch(() => null);
     if (!st || st.size !== size) throw new Error('SEGMENT_TOTAL_SIZE_MISMATCH');
     await fsp.rename(tmp, dest);
@@ -333,6 +434,7 @@ async function downloadSegmented(url, dest, size, { timeout = 30 * 60 * 1000, on
     return (await fsp.stat(dest)).size;
   } finally {
     await fsp.unlink(tmp).catch(() => {});
+    await removeSegmentMeta(tmp);
   }
 }
 
@@ -428,7 +530,7 @@ async function downloadOnce(url, dest, { timeout = 30 * 60 * 1000, size = 0, onP
  * 下载单个文件（带重试 + 可选的 sha1 校验）
  */
 async function downloadFileImpl(url, dest, opts = {}) {
-  const { sha1 = null, sha256 = null, size = 0, retries = 3, onProgress = null, fallbackUrls = [] } = opts;
+  const { sha1 = null, sha256 = null, size = 0, retries = 3, onProgress = null, fallbackUrls = [], timeout, idleTimeout } = opts;
   throwIfCancelled();
   if (await exists(dest)) {
     if (sha256) {
@@ -471,8 +573,8 @@ async function downloadFileImpl(url, dest, opts = {}) {
         const hasPartial = !!(stTmp && stTmp.size > 0 && (!effectiveSize || stTmp.size < effectiveSize));
         const canSegment = !hasPartial && effectiveSize >= SEG_MIN && !isProxyUrl(curUrl);
         const bytes = canSegment
-          ? await downloadSegmented(targetUrl, dest, effectiveSize, { onProgress })
-          : await downloadOnce(curUrl, dest, { size: effectiveSize, onProgress });
+          ? await downloadSegmented(targetUrl, dest, effectiveSize, { timeout, onProgress })
+          : await downloadOnce(curUrl, dest, { timeout, idleTimeout, size: effectiveSize, onProgress });
         if (effectiveSize && bytes !== effectiveSize) throw new Error(`size mismatch ${bytes}/${effectiveSize}`);
         if (sha256) {
           const h = await sha256File(dest);
@@ -482,11 +584,14 @@ async function downloadFileImpl(url, dest, opts = {}) {
           if (h !== sha1) throw new Error('sha1 mismatch');
         }
         if (onProgress) onProgress(bytes, effectiveSize || bytes);
+        await removeSegmentMeta(tmpPath);
         return { cached: false, bytes };
       } catch (e) {
-        if (isCancelled() || (e && (e.code === 'TASK_CANCELLED' || e.name === 'AbortError'))) {
+        // 只有用户取消才丢弃已下进度；普通 AbortError/超时保留可续传的 .tmp 和分段元数据。
+        if (isCancelled() || (e && e.code === 'TASK_CANCELLED')) {
           await fsp.unlink(dest).catch(() => {});
           await fsp.unlink(tmpPath).catch(() => {});
+          await removeSegmentMeta(tmpPath);
           if (isCancelled()) throw cancelError();
         }
         lastErr = e;
@@ -496,7 +601,10 @@ async function downloadFileImpl(url, dest, opts = {}) {
         // 下一轮会收到 200 整包覆盖或 416 后清掉重来，最终仍以 SHA-256 校验为准。
         const st = await fsp.stat(tmpPath).catch(() => null);
         const resumable = st && st.size > 0 && (!lastExpectedSize || st.size < lastExpectedSize);
-        if (!resumable) await fsp.unlink(tmpPath).catch(() => {});
+        if (!resumable) {
+          await fsp.unlink(tmpPath).catch(() => {});
+          await removeSegmentMeta(tmpPath);
+        }
       }
     }
     if (round < retries - 1) await sleep(400 * (round + 1));
