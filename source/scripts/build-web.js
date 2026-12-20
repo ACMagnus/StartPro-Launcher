@@ -10,7 +10,7 @@ const scripts = ['icons.js', 'api.js', 'app.js', 'pages/home.js', 'pages/select.
 const js = scripts.map((n) => read(path.join('js', n))).join('\n');
 const icon = 'data:image/png;base64,' + fs.readFileSync(path.join(root, 'assets', 'icon-web.png')).toString('base64');
 doc = doc.replace(/\s*<link rel="stylesheet" href="css\/[^"]+" \/>/g, '');
-doc = doc.replace('<link rel="icon" href="assets/icon.png" />', `<link rel="icon" href="${icon}" />`);
+doc = doc.replace(/<link rel="icon" href="assets\/icon[^"]*" \/>/, `<link rel="icon" href="${icon}" />`);
 doc = doc.replace(/\s*<script src="js\/[^"]+"><\/script>/g, '');
 doc = doc.replace('</head>', () => `  <style>\n${css}\n  </style>\n</head>`);
 doc = doc.replace('</body>', () => `  <script>\n${js}\n  </script>\n</body>`);

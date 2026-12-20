@@ -1,7 +1,7 @@
 {
-  "version": "1.5.5",
-  "notes": "断点续传与分段前缀复用：分段下载失败回退单连接时复用从文件头起已完整写好的连续分块；单连接重试（含更新包这类总大小未知的下载）保留 .tmp 并带 Range 续传，校验 Content-Range 起点、忽略 Range 自动覆盖、416 自动丢弃残片重下；分块遇 500/503/429 按单块重试。任务浮窗字节进度改为 MB/GB 并显示速度与剩余时间。下载离线测试 17 项、界面冒烟 23 步。",
-  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.5/StartPro-Launcher-1.5.5.zip",
-  "sha256": "8dbbe92a1c81bae3fc50c70cc5f88e69aae88e42ab87a1fbcc70c22d01f1bb62",
+  "version": "1.5.6",
+  "notes": "补丁：修复单文件网页版 StartPro-Web.html 构建时 favicon 未内嵌、打开后资源加载报错的问题，改为匹配任意 icon 资源并内嵌 icon-web.png；网页版 23 步界面冒烟无 JS 异常，桌面版下载 17 项、更新 11 项与 1.21.4 真实自检全部通过。",
+  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.6/StartPro-Launcher-1.5.6.zip",
+  "sha256": "a4453f2f28d55e2bae96f2cfd35f02d8ba3445cc53c6178d1ce333709637d3b9",
   "publishedAt": "2026-12-21"
 }
