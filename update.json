@@ -1,7 +1,7 @@
 {
-  "version": "1.2.7",
-  "notes": "新增下载页「安装修改版」向导：Fabric / Forge / NeoForge / Quilt / OptiFine 一键安装可装 Mod 的 Minecraft，Fabric 默认附带 Fabric API，Fabric/Quilt 自动下载加载器依赖库；CurseForge 改为 PCL2 同款免 Key 镜像，热门搜索、Mod 下载、必需前置与整合包批量安装均无需填写 API Key；修复 BMCLAPI 跳转失效节点时依赖库下载 fetch failed，自动回退官方源。",
-  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.2.7/StartPro-Launcher-1.2.7.zip",
-  "sha256": "a641ee6da5639f6b5599036ab5f4f43eda08a9a827d7af013f42ffe88f1bb83f",
+  "version": "1.2.8",
+  "notes": "自动安装页改为 PCL2 式交互：先点 Minecraft 版本，下方再点原版 Minecraft / Fabric / Forge / NeoForge / Quilt / OptiFine；选择加载器后沿用刚才点的游戏版本。保留 1.2.7 的 CurseForge 免 Key 镜像、必需前置自动安装、加载器依赖库下载和 BMCLAPI 回退官方源。",
+  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.2.8/StartPro-Launcher-1.2.8.zip",
+  "sha256": "5641f872c8c156b2cc4c070d28b4b15a333fa4483cc4f4cd82e852ca3e933b04",
   "publishedAt": "2026-12-20"
 }

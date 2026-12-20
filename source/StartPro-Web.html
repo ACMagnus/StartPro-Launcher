@@ -2562,6 +2562,10 @@ body[data-page="version"] .view { padding: 0; display: flex; }
 .latest-row { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-top: 1px solid #edf3fa; cursor: pointer; }
 .latest-row:hover { background: #f5faff; }
 .latest-row.disabled { cursor: default; }
+.ver-picked { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; margin-bottom: 12px; }
+.ver-picked-main { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.ver-picked-id { font-size: 16px; font-weight: 700; color: var(--text); line-height: 1.35; }
+
 .latest-block .block-icon { width: 30px; height: 30px; }
 .latest-main { min-width: 0; }
 .latest-name { font-size: 13px; font-weight: 700; letter-spacing: 0.2px; }
@@ -3126,7 +3130,7 @@ body:has(.launch-power) .web-note{display:none}
       <div class="brand">
         <span class="brand-mark">SPL</span>
         <span class="brand-logo">StartPro</span>
-        <span class="brand-ver" id="brandVer">1.2.7</span><span class="web-tag">WEB</span>
+        <span class="brand-ver" id="brandVer">1.2.8</span><span class="web-tag">WEB</span>
       </div>
       <div class="vdtb" id="vdBar" hidden>
         <button class="vd-back" id="vdBack" title="返回">
@@ -6281,9 +6285,9 @@ window.Icons = (() => {
       .replace(/^Error:\s*/i, '')
       .trim() || '操作失败';
 
-  function moddedCardHtml() {
+  function moddedCardHtml(gv) {
     const items = LOADER_QUICK.map(
-      (l) => `<button type="button" class="modded-item ${l.cls || ''}" data-loader-quick="${l.id}">
+      (l) => `<button type="button" class="modded-item ${l.cls || ''}" data-loader-quick="${l.id}" data-gv="${PCL.esc(gv)}">
         <span class="modded-ico">${PCL.blockIcon(l.block)}</span>
         <span class="modded-main">
           <span class="modded-name">${PCL.esc(l.label)}<em class="lw-tag ${l.tagCls || ''}">${PCL.esc(l.tag)}</em></span>
@@ -6294,10 +6298,10 @@ window.Icons = (() => {
     ).join('');
     return `<div class="card modded-card">
       <div class="modded-head">
-        <div class="card-title" style="margin:0">安装修改版 <span class="sub">可装 Mod 的 Minecraft</span></div>
+        <div class="card-title" style="margin:0">安装到 <span style="color:var(--accent)">${PCL.esc(gv)}</span> <span class="sub">点下面任意一项继续</span></div>
       </div>
       <div class="modded-grid">${items}</div>
-      <div class="tiny muted mt-8">点加载器先选 Minecraft 版本，再选加载器版本。安装会新建独立版本，原版和已有版本都会保留。</div>
+      <div class="tiny muted mt-8">选好加载器后再确认加载器版本。安装会新建独立版本，原版和已有版本都会保留。</div>
     </div>`;
   }
 
@@ -6447,6 +6451,7 @@ window.Icons = (() => {
     const latestRelease = releases[0];
     const latestSnap = snaps[0];
     const open = pd.dlOpen || {};
+    if (pd.selectedGv && !all.some((v) => v.id === pd.selectedGv)) pd.selectedGv = '';
 
     const fmtDate = (t) => {
       if (!t) return '';
@@ -6486,10 +6491,36 @@ window.Icons = (() => {
       </div>`;
     };
 
+    if (pd.selectedGv) {
+      return `
+      <div class="dl-head">
+        <div>
+          <div class="title">自动安装</div>
+          <div class="desc">已选择 <b style="color:var(--text-2)">${PCL.esc(pd.selectedGv)}</b>，点下面任意一项就能装原版或带加载器的修改版。</div>
+        </div>
+      </div>
+      <div class="card ver-picked">
+        <div class="ver-picked-main">
+          <span class="latest-block">${PCL.blockIcon('grass')}</span>
+          <div>
+            <div class="tiny muted">已选 Minecraft 版本</div>
+            <div class="ver-picked-id">${PCL.esc(pd.selectedGv)}</div>
+          </div>
+        </div>
+        <button class="btn small" id="btnReselectVer">重新选择版本</button>
+      </div>
+      ${moddedCardHtml(pd.selectedGv)}`;
+    }
+
     return `
-    ${moddedCardHtml()}
+    <div class="dl-head">
+      <div>
+        <div class="title">自动安装</div>
+        <div class="desc">先点一个版本，下面就能点选原版 Minecraft、Fabric、Forge、NeoForge、Quilt、OptiFine 来安装。</div>
+      </div>
+    </div>
     <div class="card latest-card">
-      <div class="card-title">最新版本</div>
+      <div class="card-title">最新版本 <span class="sub" style="font-weight:400;font-size:11px;color:var(--text-3);margin-left:6px">点版本后显示可安装项</span></div>
       ${latestRow(latestRelease, 'release')}
       ${latestRow(latestSnap, 'snapshot')}
     </div>
@@ -6527,12 +6558,21 @@ window.Icons = (() => {
         .catch(() => {});
     }
 
+    PCL.$('#btnReselectVer', root)?.addEventListener('click', () => {
+      pd.selectedGv = '';
+      PCL.render();
+    });
+
     PCL.$$('[data-loader-quick]', root).forEach((el) =>
-      el.addEventListener('click', () => openLoaderWizard(state, el.dataset.loaderQuick || ''))
+      el.addEventListener('click', () => openLoaderWizard(state, el.dataset.loaderQuick || '', el.dataset.gv || pd.selectedGv || ''))
     );
 
     PCL.$$('[data-gv]', root).forEach((el) =>
-      el.addEventListener('click', () => openInstallModal(state, el.dataset.gv))
+      el.addEventListener('click', () => {
+        pd.selectedGv = el.dataset.gv || '';
+        pd.dlOpen = {};
+        PCL.render();
+      })
     );
 
     PCL.$$('[data-toggle]', root).forEach((el) =>
@@ -6699,7 +6739,7 @@ window.Icons = (() => {
   }
 
 /** PCL 风格加载器向导：先选游戏版本，再选加载器版本 */
-  function openLoaderWizard(state, loaderId) {
+  function openLoaderWizard(state, loaderId, presetGv = '') {
     const pd = state.pageData;
     const exists = LOADER_QUICK.some((l) => l.id === loaderId);
     const loader = exists ? loaderId : '';
@@ -6707,6 +6747,9 @@ window.Icons = (() => {
     const releases = (pd.gameVersions || []).filter((v) => v.type === 'release');
     const allIds = releases.map((v) => v.id);
     if (!allIds.length) return PCL.toast('版本清单还没有加载好，请稍后再试', 'error');
+    const preset = String(presetGv || '').trim();
+    const selectIds = preset && !allIds.includes(preset) ? [preset, ...allIds] : allIds;
+    const defaultGv = preset || selectIds[0];
 
     PCL.modal({
       title: `安装 ${meta.label}`,
@@ -6721,7 +6764,7 @@ window.Icons = (() => {
         </div>
         <div class="set-row"><label>游戏版本</label><select class="select" id="lwGame"></select></div>
         <div id="lwBox"></div>
-        <div class="set-row"><label>安装后名称</label><input class="input" id="lwName" value="${PCL.esc(allIds[0])}" /></div>
+        <div class="set-row"><label>安装后名称</label><input class="input" id="lwName" value="${PCL.esc(defaultGv)}" /></div>
         <div class="lw-msg" id="lwMsg"></div>`,
       footer: '<button class="btn" data-close>取消</button><button class="btn primary" id="lwInstall" disabled>开始安装</button>',
       onMount: (wrap, close) => {
@@ -6742,7 +6785,7 @@ window.Icons = (() => {
         const loadingHtml = (text) =>
           `<div class="lw-loading"><span class="spinner sm"></span><span>${PCL.esc(text)}</span></div>`;
         const setGames = (ids, selected) => {
-          const list = ids && ids.length ? ids : allIds;
+          const list = ids && ids.length ? ids : selectIds;
           gameSel.innerHTML = list
             .map((id) => `<option value="${PCL.esc(id)}">${PCL.esc(id)}${id === allIds[0] ? '（最新正式版）' : ''}</option>`)
             .join('');
@@ -6808,7 +6851,7 @@ window.Icons = (() => {
           }
         }
         async function initFabric() {
-          setGames(allIds, allIds[0]);
+          setGames(selectIds, defaultGv);
           const seq = ++reqSeq;
           setMsg('正在读取 Fabric 支持的版本…');
           try {
@@ -6817,8 +6860,13 @@ window.Icons = (() => {
               pd.fabricGameIds = new Set((games || []).map((g) => g.id));
             }
             if (seq !== reqSeq) return;
-            const supported = allIds.filter((id) => pd.fabricGameIds.has(id));
-            if (supported.length) setGames(supported, supported[0]);
+            const supported = selectIds.filter((id) => pd.fabricGameIds.has(id));
+            if (preset && !supported.includes(preset)) {
+              setGames(supported, supported[0]);
+              fail(`Fabric 暂不支持 ${preset}${supported.length ? '，可以在上方换一个版本' : ''}`);
+              return;
+            }
+            if (supported.length) setGames(supported, preset || supported[0]);
           } catch (e) {
             /* 保留全部正式版 */
           }
@@ -6870,7 +6918,23 @@ window.Icons = (() => {
           }
         }
         async function initForgeLike() {
-          setGames(allIds, allIds[0]);
+          setGames(selectIds, defaultGv);
+          if (preset) {
+            const seq = ++reqSeq;
+            installBtn.disabled = true;
+            box.innerHTML = loadingHtml(`正在读取 ${meta.label} ${preset} 版本…`);
+            setMsg('');
+            try {
+              const list = await fetchForgeLike(preset);
+              if (seq !== reqSeq) return;
+              if (!list.length) throw new Error(`${preset} 暂时没有可用的 ${meta.label} 版本`);
+              renderForgeLike(preset, list);
+            } catch (e) {
+              if (seq !== reqSeq) return;
+              fail(`${preset} 的 ${meta.label} 版本读取失败：${lwErr(e)}。可以在上方换一个游戏版本再试。`);
+            }
+            return;
+          }
           const seq = ++reqSeq;
           // NeoForge 通常比最新正式版慢 1~2 个版本，从较新的版本开始自动找第一个能装的
           let order = allIds.slice();
@@ -6924,7 +6988,11 @@ window.Icons = (() => {
           }
         }
         async function initQuilt() {
-          setGames(allIds, allIds[0]);
+          setGames(selectIds, defaultGv);
+          if (preset) {
+            await loadQuiltFor(preset);
+            return;
+          }
           const seq = ++reqSeq;
           for (const gv of allIds.slice(0, 4)) {
             if (seq !== reqSeq) return;
@@ -6976,9 +7044,14 @@ window.Icons = (() => {
             const entries = (r && r.versions) || [];
             if (!entries.length) throw new Error('没有读取到 OptiFine 版本');
             pd.lwOptiAll = entries;
-            const supported = allIds.filter((id) => entries.some((x) => x.mcVersion === id));
+            const supported = selectIds.filter((id) => entries.some((x) => x.mcVersion === id));
             if (!supported.length) throw new Error('没有和当前正式版匹配的 OptiFine 版本');
-            setGames(supported, supported[0]);
+            if (preset && !supported.includes(preset)) {
+              setGames(supported, supported[0]);
+              fail(`${preset} 暂时没有可用的 OptiFine 版本，可以在上方换一个游戏版本。`);
+              return;
+            }
+            setGames(supported, preset || supported[0]);
             renderOptifineFor(gameSel.value);
           } catch (e) {
             if (seq !== reqSeq) return;
@@ -6988,7 +7061,7 @@ window.Icons = (() => {
 
         /* ---- 原版 ---- */
         function initVanilla() {
-          setGames(allIds, allIds[0]);
+          setGames(selectIds, defaultGv);
           box.innerHTML = '<div class="lw-loading" style="padding:6px 0 2px"><span>将安装纯净原版 Minecraft，不附带加载器。</span></div>';
           nameInput.value = gameSel.value;
           setMsg(`该版本需要 Java ${javaNeeded(pd, gameSel.value)}；缺少时会在启动前自动下载。`);

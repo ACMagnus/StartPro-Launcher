@@ -1573,6 +1573,10 @@
 .latest-row { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-top: 1px solid #edf3fa; cursor: pointer; }
 .latest-row:hover { background: #f5faff; }
 .latest-row.disabled { cursor: default; }
+.ver-picked { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; margin-bottom: 12px; }
+.ver-picked-main { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.ver-picked-id { font-size: 16px; font-weight: 700; color: var(--text); line-height: 1.35; }
+
 .latest-block .block-icon { width: 30px; height: 30px; }
 .latest-main { min-width: 0; }
 .latest-name { font-size: 13px; font-weight: 700; letter-spacing: 0.2px; }
