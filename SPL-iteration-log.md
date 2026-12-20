@@ -348,6 +348,6 @@
   - **1.5.12 完整包内置自动更新不可用**：因缺少 `adm-zip`，1.5.12 用户无法在启动器内检查/安装 1.5.13，需手动下载 1.5.13 完整包覆盖；1.5.13 已修复并实测可更新。后续发布打包必须继续把 `node_modules/adm-zip` 打入 `app.asar`（1.5.10/1.5.11 与 1.5.13 为 85 条目），建议下轮补入可重复的发行打包/解包依赖检查脚本，防止再次遗漏。
   - **启动并发与取消时序（代码复核发现，未改动已发布版本）**：`main.js` 的 `launch:start` 仅在入口检查 `runningGame`，但 `runningGame` 在账号校验、文件检查、Java 自动安装等多个 `await` 之后才赋值，IPC 被并发调用时多个启动流程可能同时通过检查并各起一个游戏进程；`launch:stop` 在自动安装 Java 期间只置全局 `launchCancel=true`，不会中止正在进行的下载，且下一次 `launch:start` 会立即把 `launchCancel` 复位为 false，导致被取消的旧流程可能继续启动。下轮优先改为每次启动独立代次/取消令牌并在整个流程期间维护 in-flight 状态，取消时同步中止对应下载任务，并补主进程流程回归测试。
   - 历史未完成验证项保持不变：NeoForge 1.21.4（21.4.161）实机安装受 JDK 21 默认信任库 PKIX 与 `maven.neoforged.net` 503/超时阻塞，仅离线 mock；Windows 文件替换式自更新未在真实 Windows Electron 实机验证；macOS 自动安装仅路径/命令模拟与离线测试；分段 `.tmp` 跨进程恢复在源文件内容变化时仍依赖最终 SHA-256 兜底重下。
-  - GitHub Pages 偶发 503/代理超时（本轮首页、`update.json`、`SHA256SUMS.txt` 均各有 1 次异常后恢复），Release 附件 206 与 raw 回退稳定；属托管侧抖动。
+  - GitHub Pages 偶发 503/代理超时（本轮 `update.json` 1 次、`SHA256SUMS.txt` 2 次 503 与首轮一次代理超时，均随后恢复；首页 28/28 次 200），Release 附件 206 与 raw 回退稳定；属托管侧抖动。
   - `core/launch.js` 的 `checkLaunchFiles` 对客户端 jar 仍有两次 `statSync`（无功能影响，可下次顺手合并）；继承版本若子版本目录存在独立且内容合法的 jar，`clientJarTarget` 以底座官方大小判定时可能额外下载一次底座 jar，但不覆盖子版本 jar，不影响启动。
 - 本轮结束：2026-12-21 06:42（自 2026-12-21 06:11:19 起实际迭代约 30–31 分钟，满足不少于 30 分钟约束）。
