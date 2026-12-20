@@ -1,7 +1,7 @@
 {
-  "version": "1.5.12",
-  "notes": "修复切换版本/游戏目录后更多页缓存不刷新：服务器列表挂载时核对真实隔离上下文，存档/截图/服务器缓存随目录与版本变化自动失效，旧异步结果不会覆盖新列表。版本设置导出单版本 ZIP 改用安全遍历，排除 saves/logs/natives/crash-reports/.spl-trash 与 *.log 并跳过符号链接。手动切换游戏目录自动清除失效版本选择。packexport 回归扩至 18 项，界面冒烟扩至 26 步；全部离线回归、源码包复跑、桌面/网页冒烟与 1.21.4、1.20.1 完整自检通过。",
-  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.12/StartPro-Launcher-1.5.12.zip",
-  "sha256": "6465fc31aa9bce511a579cd4011688b1b0230d99b91525af4f0fa311b2963a89",
+  "version": "1.5.13",
+  "notes": "修复资源包/光影包带版本号或点号文件夹无法单独启停删除；版本修复与启动前检查识别 0 字节/大小不符的客户端 jar 并回溯底座补全；JVM/游戏参数支持单双引号与未闭合引号容错。关键修复：发行包 app.asar 内置 adm-zip 运行时依赖，解决完整包更新检查与整合包导出缺模块。新增内容管理 23 项与版本修复 16 项测试，16 组离线回归、桌面/网页 26 步界面冒烟与 6 个代表版本完整自检全部通过。",
+  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.13/StartPro-Launcher-1.5.13.zip",
+  "sha256": "1aded571c01d5df4ef643836e2271dfd901dea01915d6557a4682ff4e5177cc1",
   "publishedAt": "2026-12-21"
 }

@@ -153,10 +153,8 @@ function effectiveLaunch(id) {
   const javaPath = vc.javaPath || config.get('javaPath');
   const serverAddress = vc.serverAddress || '';
   const fullscreen = vc.fullscreen === 'on' ? true : vc.fullscreen === 'off' ? false : !!config.get('fullscreen');
-  const parseArgLine = (v) =>
-    String(v || '').trim() ? String(v).trim().match(/(?:[^\s"]+|"[^"]*")+/g).map((a) => a.replace(/^"|"$/g, '')) : [];
-  const extraJvmArgs = parseArgLine(String(vc.jvmArgs || '').trim() ? vc.jvmArgs : config.get('jvmArgs'));
-  const extraGameArgs = parseArgLine(String(vc.gameArgs || '').trim() ? vc.gameArgs : config.get('gameArgs'));
+  const extraJvmArgs = launchMod.splitArgLine(String(vc.jvmArgs || '').trim() ? vc.jvmArgs : config.get('jvmArgs'));
+  const extraGameArgs = launchMod.splitArgLine(String(vc.gameArgs || '').trim() ? vc.gameArgs : config.get('gameArgs'));
   const optimizeMem = vc.optimizeMem === 'off' ? false : vc.optimizeMem === 'on' ? true : config.get('optimizeMem') !== false;
   const loginMode = vc.loginMode || '';
   const gameTitle = vc.gameTitle || config.get('gameTitle') || '';
@@ -687,7 +685,7 @@ function registerIpc() {
     if (!acc || acc.type !== 'msa' || !acc.accessToken) return { ok: false };
     try {
       const res = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.12' },
+        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.13' },
         signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) return { ok: false };

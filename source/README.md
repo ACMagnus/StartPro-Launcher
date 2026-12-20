@@ -2,7 +2,7 @@
 
 StartPro Launcher（简称 SPL）是以 Plain Craft Launcher 2（PCL2）界面为蓝本的开源 Minecraft 启动器：**布局与配色按 PCL2 实机截图逐页对齐**，底层是真实的 Mojang 下载与启动流程，而不是只有外壳的演示页。
 
-Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.12**。
+Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.13**。
 
 作者：**竹下一刀魂**。
 
@@ -40,14 +40,14 @@ npm run selftest     # 命令行跑真实下载链路自检（不启动界面）
 | 游玩辅助（彗星端） | ✅ | 下载侧栏新增「游玩辅助」，内置彗星端 Star Moon（Meteor Client）1.21 → 26.3 全正式版 17 个版本，对应 12 个「本体 + 汉化 + 依赖」单 jar 大杂烩包；只走 Star Moon 官方直链，下载时校验 SHA-256，直接放进当前版本的 `mods` 并替换旧的 Star Moon 包；页面会根据当前版本高亮匹配项并提示 Fabric 加载器要求 |
 | 整合包 | ✅ | 支持 Modrinth `.mrpack` 与 CurseForge `.zip`：自动识别格式、安装基础版本与加载器、下载全部文件、写入 overrides；版本设置可导出 `.mrpack` |
 | 版本管理 | ✅ | 扫描 `versions/`，版本隔离、复制、重命名、删除、打开目录、查看主类 / Java 要求 / Mod 列表；重命名会自动同步版本目录、JSON、jar、独立设置与最近使用记录；导出单版本 ZIP 时排除存档、日志、natives、崩溃报告与符号链接，避免泄露个人数据或打进运行产物 |
-| 版本修复 | ✅ | 版本设置 → 概览 → 「检查并修复」：沿 `inheritsFrom` 回溯检查客户端 jar，逐个检查依赖库与 natives、资源索引与资源对象、旧版 `virtual` / `resources` 映射，只补缺失或大小不符的文件；依赖库与补全目标先去重，重复条目不会重复统计或重复排队；支持进度条与修复结果统计 |
-| 启动前完整性校验 | ✅ | 点击启动前先快速核对客户端 jar 与当前系统所需依赖库；缺失时直接提示缺少项并引导到「版本设置 → 概览 → 检查并修复」，避免启动后才崩溃；重复的官方依赖条目只统计一次 |
+| 版本修复 | ✅ | 版本设置 → 概览 → 「检查并修复」：沿 `inheritsFrom` 回溯检查客户端 jar，0 字节或大小与官方清单不符的 jar 会重新补全（含 Fabric/Forge 底座 jar），逐个检查依赖库与 natives、资源索引与资源对象、旧版 `virtual` / `resources` 映射，只补缺失或大小不符的文件；依赖库与补全目标先去重，重复条目不会重复统计或重复排队；支持进度条与修复结果统计 |
+| 启动前完整性校验 | ✅ | 点击启动前先快速核对客户端 jar 与当前系统所需依赖库；缺失、0 字节客户端 jar 会直接提示并引导到「版本设置 → 概览 → 检查并修复」，避免启动后才崩溃；重复的官方依赖条目只统计一次 |
 | 全局启动参数 | ✅ | 设置 → 游戏可填写全局 JVM 参数与游戏参数；版本设置里留空时自动继承全局，填写后优先使用该版本自己的参数 |
 | 配置与更新安全 | ✅ | 配置采用临时文件 + fsync + 原子替换写入，每次保存保留上一份 `config.json.bak`；主配置损坏时自动从备份恢复并在界面提示，损坏文件另存为 `config.json.corrupt`；更新包解压前拦截 `../`、绝对路径、盘符与符号链接条目 |
 | 崩溃分析 | ✅ | `crash-reports` 读取头部 Description；超过 2MB 的 `logs/latest.log` 改为读取尾部，不再漏掉日志末尾的异常堆栈与内存不足建议 |
 | 空间清理 | ✅ | 更多 → 百宝箱 → 空间清理：统计并清理游戏日志、崩溃报告、启动器回收站，可勾选项目，不触碰存档、Mod 与资源文件 |
 | 配置备份 | ✅ | 设置 → 启动器 → 配置备份：将主题、游戏与下载偏好导出为 JSON 并支持一键恢复；自动排除账号令牌、API Key、Client ID 与本机路径 |
-| 高级启动参数 | ✅ | 版本设置支持独立 Java、全屏/窗口、远程服务器直连、自定义窗口标题与品牌信息、JVM 参数与自定义游戏参数；修复版本级标题/品牌信息保存后不生效的问题 |
+| 高级启动参数 | ✅ | 版本设置支持独立 Java、全屏/窗口、远程服务器直连、自定义窗口标题与品牌信息、JVM 参数与自定义游戏参数（支持单/双引号包裹空格与未闭合引号容错）；修复版本级标题/品牌信息保存后不生效的问题 |
 | 下载源测速 | ✅ | 设置 → 启动器 → 下载：一键实测官方源与 BMCLAPI 延迟，自动切换到更快的源并同步选中状态 |
 | 资源文件下载 | ✅ 容错 | 单个资源下载失败会自动换镜像重试，仍失败只记录不阻断（缺音效不影响启动） |
 | 账号 | ✅ 部分 | 离线登录（官方 UUID 算法）、外置登录（authlib-injector 兼容认证服务器）；微软正版登录需自备 Azure Client ID，默认未内置 |
@@ -68,7 +68,7 @@ npm run selftest     # 命令行跑真实下载链路自检（不启动界面）
 | 版本右键菜单 | ✅ | 版本选择页的版本卡片支持右键菜单：设为当前版本、打开版本文件夹、版本设置、复制版本、删除版本；与 PCL2 的操作习惯保持一致 |
 | Java 自动查找 | ✅ | 启动时后台扫描，设置页可手动重扫：PATH、`JAVA_HOME` / `JDK_HOME` / `JRE_HOME`、Windows 注册表（JavaSoft / Adoptium / Microsoft / Zulu / Corretto / Semeru）、常见 JDK 目录、微软商店官方启动器 runtime，以及 PCL / HMCL / Prism / MultiMC / ATLauncher 等启动器自带 Java；自动选最高版本，结果为空时再走 Temurin 自动安装 |
 | Java 自动安装 | ✅ | 按版本所需 Java（8 / 17 / 21 / 25）从 Adoptium 拉取 Temurin JDK 最新版，自动解压、校验、探测并设为默认；下载页显示所需 Java 与「已就绪 / 自动安装」，启动时缺 Java 直接自动下载并继续，不弹确认框 |
-| 内容管理 | ✅ | 版本设置 → 内容管理：Mod / 资源包 / 光影包分栏管理，启用/禁用、删除、全部启用/禁用、打开对应目录；读取 `fabric.mod.json` / `quilt.mod.json` / `mods.toml` / `mcmod.info` / `pack.mcmeta` 显示标题、版本与简介；同一 modId 重复安装会在顶部提醒；支持 `.disabled` 与资源包/光影包文件夹 |
+| 内容管理 | ✅ | 版本设置 → 内容管理：Mod / 资源包 / 光影包分栏管理，启用/禁用、删除、全部启用/禁用、打开对应目录；读取 `fabric.mod.json` / `quilt.mod.json` / `mods.toml` / `mcmod.info` / `pack.mcmeta` 显示标题、版本与简介；同一 modId 重复安装会在顶部提醒；支持 `.disabled` 与资源包/光影包文件夹，名称带版本号或点号（如 `Fresh Animations 1.9`）也能单独启停与删除 |
 | Mod 加载器 | ✅ | 版本设置 → Mod 管理里，原版可直接安装 Fabric / Forge / NeoForge / Quilt；安装为新的带加载器版本，原版保留，Fabric 自动带 Fabric API |
 | Forge / NeoForge | ✅ | 优先从 BMCLAPI 镜像下载 installer（失败回退官方）并以 `--installClient` 运行，跑完把目录重命名为 PCL2 风格（`1.20.1-Forge 47.4.29`）；版本列表优先走 BMCLAPI，失败时自动回退官方 maven-metadata，并读取 promos 标记推荐版。需要本机 Java 与网络 |
 | OptiFine / Quilt | ✅ | OptiFine 从 optifine.net 自动拿令牌下载官方安装器，headless 调用 `optifine.Installer` 完成补丁；Quilt 通过 meta.quiltmc.org 安装 |
@@ -172,7 +172,9 @@ node scripts/ui-smoke.js          # 界面：无头 Chromium 逐页点击，捕�
 node scripts/diagnostics-test.js   # 全面检查：完整版本应通过，缺库版本应报失败
 node scripts/updater-test.js       # 更新检查：重试、备用源与坏清单处理
 node scripts/net-test.js           # 下载看门狗、分段回退与断点续传（28 项）：断流/卡死中断、备用源切换、校验、超时参数透传、分块失败/卡死快速回退、单连接与分段前缀续传、跨进程分段恢复与块哈希校验、identity 编码、完整 .tmp 复用
-node scripts/launch-test.js        # 启动链路：重复依赖库去重、版本修复统计、Java 16/17/21 兼容、auth_session 与直连参数、UTF-8 拆块与日志行拼接
+node scripts/launch-test.js        # 启动链路：重复依赖库去重、版本修复统计、Java 16/17/21 兼容、auth_session 与直连参数、参数行引号解析、UTF-8 拆块与日志行拼接
+node scripts/repair-test.js        # 版本修复：缺失/0 字节/截断客户端 jar 自动补全、继承版本回溯底座 jar、自建版本不按体积阈值误判（16 项）
+NODE_PATH=/tmp/tools/node_modules node scripts/content-test.js  # 内容管理：带版本号/点号的资源包与光影包文件夹启停删除、Mod 元数据与重复检测、重名与路径校验（23 项）
 node scripts/accounts-test.js      # 账号：Xbox Live/XSTS/Minecraft 请求体、设备码轮询、refresh 续期、外置登录（18 项）
 node scripts/version-test.js       # 版本目录：版本名校验、继承依赖查询、重命名同步 inheritsFrom/安装元数据与失败回滚（39 项）
 node scripts/servers-test.js       # 服务器列表：版本隔离路径、servers.dat 读写、地址校验、MOTD 与本地 Server List Ping（23 项）

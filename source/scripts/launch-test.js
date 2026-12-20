@@ -7,7 +7,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const assert = require('assert');
-const { buildLaunch, launchGame, checkLaunchFiles, javaFits, serverLaunchArgs, parseServerAddress, offlineUuid } = require('../core/launch');
+const { buildLaunch, launchGame, checkLaunchFiles, javaFits, serverLaunchArgs, parseServerAddress, offlineUuid, splitArgLine } = require('../core/launch');
 const { repairVersion } = require('../core/repair');
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'spl-launch-test-'));
@@ -60,6 +60,17 @@ fs.writeFileSync(path.join(gameDir, 'libraries', 'com', 'example', 'a', '1.0', '
   const repaired = await repairVersion('1.17.1', { gameDir, mirror: 'official' });
   check('版本修复同样按去重后的依赖库统计（不再把重复条目算两次）',
     repaired.checked.libraries === 2 && repaired.totalFixed === 0 && repaired.errors.length === 0);
+
+  // 1.5 设置里的自定义 JVM / 游戏参数解析：引号、空值、Windows 路径与孤立引号都不能崩溃
+  check('参数行按空白切分并保留双引号内的空格',
+    JSON.stringify(splitArgLine('-XX:+UseG1GC -Dfoo="hello world" --width 1280')) === JSON.stringify(['-XX:+UseG1GC', '-Dfoo=hello world', '--width', '1280']));
+  check('参数行支持单引号与相邻引号拼接',
+    JSON.stringify(splitArgLine("-Ddir='C:\\My Games\\mc' -Dbar=\"a\"\"b\"")) === JSON.stringify(['-Ddir=C:\\My Games\\mc', '-Dbar=ab']));
+  check('空参数、仅引号与未闭合引号不会抛 TypeError',
+    JSON.stringify(splitArgLine('')) === '[]' && JSON.stringify(splitArgLine('"')) === '[""]'
+      && JSON.stringify(splitArgLine('-Dfoo="unfinished rest')) === JSON.stringify(['-Dfoo=unfinished rest']));
+  check('反斜杠路径只转义引号本身，不破坏普通反斜杠',
+    JSON.stringify(splitArgLine('-Dpath=C:\\Users\\Steve\\.mc -Dq="a\\"b"')) === JSON.stringify(['-Dpath=C:\\Users\\Steve\\.mc', '-Dq=a"b']));
 
   // 2. Java 兼容规则：1.17–1.20.4 需要的 Java 17 可由 Java 21 运行；1.17 的 Java 16 需求可由 Java 17/21 运行
   check('Java 17 兼容 Java 21，但不把 Java 11/17 误判给其他需求',

@@ -41,6 +41,35 @@ function defaultMemory() {
   return Math.max(512, Math.min(8192, (quarter || 1) * 1024));
 }
 
+/** 解析设置里填写的 JVM / 游戏参数行：支持双引号与单引号包裹空格，孤立引号不会抛异常或吞掉后续内容 */
+function splitArgLine(value) {
+  const s = String(value == null ? '' : value).trim();
+  if (!s) return [];
+  const out = [];
+  let cur = '';
+  let quote = '';
+  let has = false;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (quote) {
+      if (ch === quote) { quote = ''; continue; }
+      if (ch === '\\' && s[i + 1] === quote) { cur += s[++i]; has = true; continue; }
+      cur += ch;
+      has = true;
+      continue;
+    }
+    if (ch === '"' || ch === "'") { quote = ch; has = true; continue; }
+    if (/\s/.test(ch)) {
+      if (cur || has) { out.push(cur); cur = ''; has = false; }
+      continue;
+    }
+    cur += ch;
+    has = true;
+  }
+  if (cur || has) out.push(cur);
+  return out;
+}
+
 function fillPlaceholders(str, vars) {
   return str.replace(/\$\{([^}]+)\}/g, (m, key) => (vars[key] !== undefined ? String(vars[key]) : ''));
 }
@@ -722,7 +751,15 @@ function checkLaunchFiles(versionId, gameDir) {
     if (!fs.existsSync(abs)) missing.push(art.path);
   }
   const clientJar = resolveClientJar(versionId, gameDir);
-  const missingClient = !clientJar;
+  let clientJarOk = false;
+  if (clientJar) {
+    try {
+      clientJarOk = fs.statSync(clientJar).isFile() && fs.statSync(clientJar).size > 0;
+    } catch {
+      clientJarOk = false;
+    }
+  }
+  const missingClient = !clientJarOk;
   return {
     ok: !missingClient && missing.length === 0,
     versionId,
@@ -732,4 +769,4 @@ function checkLaunchFiles(versionId, gameDir) {
   };
 }
 
-module.exports = { buildLaunch, launchGame, detectJavaList, invalidateJavaCache, probeJava, offlineUuid, defaultMemory, resolveClientJar, checkLaunchFiles, javaFits, parseServerAddress, serverLaunchArgs };
+module.exports = { buildLaunch, launchGame, detectJavaList, invalidateJavaCache, probeJava, offlineUuid, defaultMemory, resolveClientJar, checkLaunchFiles, javaFits, parseServerAddress, serverLaunchArgs, splitArgLine };

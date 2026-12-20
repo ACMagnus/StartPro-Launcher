@@ -63,12 +63,18 @@ function stripDisabled(name) {
   return String(name || '').replace(/\.disabled$/i, '');
 }
 
-function assertName(kind, name) {
+function assertName(kind, name, isDir = false) {
   const info = ensureKind(kind);
-  if (typeof name !== 'string' || !name || /[\\/]/.test(name) || name === '.' || name === '..') {
+  if (typeof name !== 'string' || !name || name.includes('\0') || /[\\/]/.test(name) || name === '.' || name === '..') {
     throw new Error('非法的文件名');
   }
-  if (!info.exts.test(name) && !(info.allowDirs && !/\.[a-z0-9]+$/i.test(stripDisabled(name)))) {
+  if (isDir) {
+    if (!info.allowDirs) throw new Error('不是可管理的' + info.label + '文件');
+    return name;
+  }
+  // 资源包/光影包允许文件夹，名称可能自带版本号（如 Fresh Animations 1.9）或点号；
+  // 文件扩展名在 assertEntry 里结合实际条目类型校验，不能只凭名称尾缀把文件夹挡掉。
+  if (!info.allowDirs && !info.exts.test(name)) {
     throw new Error('不是可管理的' + info.label + '文件');
   }
   return name;
@@ -76,7 +82,7 @@ function assertName(kind, name) {
 
 /** 实际条目必须是合法文件，或（资源包/光影包）文件夹 */
 function assertEntry(dir, kind, name) {
-  const safe = assertName(kind, name);
+  let safe = assertName(kind, name);
   const target = path.join(dir, safe);
   let st;
   try {
@@ -87,6 +93,7 @@ function assertEntry(dir, kind, name) {
   const info = infoOf(kind);
   if (st.isDirectory()) {
     if (!info.allowDirs) throw new Error('不是可管理的' + info.label + '文件');
+    safe = assertName(kind, name, true);
   } else if (!info.exts.test(safe)) {
     throw new Error('不是可管理的' + info.label + '文件');
   }
@@ -311,7 +318,7 @@ function list(gameDir, kind = 'mods') {
     try {
       const full = path.join(dir, name);
       stat = fs.statSync(full);
-      isDir = fs.statSync(full).isDirectory();
+      isDir = stat.isDirectory();
     } catch {
       continue;
     }

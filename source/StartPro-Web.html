@@ -3218,7 +3218,7 @@ body:has(.launch-power) .web-note{display:none}
       <div class="brand">
         <span class="brand-mark">SPL</span>
         <span class="brand-logo">StartPro</span>
-        <span class="brand-ver" id="brandVer">1.5.12</span><span class="web-tag">WEB</span>
+        <span class="brand-ver" id="brandVer">1.5.13</span><span class="web-tag">WEB</span>
       </div>
       <div class="vdtb" id="vdBar" hidden>
         <button class="vd-back" id="vdBack" title="返回">
@@ -3856,7 +3856,7 @@ window.Icons = (() => {
       const pretty = (name) => name.replace(/\.disabled$/i, '').replace(/\.(jar|zip)$/i, '');
       const seeds = {
         mods: (id) => (VERSIONS.find((v) => v.id === id)?.modsList || ['sodium-fabric-0.6.13+mc26.3.jar', 'iris-fabric-1.9.0+mc26.3.jar', 'lithium-fabric-0.15.2+mc26.3.jar', 'fabric-api-0.169.0+26.3.jar.disabled']),
-        resourcepacks: () => ['Star Moon 材质包.zip', 'Faithful 64x.zip.disabled'],
+        resourcepacks: () => ['Fresh Animations 1.9', 'Faithful 64x.zip.disabled'],
         shaderpacks: () => ['ComplementaryUnbound.zip', 'BSL_v10.zip']
       };
       const ensure = (id, kind) => {
@@ -3866,7 +3866,7 @@ window.Icons = (() => {
             name,
             base: name.replace(/\.disabled$/i, ''),
             enabled: !/\.disabled$/i.test(name),
-            isDir: false,
+            isDir: kind === 'resourcepacks' && !/\.zip(\.disabled)?$/i.test(name),
             size: 1024 * 1024 * (2 + i),
             mtime: Date.now(),
             id: kind === 'mods' ? 'mock-mod-' + i : '',

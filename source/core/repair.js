@@ -32,17 +32,38 @@ function clientJarTarget(versionId, gameDir) {
     if (!json.inheritsFrom) break;
     cur = json.inheritsFrom;
   }
-  // 先看链上任何一个版本目录里是否已经有 jar（Fabric/Forge 通常共用原版底座 jar）
-  for (const item of chain) {
-    const jar = path.join(item.dir, `${item.id}.jar`);
-    if (fs.existsSync(jar)) return { ok: true, path: jar };
-  }
-  // 没有 jar：取最底层原版（或最后一个带 client 下载信息的版本）作为补齐目标
+  // 沿继承链寻找客户端 jar 的官方清单（Fabric/Forge 子版本通常没有 downloads.client，需回溯到原版底座）
+  let expected = null;
   for (let i = chain.length - 1; i >= 0; i--) {
     const c = chain[i].json.downloads && chain[i].json.downloads.client;
-    if (c && c.url) return { ok: false, path: path.join(chain[i].dir, `${chain[i].id}.jar`), client: c };
+    if (c && (c.url || c.sha1 || c.size)) {
+      expected = { item: chain[i], client: c };
+      break;
+    }
   }
-  return { ok: false, path: '', client: null };
+  const existing = [];
+  for (const item of chain) {
+    const jar = path.join(item.dir, `${item.id}.jar`);
+    try {
+      const st = fs.statSync(jar);
+      if (st.isFile()) existing.push({ jar, size: st.size });
+    } catch {}
+  }
+  if (expected) {
+    const wantSize = Number(expected.client.size) || 0;
+    // 只有非空且大小与官方清单一致的 jar 才算完整；0 字节或截断的 jar 必须重新补全
+    const good = existing.find((e) => e.size > 0 && (!wantSize || e.size === wantSize));
+    if (good) return { ok: true, path: good.jar };
+    return {
+      ok: false,
+      path: path.join(expected.item.dir, `${expected.item.id}.jar`),
+      client: expected.client,
+    };
+  }
+  // 没有官方清单（自建/整合包版本）：只要求存在非空 jar
+  const good = existing.find((e) => e.size > 0);
+  if (good) return { ok: true, path: good.jar };
+  return { ok: false, path: existing.length ? existing[0].jar : '', client: null };
 }
 
 /**

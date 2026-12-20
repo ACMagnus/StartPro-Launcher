@@ -544,7 +544,7 @@
       const pretty = (name) => name.replace(/\.disabled$/i, '').replace(/\.(jar|zip)$/i, '');
       const seeds = {
         mods: (id) => (VERSIONS.find((v) => v.id === id)?.modsList || ['sodium-fabric-0.6.13+mc26.3.jar', 'iris-fabric-1.9.0+mc26.3.jar', 'lithium-fabric-0.15.2+mc26.3.jar', 'fabric-api-0.169.0+26.3.jar.disabled']),
-        resourcepacks: () => ['Star Moon 材质包.zip', 'Faithful 64x.zip.disabled'],
+        resourcepacks: () => ['Fresh Animations 1.9', 'Faithful 64x.zip.disabled'],
         shaderpacks: () => ['ComplementaryUnbound.zip', 'BSL_v10.zip']
       };
       const ensure = (id, kind) => {
@@ -554,7 +554,7 @@
             name,
             base: name.replace(/\.disabled$/i, ''),
             enabled: !/\.disabled$/i.test(name),
-            isDir: false,
+            isDir: kind === 'resourcepacks' && !/\.zip(\.disabled)?$/i.test(name),
             size: 1024 * 1024 * (2 + i),
             mtime: Date.now(),
             id: kind === 'mods' ? 'mock-mod-' + i : '',

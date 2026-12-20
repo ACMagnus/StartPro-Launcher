@@ -15,6 +15,8 @@ const { installVersion } = require('../core/install');
 const launch = require('../core/launch');
 const fabric = require('../core/fabric');
 const modrinth = require('../core/modrinth');
+const { pickBestJava } = require('../core/java');
+const { mergeVersionJson } = require('../core/version');
 
 const args = process.argv.slice(2);
 const versionId = args.find((a) => !a.startsWith('--')) || '1.21.4';
@@ -59,9 +61,24 @@ const log = (...a) => console.log(...a);
   const local = versions.listLocalVersions(gameDir);
   log(`[3/6] 本地版本扫描：${local.map((v) => `${v.id}(${v.loader || '原版'}, ${(v.size / 1048576).toFixed(1)}MB)`).join(', ') || '空'}`);
 
-  const jar = path.join(versions.versionDir(gameDir, versionId), `${versionId}.jar`);
-  const jarSize = fs.statSync(jar).size;
-  log(`      客户端 jar：${(jarSize / 1048576).toFixed(1)} MB ${jarSize > 1e7 ? '✓' : '✗ 异常'}`);
+  const jar = launch.resolveClientJar(versionId, gameDir) || path.join(versions.versionDir(gameDir, versionId), `${versionId}.jar`);
+  let jarSize = 0;
+  let jarCheck = '文件不存在';
+  let jarOk = false;
+  if (fs.existsSync(jar)) {
+    jarSize = fs.statSync(jar).size;
+    const expectedSha1 = ((mergeVersionJson(versionId, gameDir).downloads || {}).client || {}).sha1 || '';
+    if (expectedSha1) {
+      const actualSha1 = await net.sha1File(jar);
+      jarOk = actualSha1 === expectedSha1;
+      jarCheck = jarOk ? `SHA-1 与官方清单一致` : `SHA-1 不一致（清单 ${expectedSha1.slice(0, 12)}…，实际 ${actualSha1.slice(0, 12)}…）`;
+    } else {
+      // 自建/整合包版本没有官方下载清单时，只要求非空可读，不再用固定体积阈值误判旧版本小 jar
+      jarOk = jarSize > 0;
+      jarCheck = jarOk ? '非空（无官方 SHA-1 可比对）' : '空文件';
+    }
+  }
+  log(`      客户端 jar：${(jarSize / 1048576).toFixed(1)} MB ${jarOk ? '✓ ' + jarCheck : '✗ ' + jarCheck}`);
 
   // 4. 启动参数
   const acc = { name: 'Steve', type: 'offline' };
@@ -82,22 +99,27 @@ const log = (...a) => console.log(...a);
   const javas = await launch.detectJavaList([]);
   log(`[5/6] 检测到 Java ${javas.length} 个：${javas.map((j) => j.major).join(', ')}`);
   const need = built.requiresJava;
-  const fit = javas.find((j) => j.major === need) || javas.find((j) => j.major >= need);
-  log(`      ${need ? (fit ? `找到匹配 Java ${fit.major}：${fit.path}` : `缺少 Java ${need}`) : '版本未标注 Java 要求'}`);
+  const fit = need ? pickBestJava(javas, need) : null;
+  log(`      ${need ? (fit ? `找到兼容 Java ${fit.major}：${fit.path}` : `缺少兼容 Java ${need}（启动时会按设置自动安装）`) : '版本未标注 Java 要求'}`);
 
-  // 6. Fabric（基于已安装的原版）
+  // 6. Fabric（基于已安装的原版；旧版本不在 Fabric 支持列表时直接跳过，避免请求不受支持的 profile 长时间超时）
   try {
-    const loaders = await fabric.listLoaders();
-    const loader = loaders[0].version;
-    const r = await fabric.installFabric({
-      gameVersion: versionId,
-      loaderVersion: loader,
-      gameDir,
-      installBase: false,
-      onProgress: () => {},
-    });
-    const fabBuilt = launch.buildLaunch({ versionId: r.id, gameDir, isolation: true, account: acc });
-    log(`[6/6] Fabric 安装 OK：${r.id}，合并后 mainClass=${fabBuilt.mainClass}，classpath=${fabBuilt.classpath.length} 项`);
+    const supported = await fabric.listGameVersions();
+    if (!supported.some((v) => v.id === versionId)) {
+      log(`[6/6] 跳过 Fabric：${versionId} 不在 Fabric 官方支持版本列表中（1.14 以下旧版本本身不支持）`);
+    } else {
+      const loaders = await fabric.listLoaders();
+      const loader = loaders[0].version;
+      const r = await fabric.installFabric({
+        gameVersion: versionId,
+        loaderVersion: loader,
+        gameDir,
+        installBase: false,
+        onProgress: () => {},
+      });
+      const fabBuilt = launch.buildLaunch({ versionId: r.id, gameDir, isolation: true, account: acc });
+      log(`[6/6] Fabric 安装 OK：${r.id}，合并后 mainClass=${fabBuilt.mainClass}，classpath=${fabBuilt.classpath.length} 项`);
+    }
   } catch (e) {
     log(`[6/6] Fabric 安装失败：${e.message}`);
   }
