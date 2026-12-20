@@ -2,7 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 const { fetchJson } = require('./net');
-const { installVersion } = require('./install');
+const { installVersion, ensureLibraries } = require('./install');
 const { versionDir, listLocalVersions } = require('./version');
 
 const QUILT_META = 'https://meta.quiltmc.org/v3';
@@ -30,6 +30,11 @@ async function installQuilt(opts) {
   }
   onProgress({ phase: 'quilt', title: '获取 Quilt 安装配置', detail: loaderVersion, current: 0, total: 2 });
   const profile = await fetchJson(`${QUILT_META}/versions/loader/${encodeURIComponent(gameVersion)}/${encodeURIComponent(loaderVersion)}/profile/json`);
+  await ensureLibraries(profile.libraries, {
+    gameDir,
+    mirror,
+    onProgress: (done, total) => onProgress({ phase: 'quilt', title: '下载 Quilt 依赖库', detail: `${done}/${total}`, current: 0, total: 2 }),
+  });
   await fs.promises.mkdir(vdir, { recursive: true });
   await fs.promises.writeFile(
     path.join(vdir, `${versionName}.json`),

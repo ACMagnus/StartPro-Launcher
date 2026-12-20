@@ -1944,3 +1944,35 @@
   .sv-actions, .srv-actions { margin-left: auto; }
   .srv-status-wrap { flex-basis: 100%; order: 5; padding: 0; }
 }
+/* ==================== 下载：修改版 / 加载器向导 ==================== */
+.modded-card { padding: 12px 14px 11px; margin-bottom: 12px; }
+.modded-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 9px; }
+.modded-card .card-title .sub { margin-left: 6px; font-weight: 400; font-size: 11px; color: var(--text-3); }
+.modded-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 8px; }
+.modded-item { display: flex; align-items: center; gap: 9px; width: 100%; padding: 8px 10px; text-align: left; font: inherit; color: inherit; background: #fff; border: 1px solid var(--line); border-radius: 5px; cursor: pointer; transition: border-color 0.15s, background 0.15s, box-shadow 0.15s; }
+.modded-item:hover { background: #f6faff; border-color: var(--accent-border); box-shadow: 0 2px 8px rgba(46, 82, 126, 0.08); }
+.modded-item:focus-visible { outline: 2px solid var(--accent-border); outline-offset: 1px; }
+.modded-ico { flex: none; display: flex; }
+.modded-ico .block-icon, .lw-ico .block-icon { width: 32px; height: 32px; display: block; }
+.modded-item.mq-quilt .modded-ico .block-icon,
+.lw-ico.mq-quilt .block-icon { filter: hue-rotate(38deg) saturate(1.45) brightness(0.98); }
+.modded-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.modded-name { display: flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 700; color: var(--text); line-height: 1.35; }
+.modded-desc { font-size: 10.5px; line-height: 1.55; color: var(--text-3); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.modded-arrow { flex: none; display: flex; color: #a8bbd0; }
+.modded-arrow svg { width: 13px; height: 13px; }
+.modded-item:hover .modded-arrow { color: var(--accent); }
+
+.lw-tag { display: inline-flex; align-items: center; flex: none; padding: 0 5px; height: 16px; border-radius: 3px; font-size: 10px; font-weight: 500; font-style: normal; line-height: 1; background: #e9f6ee; color: #23824b; border: 1px solid #c3e6cf; }
+.lw-tag.warn { background: #eaf3ff; color: #1f64b6; border-color: #c5dbf5; }
+.lw-head { display: flex; align-items: center; gap: 10px; padding: 9px 11px; border: 1px solid #d7e6f6; background: #f4f9ff; border-radius: 6px; margin-bottom: 12px; }
+.lw-ico { flex: none; display: flex; }
+.lw-info { min-width: 0; }
+.lw-title { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 700; color: var(--text); }
+.lw-desc { margin-top: 2px; font-size: 11px; line-height: 1.6; color: var(--text-3); }
+.lw-msg { margin-top: 8px; font-size: 11px; line-height: 1.7; color: var(--text-3); word-break: break-word; }
+.lw-msg.err { color: var(--danger); }
+.lw-check { display: flex; align-items: center; gap: 7px; margin: 8px 0 2px; font-size: 12px; color: var(--text-2); cursor: pointer; user-select: none; }
+.lw-check input { width: 14px; height: 14px; margin: 0; accent-color: var(--accent); flex: none; }
+.lw-loading { display: flex; align-items: center; gap: 7px; padding: 9px 0 3px; font-size: 11.5px; color: var(--text-3); }
+.lw-loading .spinner { width: 13px; height: 13px; border-width: 2px; }

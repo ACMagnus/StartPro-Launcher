@@ -1,7 +1,7 @@
 {
-  "version": "1.2.6",
-  "notes": "百宝箱补齐：新增存档管理（备份为 zip、还原为新世界不覆盖原存档、导入存档 zip、移入回收站）、截图管理（本地缩略图、大图预览、文件位置与删除）、服务器列表（读写 servers.dat，Server List Ping 测速并显示延迟、版本、在线人数与 MOTD，支持增删改与 SRV 解析）；删除操作优先进系统回收站，不可用时退回游戏目录 .spl-trash。",
-  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.2.6/StartPro-Launcher-1.2.6.zip",
-  "sha256": "247d4f1f84b47b2bc69dd7b98e9a0ad4494e7d070609d30e61207ea27a22b625",
+  "version": "1.2.7",
+  "notes": "新增下载页「安装修改版」向导：Fabric / Forge / NeoForge / Quilt / OptiFine 一键安装可装 Mod 的 Minecraft，Fabric 默认附带 Fabric API，Fabric/Quilt 自动下载加载器依赖库；CurseForge 改为 PCL2 同款免 Key 镜像，热门搜索、Mod 下载、必需前置与整合包批量安装均无需填写 API Key；修复 BMCLAPI 跳转失效节点时依赖库下载 fetch failed，自动回退官方源。",
+  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.2.7/StartPro-Launcher-1.2.7.zip",
+  "sha256": "a641ee6da5639f6b5599036ab5f4f43eda08a9a827d7af013f42ffe88f1bb83f",
   "publishedAt": "2026-12-20"
 }

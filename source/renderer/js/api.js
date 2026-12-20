@@ -565,7 +565,7 @@
       install: async () => ({ ok: false, error: '网页版不能安装 Quilt，请在桌面版使用。' }),
     },
     curseforge: {
-      search: async () => ({ ok: false, error: '网页版不支持 CurseForge 搜索，请在桌面版配置 API Key。', hits: [] }),
+      search: async () => ({ ok: false, error: '网页预览不联网，桌面版免 Key 即可搜索 CurseForge。', hits: [] }),
       install: async () => ({ ok: false, error: '网页版不支持 CurseForge 下载' }),
       installPack: async () => ({ ok: false, error: '网页版不支持 CurseForge 整合包' }),
       installPackProject: async () => ({ ok: false, error: '网页版不支持 CurseForge 整合包' }),

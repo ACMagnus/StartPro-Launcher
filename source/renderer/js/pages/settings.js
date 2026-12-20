@@ -543,14 +543,14 @@
       <div class="card settings-card mt-12">
         <div class="card-title">CurseForge</div>
         <div class="field">
-          <label>API Key</label>
+          <label>官方 Key（可选）</label>
           <div class="control">
-            <input class="input" id="setCfKey" value="${PCL.esc(s.curseForgeApiKey || '')}" placeholder="CurseForge API Key" />
-            <button class="btn small" id="btnCfKey">获取 Key</button>
+            <input class="input" id="setCfKey" value="${PCL.esc(s.curseForgeApiKey || '')}" placeholder="留空即可，默认免 Key 直连" />
+            <button class="btn small" id="btnCfKey">申请 Key</button>
           </div>
         </div>
         <div class="tiny muted" style="line-height:1.8">
-          CurseForge 官方 API 需要个人 Key；填好后「下载 → Mod / 整合包」可切换到 CurseForge 源。Key 只保存在本机配置里。
+          不用填。和 PCL2 一样默认走免 Key 镜像，直接就能在「下载 → Mod / 整合包」搜索和下载 CurseForge 内容，并自动安装必需前置；只有想改用 CurseForge 官方 API 直连时才需要填自己的 Key（仅保存在本机）。
         </div>
       </div>
 
@@ -733,7 +733,7 @@
     });
     PCL.$('#setCfKey', root)?.addEventListener('change', (e) => {
       PCL.saveSettings({ curseForgeApiKey: e.target.value.trim() });
-      PCL.toast('CurseForge API Key 已保存', 'success', 1600);
+      PCL.toast('CurseForge 官方 Key 已保存', 'success', 1600);
     });
     PCL.$('#btnCfKey', root)?.addEventListener('click', () =>
       API.openExternal('https://console.curseforge.com/?#api-keys')

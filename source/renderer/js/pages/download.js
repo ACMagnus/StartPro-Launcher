@@ -13,6 +13,42 @@
     { id: 'shader', label: '光影包', icon: 'shader' },
   ];
 
+  /** PCL 风格：可装 Mod 的修改版加载器 */
+  const LOADER_QUICK = [
+    { id: '', label: '原版 Minecraft', block: 'grass', tag: '纯净原版', tagCls: '', desc: '纯净稳定；想装 Mod 时可在版本设置里补装加载器' },
+    { id: 'fabric', label: 'Fabric', block: 'fabric', tag: '可装 Mod', tagCls: '', desc: '轻量、更新快，高版本 Mod 首选；会自动附带 Fabric API' },
+    { id: 'forge', label: 'Forge', block: 'forge', tag: '可装 Mod', tagCls: '', desc: '老牌加载器，整合包与大型 Mod 的兼容性最全' },
+    { id: 'neo', label: 'NeoForge', block: 'neoforge', tag: '可装 Mod', tagCls: '', desc: '新一代 Forge 分支，新版本大型 Mod 常用' },
+    { id: 'quilt', label: 'Quilt', block: 'fabric', tag: '可装 Mod', tagCls: '', cls: 'mq-quilt', desc: 'Fabric 社区分支，兼容大多数 Fabric Mod' },
+    { id: 'optifine', label: 'OptiFine', block: 'optifine', tag: '光影优化', tagCls: 'warn', desc: '高清材质与光影优化，也可以作为 Forge 的光影前置' },
+  ];
+
+  const lwErr = (e) =>
+    String((e && e.message) || e || '操作失败')
+      .replace(/^Error invoking remote method '[^']+':\s*/i, '')
+      .replace(/^Error:\s*/i, '')
+      .trim() || '操作失败';
+
+  function moddedCardHtml() {
+    const items = LOADER_QUICK.map(
+      (l) => `<button type="button" class="modded-item ${l.cls || ''}" data-loader-quick="${l.id}">
+        <span class="modded-ico">${PCL.blockIcon(l.block)}</span>
+        <span class="modded-main">
+          <span class="modded-name">${PCL.esc(l.label)}<em class="lw-tag ${l.tagCls || ''}">${PCL.esc(l.tag)}</em></span>
+          <span class="modded-desc">${PCL.esc(l.desc)}</span>
+        </span>
+        <span class="modded-arrow">${Icons.chevron}</span>
+      </button>`
+    ).join('');
+    return `<div class="card modded-card">
+      <div class="modded-head">
+        <div class="card-title" style="margin:0">安装修改版 <span class="sub">可装 Mod 的 Minecraft</span></div>
+      </div>
+      <div class="modded-grid">${items}</div>
+      <div class="tiny muted mt-8">点加载器先选 Minecraft 版本，再选加载器版本。安装会新建独立版本，原版和已有版本都会保留。</div>
+    </div>`;
+  }
+
   /** 从版本名反推 Modrinth 加载器过滤器 */
   function loaderOf(versionId) {
     const s = String(versionId || '');
@@ -199,6 +235,7 @@
     };
 
     return `
+    ${moddedCardHtml()}
     <div class="card latest-card">
       <div class="card-title">最新版本</div>
       ${latestRow(latestRelease, 'release')}
@@ -237,6 +274,10 @@
         })
         .catch(() => {});
     }
+
+    PCL.$$('[data-loader-quick]', root).forEach((el) =>
+      el.addEventListener('click', () => openLoaderWizard(state, el.dataset.loaderQuick || ''))
+    );
 
     PCL.$$('[data-gv]', root).forEach((el) =>
       el.addEventListener('click', () => openInstallModal(state, el.dataset.gv))
@@ -405,6 +446,374 @@
     });
   }
 
+/** PCL 风格加载器向导：先选游戏版本，再选加载器版本 */
+  function openLoaderWizard(state, loaderId) {
+    const pd = state.pageData;
+    const exists = LOADER_QUICK.some((l) => l.id === loaderId);
+    const loader = exists ? loaderId : '';
+    const meta = LOADER_QUICK.find((l) => l.id === loader) || LOADER_QUICK[0];
+    const releases = (pd.gameVersions || []).filter((v) => v.type === 'release');
+    const allIds = releases.map((v) => v.id);
+    if (!allIds.length) return PCL.toast('版本清单还没有加载好，请稍后再试', 'error');
+
+    PCL.modal({
+      title: `安装 ${meta.label}`,
+      width: 540,
+      body: `
+        <div class="lw-head">
+          <span class="lw-ico ${meta.cls || ''}">${PCL.blockIcon(meta.block)}</span>
+          <div class="lw-info">
+            <div class="lw-title">${PCL.esc(meta.label)}<em class="lw-tag ${meta.tagCls || ''}">${PCL.esc(meta.tag)}</em></div>
+            <div class="lw-desc">${PCL.esc(meta.desc)}</div>
+          </div>
+        </div>
+        <div class="set-row"><label>游戏版本</label><select class="select" id="lwGame"></select></div>
+        <div id="lwBox"></div>
+        <div class="set-row"><label>安装后名称</label><input class="input" id="lwName" value="${PCL.esc(allIds[0])}" /></div>
+        <div class="lw-msg" id="lwMsg"></div>`,
+      footer: '<button class="btn" data-close>取消</button><button class="btn primary" id="lwInstall" disabled>开始安装</button>',
+      onMount: (wrap, close) => {
+        const gameSel = PCL.$('#lwGame', wrap);
+        const box = PCL.$('#lwBox', wrap);
+        const nameInput = PCL.$('#lwName', wrap);
+        const msg = PCL.$('#lwMsg', wrap);
+        const installBtn = PCL.$('#lwInstall', wrap);
+        let reqSeq = 0;
+        let loaderVersion = '';
+        let fabricApiBox = null;
+        let busy = false;
+
+        const setMsg = (text, cls = '') => {
+          msg.className = 'lw-msg' + (cls ? ' ' + cls : '');
+          msg.textContent = text || '';
+        };
+        const loadingHtml = (text) =>
+          `<div class="lw-loading"><span class="spinner sm"></span><span>${PCL.esc(text)}</span></div>`;
+        const setGames = (ids, selected) => {
+          const list = ids && ids.length ? ids : allIds;
+          gameSel.innerHTML = list
+            .map((id) => `<option value="${PCL.esc(id)}">${PCL.esc(id)}${id === allIds[0] ? '（最新正式版）' : ''}</option>`)
+            .join('');
+          if (selected && list.includes(selected)) gameSel.value = selected;
+        };
+        const loaderNameFor = (gv, ver) => {
+          if (loader === 'fabric') return `${gv}-Fabric ${ver}`.trim();
+          if (loader === 'quilt') return `${gv}-Quilt ${ver}`.trim();
+          if (loader === 'forge') return `${gv}-Forge ${ver}`.trim();
+          if (loader === 'neo') return `${gv}-NeoForge ${ver}`.trim();
+          if (loader === 'optifine') return `${gv}-OptiFine ${ver}`.trim();
+          return gv;
+        };
+        const renderVerSelect = (label, list, recommendedIdx = 0, extraHtml = '') => {
+          const opts = list
+            .map((x) => `<option value="${PCL.esc(x.value)}">${PCL.esc(x.label)}</option>`)
+            .join('');
+          box.innerHTML = `<div class="set-row"><label>${PCL.esc(label)}</label><select class="select" id="lwVer">${opts}</select></div>${extraHtml}`;
+          const verSel = PCL.$('#lwVer', wrap);
+          if (recommendedIdx > 0 && recommendedIdx < list.length) verSel.value = list[recommendedIdx].value;
+          const gv = gameSel.value;
+          const sync = () => {
+            loaderVersion = verSel.value;
+            nameInput.value = loaderNameFor(gv, verSel.value);
+          };
+          verSel.addEventListener('change', sync);
+          sync();
+          fabricApiBox = PCL.$('#lwFabApi', wrap);
+          installBtn.disabled = false;
+        };
+        const fail = (text) => {
+          reqSeq++;
+          box.innerHTML = '';
+          setMsg(text, 'err');
+          installBtn.disabled = true;
+        };
+
+        /* ---- Fabric ---- */
+        async function loadFabricFor(gv) {
+          const seq = ++reqSeq;
+          installBtn.disabled = true;
+          box.innerHTML = loadingHtml('正在读取 Fabric 版本…');
+          setMsg('');
+          try {
+            if (!pd.fabricLoaders) await loadFabric(state);
+            if (seq !== reqSeq) return;
+            const list = (pd.fabricLoaders || []).map((l) => ({
+              value: l.version,
+              label: `${l.version}${l.stable ? '（推荐）' : ''}`,
+            }));
+            if (!list.length) throw new Error('没有读取到 Fabric 版本');
+            const stableIdx = Math.max(0, (pd.fabricLoaders || []).findIndex((l) => l.stable));
+            renderVerSelect(
+              'Fabric 版本',
+              list,
+              stableIdx,
+              '<label class="lw-check"><input type="checkbox" id="lwFabApi" checked><span>同时安装 Fabric API（大多数 Fabric Mod 的前置）</span></label>'
+            );
+            setMsg('安装会自动下载原版底座与 Fabric，写入独立版本，不改动原版。');
+          } catch (e) {
+            if (seq !== reqSeq) return;
+            fail('Fabric 版本读取失败：' + lwErr(e));
+          }
+        }
+        async function initFabric() {
+          setGames(allIds, allIds[0]);
+          const seq = ++reqSeq;
+          setMsg('正在读取 Fabric 支持的版本…');
+          try {
+            if (!pd.fabricGameIds) {
+              const games = await API.fabric.games();
+              pd.fabricGameIds = new Set((games || []).map((g) => g.id));
+            }
+            if (seq !== reqSeq) return;
+            const supported = allIds.filter((id) => pd.fabricGameIds.has(id));
+            if (supported.length) setGames(supported, supported[0]);
+          } catch (e) {
+            /* 保留全部正式版 */
+          }
+          if (seq !== reqSeq) return;
+          await loadFabricFor(gameSel.value);
+        }
+
+        /* ---- Forge / NeoForge ---- */
+        async function fetchForgeLike(gv) {
+          if (loader === 'forge') {
+            if (!pd.lwForgeCache) pd.lwForgeCache = {};
+            if (pd.lwForgeCache[gv]) return pd.lwForgeCache[gv];
+            const r = await API.forge.versions(gv);
+            if (r && r.error) throw new Error(r.error);
+            const list = Array.isArray(r) ? r : [];
+            if (list.length) pd.lwForgeCache[gv] = list;
+            return list;
+          }
+          if (!pd.lwNeoCache) pd.lwNeoCache = {};
+          if (pd.lwNeoCache[gv]) return pd.lwNeoCache[gv];
+          const r = await API.forge.neoVersions(gv);
+          if (r && r.error) throw new Error(r.error);
+          const list = Array.isArray(r) ? r : [];
+          if (list.length) pd.lwNeoCache[gv] = list;
+          return list;
+        }
+        function renderForgeLike(gv, list) {
+          const items = list.map((x) => ({
+            value: x.version,
+            label: `${x.version}${x.recommended ? '（推荐）' : x.latest ? '（最新）' : ''}`,
+          }));
+          const idx = Math.max(0, list.findIndex((x) => x.recommended || x.latest));
+          renderVerSelect(`${meta.label} 版本`, items, idx);
+          setMsg(`安装会自动补齐 ${meta.label} 依赖库并生成独立版本，原版和已有版本都会保留。`);
+        }
+        async function loadForgeLikeFor(gv) {
+          const seq = ++reqSeq;
+          installBtn.disabled = true;
+          box.innerHTML = loadingHtml(`正在读取 ${meta.label} ${gv} 版本…`);
+          setMsg('');
+          try {
+            const list = await fetchForgeLike(gv);
+            if (seq !== reqSeq) return;
+            if (!list.length) throw new Error(`${gv} 暂时没有可用的 ${meta.label} 版本`);
+            renderForgeLike(gv, list);
+          } catch (e) {
+            if (seq !== reqSeq) return;
+            fail(`${gv} 的 ${meta.label} 版本读取失败：${lwErr(e)}。可以在上方换一个游戏版本再试。`);
+          }
+        }
+        async function initForgeLike() {
+          setGames(allIds, allIds[0]);
+          const seq = ++reqSeq;
+          // NeoForge 通常比最新正式版慢 1~2 个版本，从较新的版本开始自动找第一个能装的
+          let order = allIds.slice();
+          if (loader === 'neo' && allIds.length > 4) {
+            order = [...allIds.slice(2, 5), ...allIds.slice(0, 2), ...allIds.slice(5)];
+          }
+          let lastErr = '';
+          for (const gv of order.slice(0, loader === 'neo' ? 6 : 4)) {
+            if (seq !== reqSeq) return;
+            setMsg(`正在查找可用的 ${meta.label} 版本（${gv}）…`);
+            try {
+              const list = await fetchForgeLike(gv);
+              if (!list.length) {
+                lastErr = `${gv} 没有可用版本`;
+                continue;
+              }
+              if (seq !== reqSeq) return;
+              setGames(allIds, gv);
+              renderForgeLike(gv, list);
+              return;
+            } catch (e) {
+              lastErr = lwErr(e);
+            }
+          }
+          if (seq !== reqSeq) return;
+          fail(`没有找到可用的 ${meta.label}：${lastErr || '最近几个版本都没有构建'}。可以在上方换一个游戏版本再试。`);
+        }
+
+        /* ---- Quilt ---- */
+        async function loadQuiltFor(gv) {
+          const seq = ++reqSeq;
+          installBtn.disabled = true;
+          box.innerHTML = loadingHtml(`正在读取 Quilt ${gv} 版本…`);
+          setMsg('');
+          try {
+            const r = await API.quilt.list(gv);
+            if (seq !== reqSeq) return;
+            if (r && r.error) throw new Error(r.error);
+            const vers = (r && r.versions) || [];
+            if (!vers.length) throw new Error(`${gv} 暂时没有可用的 Quilt 版本`);
+            const list = vers.map((l) => ({
+              value: l.version,
+              label: `${l.version}${l.stable ? '（推荐）' : ''}`,
+            }));
+            const stableIdx = Math.max(0, vers.findIndex((l) => l.stable));
+            renderVerSelect('Quilt 版本', list, stableIdx);
+            setMsg('Quilt 与大多数 Fabric Mod 兼容；安装会新建独立版本，不改动原版。');
+          } catch (e) {
+            if (seq !== reqSeq) return;
+            fail(`${gv} 的 Quilt 版本读取失败：${lwErr(e)}。可以在上方换一个游戏版本再试。`);
+          }
+        }
+        async function initQuilt() {
+          setGames(allIds, allIds[0]);
+          const seq = ++reqSeq;
+          for (const gv of allIds.slice(0, 4)) {
+            if (seq !== reqSeq) return;
+            box.innerHTML = loadingHtml(`正在查找可用的 Quilt 版本（${gv}）…`);
+            setMsg('');
+            try {
+              const r = await API.quilt.list(gv);
+              if (seq !== reqSeq) return;
+              if (r && r.error) throw new Error(r.error);
+              const vers = (r && r.versions) || [];
+              if (!vers.length) continue;
+              setGames(allIds, gv);
+              const list = vers.map((l) => ({
+                value: l.version,
+                label: `${l.version}${l.stable ? '（推荐）' : ''}`,
+              }));
+              const stableIdx = Math.max(0, vers.findIndex((l) => l.stable));
+              renderVerSelect('Quilt 版本', list, stableIdx);
+              setMsg('Quilt 与大多数 Fabric Mod 兼容；安装会新建独立版本，不改动原版。');
+              return;
+            } catch (e) {
+              /* 试下一个 */
+            }
+          }
+          if (seq !== reqSeq) return;
+          fail('没有找到可用的 Quilt 版本。可以在上方换一个游戏版本再试。');
+        }
+
+        /* ---- OptiFine ---- */
+        function renderOptifineFor(gv) {
+          const all = pd.lwOptiAll || [];
+          const editions = [...new Set(all.filter((x) => x.mcVersion === gv).map((x) => x.edition))];
+          if (!editions.length) {
+            fail(`${gv} 暂时没有可用的 OptiFine 版本。`);
+            return;
+          }
+          const list = editions.map((e) => ({ value: e, label: e }));
+          renderVerSelect('OptiFine 版本', list, 0);
+          setMsg('OptiFine 会调用官方安装器生成独立版本，需要 Java 8 或更高版本。');
+        }
+        async function initOptifine() {
+          const seq = ++reqSeq;
+          box.innerHTML = loadingHtml('正在读取 OptiFine 版本列表…');
+          setMsg('');
+          try {
+            const r = await API.optifine.list('');
+            if (seq !== reqSeq) return;
+            if (r && r.error) throw new Error(r.error);
+            const entries = (r && r.versions) || [];
+            if (!entries.length) throw new Error('没有读取到 OptiFine 版本');
+            pd.lwOptiAll = entries;
+            const supported = allIds.filter((id) => entries.some((x) => x.mcVersion === id));
+            if (!supported.length) throw new Error('没有和当前正式版匹配的 OptiFine 版本');
+            setGames(supported, supported[0]);
+            renderOptifineFor(gameSel.value);
+          } catch (e) {
+            if (seq !== reqSeq) return;
+            fail('OptiFine 版本读取失败：' + lwErr(e));
+          }
+        }
+
+        /* ---- 原版 ---- */
+        function initVanilla() {
+          setGames(allIds, allIds[0]);
+          box.innerHTML = '<div class="lw-loading" style="padding:6px 0 2px"><span>将安装纯净原版 Minecraft，不附带加载器。</span></div>';
+          nameInput.value = gameSel.value;
+          setMsg(`该版本需要 Java ${javaNeeded(pd, gameSel.value)}；缺少时会在启动前自动下载。`);
+          installBtn.disabled = false;
+        }
+
+        gameSel.addEventListener('change', () => {
+          const gv = gameSel.value;
+          if (loader === 'fabric') loadFabricFor(gv);
+          else if (loader === 'forge' || loader === 'neo') loadForgeLikeFor(gv);
+          else if (loader === 'quilt') loadQuiltFor(gv);
+          else if (loader === 'optifine') {
+            reqSeq++;
+            renderOptifineFor(gv);
+          } else {
+            nameInput.value = gv;
+            setMsg(`该版本需要 Java ${javaNeeded(pd, gv)}；缺少时会在启动前自动下载。`);
+          }
+        });
+
+        if (loader === 'fabric') initFabric();
+        else if (loader === 'forge' || loader === 'neo') initForgeLike();
+        else if (loader === 'quilt') initQuilt();
+        else if (loader === 'optifine') initOptifine();
+        else initVanilla();
+
+        installBtn.addEventListener('click', async () => {
+          if (busy) return;
+          const gv = gameSel.value;
+          if (!gv) return;
+          const name = nameInput.value.trim();
+          busy = true;
+          installBtn.disabled = true;
+          installBtn.textContent = '安装中…';
+          try {
+            let r;
+            if (loader === 'fabric') {
+              if (!loaderVersion) throw new Error('请先选择 Fabric 版本');
+              r = await API.install.fabric({
+                gameVersion: gv,
+                loaderVersion,
+                installBase: true,
+                name,
+                withFabricApi: !fabricApiBox || fabricApiBox.checked,
+              });
+            } else if (loader === 'quilt') {
+              if (!loaderVersion) throw new Error('请先选择 Quilt 版本');
+              r = await API.quilt.install({ gameVersion: gv, loaderVersion, installBase: true, name });
+            } else if (loader === 'optifine') {
+              if (!loaderVersion) throw new Error('请先选择 OptiFine 版本');
+              r = await API.optifine.install({ mcVersion: gv, edition: loaderVersion, name });
+            } else if (loader === 'forge') {
+              if (!loaderVersion) throw new Error('请先选择 Forge 版本');
+              r = await API.forge.install({ mcVersion: gv, forgeVersion: loaderVersion, kind: 'forge', name });
+            } else if (loader === 'neo') {
+              if (!loaderVersion) throw new Error('请先选择 NeoForge 版本');
+              r = await API.forge.install({ mcVersion: gv, neoVersion: loaderVersion, kind: 'neoforge', name });
+            } else {
+              r = await API.install.version(gv, name);
+            }
+            if (r && r.ok === false) throw new Error(r.error || '安装失败');
+            await afterInstall(state, r);
+            close();
+          } catch (e) {
+            busy = false;
+            installBtn.disabled = false;
+            installBtn.textContent = '开始安装';
+            const text = lwErr(e);
+            setMsg(text, 'err');
+            PCL.toast(text, 'error', 5000);
+          }
+          PCL.render();
+        });
+      },
+    });
+  }
+
   async function afterInstall(state, r) {
     if (!r) return;
     if (r.ok === false) {
@@ -510,7 +919,6 @@
     const source = tab === 'mod' ? (pd.modSource || 'modrinth') : 'modrinth';
     const loading = !!pd[key + 'Loading'];
     const isHot = !query;
-    const curseKeyless = source === 'curseforge' && !String((state.settings && state.settings.curseForgeApiKey) || '').trim();
 
     const cards = res && res.hits
       ? res.hits
@@ -547,7 +955,7 @@
         }</button></div>`
       : '';
     const errorBody = err
-      ? `<div class="empty">${curseKeyless && isHot ? 'CurseForge 免 Key 只能按项目名或链接精确搜索，不能浏览热门。' : `搜索失败：${PCL.esc(String(err).replace(/^Error invoking remote method .*?: /, ''))}`}<div style="margin-top:10px;display:flex;gap:8px;justify-content:center;flex-wrap:wrap">${curseKeyless && isHot ? '<button class="btn small primary" data-cfsrc="modrinth">查看 Modrinth 热门</button>' : ''}<button class="btn small" data-retry>重试</button></div></div>`
+      ? `<div class="empty">搜索失败：${PCL.esc(String(err).replace(/^Error invoking remote method .*?: /, ''))}<div style="margin-top:10px;display:flex;gap:8px;justify-content:center;flex-wrap:wrap"><button class="btn small" data-retry>重试</button></div></div>`
       : loading
         ? `<div class="empty">正在加载${isHot ? '热门推荐' : '搜索结果'}…</div>`
         : res
@@ -563,7 +971,7 @@
           <span class="tiny muted">内容源</span>
           <button class="btn small ${source === 'modrinth' ? 'primary' : 'outline'}" data-cfsrc="modrinth">Modrinth</button>
           <button class="btn small ${source === 'curseforge' ? 'primary' : 'outline'}" data-cfsrc="curseforge">CurseForge</button>
-          ${source === 'curseforge' ? `<span class="tiny muted">官方 Key 可选 · 免 Key 时支持精确项目名/链接</span>` : ''}
+          ${source === 'curseforge' ? `<span class="tiny muted">免 Key 直连 · PCL 同款镜像，热门和搜索都能用</span>` : ''}
         </div>`
       : '';
     return `
@@ -579,7 +987,7 @@
       <button class="btn primary" id="btnSearch">${Icons.search}${isHot ? '刷新热门' : '搜索'}</button>
     </div>
     <div class="tiny muted" style="margin-bottom:10px">
-      数据来源 ${source === 'curseforge' ? (pd.modSearchKeyless ? 'CurseForge 公开元数据 + ForgeCDN' : 'CurseForge 官方 API') : 'Modrinth 开放 API'} · ${isHot ? '热门推荐，按下载量排序' : '关键词搜索'} · 当前版本：<b style="color:var(--text-2)">${PCL.esc(state.settings.version || '未选择')}</b>
+      数据来源 ${source === 'curseforge' ? 'CurseForge 免 Key 镜像（PCL 同款）' : 'Modrinth 开放 API'} · ${isHot ? '热门推荐，按下载量排序' : '关键词搜索'} · 当前版本：<b style="color:var(--text-2)">${PCL.esc(state.settings.version || '未选择')}</b>
     </div>
     <div class="card" style="padding:${res && res.hits && res.hits.length ? '12px' : '0'};${res && res.hits && res.hits.length ? '' : 'background:transparent;border-color:transparent;box-shadow:none'}">${body}</div>`;
   }
@@ -591,13 +999,6 @@
     const key = meta.key;
     if (String(pd[meta.queryKey] || '').trim() || pd[key] || pd[key + 'Loading']) return;
     const source = tab === 'mod' ? (pd.modSource || 'modrinth') : 'modrinth';
-    const hasCfKey = !!(state.settings && state.settings.curseForgeApiKey && String(state.settings.curseForgeApiKey).trim());
-    if (source === 'curseforge' && !hasCfKey) {
-      pd[key] = null;
-      pd[key + 'Error'] = 'CurseForge 免 Key 不能浏览热门，只支持精确项目名或链接搜索。';
-      PCL.render();
-      return;
-    }
     const token = (pd[key + 'Token'] || 0) + 1;
     pd[key + 'Token'] = token;
     pd[key + 'Loading'] = true;
@@ -638,7 +1039,6 @@
     const meta = CONTENT_META[tab] || CONTENT_META.mod;
     const input = PCL.$('#searchInput', root);
     const source = () => (tab === 'mod' ? (pd.modSource || 'modrinth') : 'modrinth');
-    const hasCfKey = () => !!(state.settings && state.settings.curseForgeApiKey && String(state.settings.curseForgeApiKey).trim());
 
     const doSearch = async () => {
       const q = input.value.trim();
@@ -656,7 +1056,6 @@
         const gameVersion = gameVersionOfCurrent(state);
         const loader = loaderOfCurrent(state);
         if (source() === 'curseforge') {
-          if (!q && !hasCfKey()) throw new Error('CurseForge 免 Key 不能浏览热门，请输入精确项目名或项目链接');
           const r = await API.curseforge.search({ query: q, kind: 'mod', gameVersion, loader });
           if (r && r.ok === false) throw new Error(r.error || 'CurseForge 搜索失败');
           if (pd[meta.key + 'Token'] !== token) return;
@@ -698,7 +1097,7 @@
         pd.modSearch = null;
         pd.modSearchLoading = false;
         pd.modSearchError = '';
-        pd.modSearchAuto = !!String(pd[meta.queryKey] || '').trim() && (el.dataset.cfsrc !== 'curseforge' || hasCfKey());
+        pd.modSearchAuto = !!String(pd[meta.queryKey] || '').trim();
         PCL.render();
       })
     );
@@ -790,8 +1189,6 @@
     const query = String(pd.packQuery || '').trim();
     const loading = !!pd.packLoading;
     const isHot = !query;
-    const hasCfKey = !!(state.settings && state.settings.curseForgeApiKey && String(state.settings.curseForgeApiKey).trim());
-    const curseKeyless = source === 'curseforge' && !hasCfKey;
     const cards =
       res && res.hits
         ? res.hits
@@ -812,7 +1209,7 @@
         : '';
 
     const errorBody = pd.packError
-      ? `<div class="empty" style="color:var(--danger)">${curseKeyless && isHot ? 'CurseForge 免 Key 不能浏览热门整合包，请输入精确项目名或项目链接。' : `搜索失败：${PCL.esc(pd.packError)}`}<div style="margin-top:10px;display:flex;gap:8px;justify-content:center;flex-wrap:wrap">${curseKeyless && isHot ? '<button class="btn small primary" data-pksrc="modrinth">查看 Modrinth 热门</button>' : ''}<button class="btn small" data-retry>重试</button></div></div>`
+      ? `<div class="empty" style="color:var(--danger)">搜索失败：${PCL.esc(pd.packError)}<div style="margin-top:10px;display:flex;gap:8px;justify-content:center;flex-wrap:wrap"><button class="btn small" data-retry>重试</button></div></div>`
       : loading
         ? `<div class="empty">正在加载${isHot ? '热门整合包' : '搜索结果'}…</div>`
         : res
@@ -833,7 +1230,7 @@
       <span class="tiny muted">内容源</span>
       <button class="btn small ${source === 'modrinth' ? 'primary' : 'outline'}" data-pksrc="modrinth">Modrinth</button>
       <button class="btn small ${source === 'curseforge' ? 'primary' : 'outline'}" data-pksrc="curseforge">CurseForge</button>
-      ${source === 'curseforge' ? `<span class="tiny muted">官方 Key 可选 · 免 Key 时输入精确项目名/链接</span>` : ''}
+      ${source === 'curseforge' ? `<span class="tiny muted">免 Key 直连 · PCL 同款镜像，热门和搜索都能用</span>` : ''}
     </div>
     <div class="pack-banner">
       <div class="mt-icon" style="width:40px;height:40px;border-radius:8px;display:grid;place-items:center;background:var(--accent-soft);color:var(--accent)">${Icons.package}</div>
@@ -853,13 +1250,6 @@
     const pd = state.pageData;
     if (String(pd.packQuery || '').trim() || pd.packSearch || pd.packLoading) return;
     const source = pd.packSource || 'modrinth';
-    const hasCfKey = !!(state.settings && state.settings.curseForgeApiKey && String(state.settings.curseForgeApiKey).trim());
-    if (source === 'curseforge' && !hasCfKey) {
-      pd.packSearch = null;
-      pd.packError = 'CurseForge 免 Key 不能浏览热门整合包，只支持精确项目名或链接搜索。';
-      PCL.render();
-      return;
-    }
     const token = (pd.packToken || 0) + 1;
     pd.packToken = token;
     pd.packLoading = true;
@@ -890,7 +1280,6 @@
   function mountPack(root, state) {
     const pd = state.pageData;
     const source = () => (pd.packSource || 'modrinth');
-    const hasCfKey = () => !!(state.settings && state.settings.curseForgeApiKey && String(state.settings.curseForgeApiKey).trim());
     const input = PCL.$('#packInput', root);
     const search = async () => {
       const q = input.value.trim();
@@ -906,7 +1295,6 @@
       pd.packLoading = true;
       try {
         if (source() === 'curseforge') {
-          if (!q && !hasCfKey()) throw new Error('CurseForge 免 Key 不能浏览热门整合包，请输入精确项目名或项目链接');
           const r = await API.curseforge.search({ query: q, kind: 'modpack', gameVersion: gameVersionOfCurrent(state), loader: loaderOfCurrent(state) });
           if (r && r.ok === false) throw new Error(r.error || 'CurseForge 搜索失败');
           if (pd.packToken !== token) return;
@@ -937,7 +1325,7 @@
         pd.packSearch = null;
         pd.packLoading = false;
         pd.packError = '';
-        pd.packAuto = !!String(pd.packQuery || '').trim() && (el.dataset.pksrc !== 'curseforge' || hasCfKey());
+        pd.packAuto = !!String(pd.packQuery || '').trim();
         PCL.render();
       })
     );

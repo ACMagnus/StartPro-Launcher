@@ -7,7 +7,7 @@ const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
 const { fetchJson } = require('./net');
-const { installVersion } = require('./install');
+const { installVersion, ensureLibraries } = require('./install');
 const { listLocalVersions, versionDir } = require('./version');
 
 const FABRIC_META = 'https://meta.fabricmc.net/v2';
@@ -58,6 +58,12 @@ async function installFabric(opts) {
     throw new Error(`版本「${versionName}」已存在，请先删除或换一个名称`);
   }
   const profile = await fabricJson(`/versions/loader/${encodeURIComponent(gameVersion)}/${encodeURIComponent(loaderVersion)}/profile/json`);
+  onProgress({ phase: 'fabric', title: '下载 Fabric 依赖库', detail: `0/${(profile.libraries || []).length}`, current: 0, total: 2 });
+  await ensureLibraries(profile.libraries, {
+    gameDir,
+    mirror,
+    onProgress: (done, total) => onProgress({ phase: 'fabric', title: '下载 Fabric 依赖库', detail: `${done}/${total}`, current: 0, total: 2 }),
+  });
 
   const vdir = versionDir(gameDir, versionName);
   await fsp.mkdir(vdir, { recursive: true });

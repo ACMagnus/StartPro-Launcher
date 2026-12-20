@@ -1,41 +1,83 @@
 'use strict';
 /**
- * CurseForge 支持：官方 API 需要用户在设置里填自己的 API Key。
- * 搜索 / 单文件安装 / 必需前置 / 整合包 zip 安装都在本地完成。
+ * CurseForge 支持：和 PCL2 一样开箱即用，不需要用户填 API Key。
+ * 默认走 PCL 同款 CurseForge 免 Key 镜像（mod.mcimirror.top），
+ * 标准 API 调用、搜索、前置依赖、整合包文件列表全部可用；
+ * 设置里填了自己的官方 Key 时优先走 CurseForge 官方 API，失败自动回退镜像。
  */
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const AdmZip = require('adm-zip');
-const { fetchJson, downloadFile, pool } = require('./net');
+const { downloadFile, pool } = require('./net');
 const { installVersion } = require('./install');
 const { installFabric } = require('./fabric');
 const { installForge, installNeoForge } = require('./forge');
 const { installQuilt } = require('./quilt');
 const { versionDir } = require('./version');
 
-const API = 'https://api.curseforge.com/v1';
+const OFFICIAL_API = 'https://api.curseforge.com/v1';
+const MIRROR_API = 'https://mod.mcimirror.top/curseforge/v1';
 const GAME_ID = 432;
 const CLASS_ID = { mod: 6, modpack: 4471, resourcepack: 12 };
 const LOADER_ID = { forge: 1, fabric: 4, quilt: 5, neoforge: 6 };
+const UA = 'StartPro/1.2.7';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-function requireKey(key) {
-  if (!key || !String(key).trim()) throw new Error('未配置 CurseForge API Key，请到「设置 → 启动器 → CurseForge」填写');
-  return String(key).trim();
+function normalizeKey(key) {
+  return key && String(key).trim() ? String(key).trim() : '';
 }
 
-async function cfJson(apiPath, key, params = {}) {
-  const url = new URL(API + apiPath);
-  for (const [k, v] of Object.entries(params)) if (v != null && v !== '') url.searchParams.set(k, String(v));
-  const res = await fetch(url, {
-    headers: { 'x-api-key': requireKey(key), Accept: 'application/json', 'User-Agent': 'StartPro/1.2.6' },
-    signal: AbortSignal.timeout(20000),
-  });
+async function cfRequest(base, apiPath, key, params, timeout) {
+  const url = new URL(base + apiPath);
+  for (const [k, v] of Object.entries(params || {})) if (v != null && v !== '') url.searchParams.set(k, String(v));
+  const headers = { Accept: 'application/json', 'User-Agent': UA };
+  if (key) headers['x-api-key'] = key;
+  const res = await fetch(url, { headers, signal: AbortSignal.timeout(timeout) });
+  const text = await res.text();
   if (!res.ok) {
-    if (res.status === 403) throw new Error('CurseForge API Key 无效或没有权限');
-    throw new Error(`CurseForge 请求失败：HTTP ${res.status}`);
+    const err = new Error(`HTTP ${res.status}`);
+    err.status = res.status;
+    throw err;
   }
-  return res.json();
+  try {
+    return JSON.parse(text);
+  } catch (e) {
+    throw new Error(`返回数据解析失败：${e.message}`);
+  }
+}
+
+/**
+ * 统一 API 请求：有自备 Key 时先走官方，否则/失败时走免 Key 镜像。
+ * 镜像是公益反向代理，偶发 502/503，做几次退避重试，和 PCL 的重试加载器一致。
+ */
+async function cfJson(apiPath, key, params = {}) {
+  const k = normalizeKey(key);
+  const bases = k ? [OFFICIAL_API, MIRROR_API] : [MIRROR_API];
+  let lastErr;
+  for (const base of bases) {
+    const attempts = base === MIRROR_API ? 5 : 2;
+    for (let i = 0; i < attempts; i++) {
+      try {
+        return await cfRequest(base, apiPath, base === OFFICIAL_API ? k : '', params, base === MIRROR_API ? 15000 : 25000);
+      } catch (e) {
+        lastErr = e;
+        // 参数错误/不存在/官方 Key 无效，没必要在原地重试：换下一个源
+        if (e.status === 400 || e.status === 401 || e.status === 403 || e.status === 404) break;
+        if (i < attempts - 1) await sleep(350 * (i + 1));
+      }
+    }
+  }
+  if (lastErr && lastErr.status === 404) throw new Error('CurseForge 项目或文件不存在');
+  if (lastErr && lastErr.status === 403) throw new Error('CurseForge 官方 Key 无效，且免 Key 镜像暂时不可用，请稍后再试');
+  throw new Error(`CurseForge 服务暂时不可用，请稍后再试（${lastErr && lastErr.message ? lastErr.message : lastErr}）`);
+}
+
+function loaderTypeOf(idx) {
+  if (!idx) return null;
+  if (idx.modLoaderType != null) return idx.modLoaderType;
+  if (idx.modLoader != null) return idx.modLoader;
+  return null;
 }
 
 function pickIndex(mod, gameVersion, loader) {
@@ -44,7 +86,7 @@ function pickIndex(mod, gameVersion, loader) {
   const score = (x) => {
     let n = 0;
     if (gameVersion && x.gameVersion === gameVersion) n += 10;
-    if (loaderId && x.modLoaderType === loaderId) n += 5;
+    if (loaderId && loaderTypeOf(x) === loaderId) n += 5;
     return n;
   };
   return list.filter((x) => !gameVersion || x.gameVersion === gameVersion).sort((a, b) => score(b) - score(a))[0] || list[0] || null;
@@ -62,8 +104,21 @@ function mapHit(mod, gameVersion, loader) {
     downloads: mod.downloadCount || 0,
     icon: (mod.logo && (mod.logo.thumbnailUrl || mod.logo.url)) || '',
     categories: (mod.categories || []).map((c) => c.name),
-    type: idx && idx.modLoaderType === 4 ? 'fabric' : 'mod',
+    type: loaderTypeOf(idx) === 4 ? 'fabric' : 'mod',
   };
+}
+
+/** 支持直接粘贴 CurseForge 项目链接，自动提取 slug */
+function normalizeQuery(query) {
+  const raw = String(query || '').trim();
+  if (!raw) return '';
+  if (!/^https?:\/\//i.test(raw)) return raw;
+  try {
+    const u = new URL(raw);
+    const m = u.pathname.match(/\/(?:mc-mods|modpacks|texture-packs|shaders)\/([^/]+)/i);
+    if (m) return decodeURIComponent(m[1]);
+  } catch {}
+  return raw;
 }
 
 async function search(opts) {
@@ -71,7 +126,7 @@ async function search(opts) {
   const params = {
     gameId: GAME_ID,
     classId: CLASS_ID[kind] || CLASS_ID.mod,
-    searchFilter: query,
+    searchFilter: normalizeQuery(query),
     sortField: 2,
     sortOrder: 'desc',
     pageSize,
@@ -79,9 +134,6 @@ async function search(opts) {
   };
   if (gameVersion) params.gameVersion = gameVersion;
   if (kind === 'mod' && LOADER_ID[loader]) params.modLoaderType = LOADER_ID[loader];
-  if (!key || !String(key).trim()) {
-    return widgetSearch(query, gameVersion, loader, kind);
-  }
   const data = await cfJson('/mods/search', key, params);
   return {
     total: (data.pagination && data.pagination.totalCount) || (data.data || []).length,
@@ -97,9 +149,22 @@ async function getFile(projectId, fileId, key) {
 
 function fileUrl(file) {
   if (file.downloadUrl) return file.downloadUrl;
-  const id = String(file.id || '');
-  if (id.length < 5) throw new Error('该文件没有开放下载地址，作者可能禁止第三方下载');
-  return `https://mediafilez.forgecdn.net/files/${id.slice(0, 4)}/${id.slice(4)}/${encodeURIComponent(file.fileName || 'file.jar')}`;
+  const id = Number(file.id);
+  if (!Number.isFinite(id) || id < 1000) throw new Error('该文件没有开放下载地址，作者可能禁止第三方下载');
+  const folder = Math.floor(id / 1000);
+  const sub = id % 1000;
+  return `https://mediafilez.forgecdn.net/files/${folder}/${sub}/${encodeURIComponent(file.fileName || 'file.jar')}`;
+}
+
+function mirrorFileUrl(url) {
+  try {
+    const u = new URL(url);
+    if (/^(edge|mediafilez|media)\.forgecdn\.net$/i.test(u.hostname)) {
+      u.hostname = 'mod.mcimirror.top';
+      return u.toString();
+    }
+  } catch {}
+  return '';
 }
 
 function sha1Of(file) {
@@ -107,127 +172,55 @@ function sha1Of(file) {
   return h ? h.value : null;
 }
 
-/* ---------------- 免 Key 模式：公开元数据 + ForgeCDN 直链 ----------------
- * 官方 API 仍优先；没有 Key 时用 CFWidget 的公开项目页读取文件名/文件 ID，
- * 再按 CurseForge 的 CDN 规则直链下载，不需要把任何 Key 放进客户端。
- */
-const WIDGET_API = 'https://api.cfwidget.com/minecraft';
-const WIDGET_PATH = { mod: 'mc-mods', modpack: 'modpacks', resourcepack: 'texture-packs', shader: 'shaders' };
-const widgetCache = new Map();
-
-function parseCurseSlug(input) {
-  const raw = String(input || '').trim();
-  if (!raw) return '';
-  let slug = raw;
-  try {
-    if (/^https?:/i.test(raw)) {
-      const u = new URL(raw);
-      const m = u.pathname.match(/\/mc-mods\/([^/]+)/i);
-      if (m) slug = decodeURIComponent(m[1]);
-    }
-  } catch {}
-  if (!/^[a-z0-9][a-z0-9._-]*$/i.test(slug)) return '';
-  return slug;
-}
-
-async function widgetProject(idOrSlug, kind = 'mod') {
-  const key = String(idOrSlug || '').trim().toLowerCase();
-  if (!key) throw new Error('缺少 CurseForge 项目名或 ID');
-  const section = WIDGET_PATH[kind] || WIDGET_PATH.mod;
-  const cacheKey = `${section}:${key}`;
-  const cached = widgetCache.get(cacheKey);
-  if (cached && cached.expires > Date.now()) return cached.data;
-  const res = await fetch(`${WIDGET_API}/${section}/${encodeURIComponent(key)}`, {
-    headers: { Accept: 'application/json', 'User-Agent': 'StartPro/1.2.6 (+https://github.com)' },
-    signal: AbortSignal.timeout(45000),
-  });
-  if (!res.ok) throw new Error(`CurseForge 免 Key 元数据请求失败：HTTP ${res.status}`);
-  let data;
-  try {
-    data = await res.json();
-  } catch (e) {
-    throw new Error(`CurseForge 项目数据解析失败：${e.message}`);
-  }
-  if (!data || !data.id) throw new Error('CurseForge 项目不存在或未公开');
-  widgetCache.set(cacheKey, { data, expires: Date.now() + 10 * 60 * 1000 });
-  return data;
-}
-
-function widgetFileShape(project, f) {
-  return {
-    id: f.id,
-    fileName: f.name,
-    fileLength: f.filesize || 0,
-    downloadUrl: null,
-    hashes: [],
-    dependencies: [],
-    _widgetProject: project,
-  };
-}
-
-async function widgetFile(projectId, fileId, kind = 'mod') {
-  const project = await widgetProject(projectId, kind);
-  const f = (project.files || []).find((x) => String(x.id) === String(fileId));
-  if (!f) throw new Error(`CurseForge 项目中找不到文件 ${fileId}`);
-  return widgetFileShape(project, f);
-}
-
-function widgetMatches(f, gameVersion, loader, kind) {
-  const name = String(f.name || '');
+function kindMatchesFile(f, kind = 'mod') {
+  const name = String(f.fileName || '');
   if (kind === 'mod' && !/\.jar$/i.test(name)) return false;
   if (kind !== 'mod' && !/\.zip$/i.test(name)) return false;
   if (/sources|javadoc|dev|api\.jar$/i.test(name)) return false;
-  const versions = (f.versions || []).map((v) => String(v).toLowerCase());
   if (/server/i.test(name)) return false;
-  if (gameVersion && !versions.includes(String(gameVersion).toLowerCase())) return false;
-  if (loader) {
-    const want = String(loader).toLowerCase();
-    const loaderTokens = { forge: ['forge'], neoforge: ['neoforge'], fabric: ['fabric'], quilt: ['quilt'] };
-    const tokens = loaderTokens[want] || [want];
-    if (!versions.some((v) => tokens.includes(v))) return false;
-  }
   return true;
 }
 
-async function widgetLatest(projectId, gameVersion = '', loader = '', kind = 'mod') {
-  const project = await widgetProject(projectId, kind);
-  const files = (project.files || []).slice().sort((a, b) => String(b.uploaded_at || '').localeCompare(String(a.uploaded_at || '')));
-  let f = files.find((x) => widgetMatches(x, gameVersion, loader, kind));
-  if (!f && loader) f = files.find((x) => widgetMatches(x, gameVersion, '', kind));
-  if (!f) f = files.find((x) => widgetMatches(x, '', '', kind));
-  if (!f) throw new Error('该项目没有匹配当前版本/加载器的可下载文件');
-  return widgetFileShape(project, f);
+function loaderMatchesFile(f, loader) {
+  if (!loader) return true;
+  const want = String(loader).toLowerCase();
+  const tokens = { forge: ['forge'], neoforge: ['neoforge'], fabric: ['fabric'], quilt: ['quilt'] }[want] || [want];
+  const tags = (f.gameVersions || []).map((v) => String(v).toLowerCase());
+  return tags.some((v) => tokens.includes(v));
+}
+
+async function listModFiles(projectId, key, pageSize = 50) {
+  const data = await cfJson(`/mods/${encodeURIComponent(projectId)}/files`, key, { pageSize });
+  return Array.isArray(data && data.data) ? data.data : [];
+}
+
+async function latestFile(projectId, key, gameVersion = '', loader = '', kind = 'mod') {
+  const params = { pageSize: 50 };
+  if (gameVersion) params.gameVersion = gameVersion;
+  if (kind === 'mod' && LOADER_ID[loader]) params.modLoaderType = LOADER_ID[loader];
+  let files = [];
+  try {
+    const data = await cfJson(`/mods/${encodeURIComponent(projectId)}/files`, key, params);
+    files = Array.isArray(data && data.data) ? data.data : [];
+  } catch (e) {
+    // 带筛选的查询偶发失败时退回最近 50 个文件本地筛选
+    if (!gameVersion && !LOADER_ID[loader]) throw e;
+  }
+  if (!files.length) files = await listModFiles(projectId, key, 50);
+  const usable = files.filter((f) => kindMatchesFile(f, kind));
+  const byDate = (arr) => arr.slice().sort((a, b) => Number(b.fileDate || b.id || 0) - Number(a.fileDate || a.id || 0));
+  let list = usable.filter((f) => (!gameVersion || (f.gameVersions || []).includes(gameVersion)) && loaderMatchesFile(f, loader));
+  if (!list.length && gameVersion) list = usable.filter((f) => (f.gameVersions || []).includes(gameVersion));
+  if (!list.length && loader) list = usable.filter((f) => loaderMatchesFile(f, loader));
+  if (!list.length) list = usable;
+  const chosen = byDate(list)[0];
+  if (!chosen) throw new Error('该项目没有匹配当前版本/加载器的可下载文件');
+  return chosen;
 }
 
 async function getFileSmart(projectId, fileId, key, gameVersion = '', loader = '', kind = 'mod') {
-  if (key && String(key).trim()) return getFile(projectId, fileId, key);
-  if (fileId) return widgetFile(projectId, fileId, kind);
-  return widgetLatest(projectId, gameVersion, loader, kind);
-}
-
-async function widgetSearch(query, gameVersion, loader, kind = 'mod') {
-  const slug = parseCurseSlug(query);
-  if (!slug) throw new Error('免 Key 模式只支持精确项目名或 CurseForge 项目链接，例如 jei');
-  const project = await widgetProject(slug, kind === 'modpack' ? 'modpack' : 'mod');
-  let file = null;
-  try { file = await widgetLatest(project.id, gameVersion, loader, kind === 'modpack' ? 'modpack' : 'mod'); } catch {}
-  return {
-    total: 1,
-    keyless: true,
-    hits: [{
-      id: String(project.id),
-      slug,
-      fileId: file ? String(file.id) : null,
-      title: project.title || slug,
-      description: project.summary || '',
-      author: '',
-      downloads: (project.downloads && project.downloads.total) || 0,
-      icon: project.thumbnail || '',
-      categories: project.categories || [],
-      type: kind === 'modpack' ? 'modpack' : loader === 'fabric' ? 'fabric' : 'mod',
-      keyless: true,
-    }],
-  };
+  if (fileId) return getFile(projectId, fileId, key);
+  return latestFile(projectId, key, gameVersion, loader, kind);
 }
 
 function safeJoin(root, rel) {
@@ -239,25 +232,34 @@ function safeJoin(root, rel) {
 
 async function downloadCfFile(file, destDir) {
   const dest = safeJoin(destDir, path.basename(file.fileName || `curseforge-${file.id}.jar`));
-  await downloadFile(fileUrl(file), dest, { sha1: sha1Of(file), size: file.fileLength || 0 });
-  return dest;
+  const primary = fileUrl(file);
+  const candidates = [primary];
+  const mirrored = mirrorFileUrl(primary);
+  if (mirrored && mirrored !== primary) candidates.push(mirrored);
+  let lastErr;
+  for (const url of candidates) {
+    try {
+      await downloadFile(url, dest, { sha1: sha1Of(file), size: file.fileLength || 0 });
+      return dest;
+    } catch (e) {
+      lastErr = e;
+      await fs.promises.unlink(dest).catch(() => {});
+    }
+  }
+  throw lastErr || new Error(`下载失败: ${path.basename(dest)}`);
 }
 
-async function installDependencies(file, destDir, key, ctx, depth = 0, visited = new Set()) {
-  if (!key || !String(key).trim()) {
-    ctx.onLog('[CurseForge] 免 Key 模式无法自动读取前置依赖；如启动报缺前置，请手动安装对应前置 Mod');
-    return [];
-  }
+async function installDependencies(file, destDir, key, ctx, depth = 0, visited = new Set(), gameVersion = '', loader = '') {
   if (depth >= 4) return [];
   const deps = (file.dependencies || []).filter((d) => d.relationType === 3);
   const out = [];
   for (const d of deps) {
-    const tag = `${d.modId}:${d.fileId}`;
+    const tag = `${d.modId}:${d.fileId || 'latest'}`;
     if (visited.has(tag)) continue;
     visited.add(tag);
     let dep;
     try {
-      dep = await getFile(d.modId, d.fileId, key);
+      dep = d.fileId ? await getFile(d.modId, d.fileId, key) : await latestFile(d.modId, key, gameVersion, loader, 'mod');
     } catch (e) {
       ctx.onLog(`[CurseForge] 跳过前置 ${tag}：${e.message}`);
       continue;
@@ -265,7 +267,7 @@ async function installDependencies(file, destDir, key, ctx, depth = 0, visited =
     try {
       await downloadCfFile(dep, destDir);
       out.push(dep.fileName || `curseforge-${dep.id}.jar`);
-      out.push(...(await installDependencies(dep, destDir, key, ctx, depth + 1, visited)));
+      out.push(...(await installDependencies(dep, destDir, key, ctx, depth + 1, visited, gameVersion, loader)));
     } catch (e) {
       throw new Error(`安装前置失败：${dep.fileName || tag}（${e.message}）`);
     }
@@ -287,7 +289,7 @@ async function installProject(opts) {
   await downloadCfFile(file, destDir);
   onProgress({ phase: 'download', title: '下载 CurseForge 文件', detail: file.fileName || title, current: 1, total: 1 });
 
-  const deps = kind === 'mod' ? await installDependencies(file, destDir, key, { onLog }, 0, new Set()) : [];
+  const deps = kind === 'mod' ? await installDependencies(file, destDir, key, { onLog }, 0, new Set(), gameVersion, loader) : [];
   return { file: file.fileName, dependencies: deps, id: projectId, fileId };
 }
 
@@ -362,15 +364,12 @@ async function installPack(opts) {
   }
 
   const files = (packManifest.files || []).filter((f) => f.required !== false);
-  if (!key || !String(key).trim()) {
-    if (files.length > 20) throw new Error('免 Key 模式不适合批量安装大型整合包（需逐个解析文件名）。请填写 CurseForge Key，或改用本地整合包/Modrinth 整合包');
-  }
   onProgress({ phase: 'mods', title: '下载整合包内容', detail: `0/${files.length}`, current: 0, total: files.length });
   await pool(
     files,
     8,
     async (f) => {
-      const file = await getFileSmart(f.projectID, f.fileID, key, gameVersion, '', 'mod');
+      const file = await getFile(f.projectID, f.fileID, key);
       await downloadCfFile(file, path.join(vdir, 'mods'));
     },
     (done, total) => onProgress({ phase: 'mods', title: '下载整合包内容', detail: `${done}/${total}`, current: done, total })
@@ -403,19 +402,32 @@ async function installPackProject(opts) {
   const { key, projectId, fileId, ...rest } = opts;
   if (!projectId) throw new Error('缺少 CurseForge 整合包项目 ID');
   let file;
-  if (!key || !String(key).trim()) {
-    file = await widgetLatest(projectId, '', '', 'modpack');
-  } else if (fileId) {
+  if (fileId) {
     file = await getFile(projectId, fileId, key);
   } else {
-    const data = await cfJson(`/mods/${encodeURIComponent(projectId)}/files`, key, { pageSize: 20 });
-    file = (data.data || []).sort((a, b) => String(b.fileDate || '').localeCompare(String(a.fileDate || '')))[0];
+    const files = await listModFiles(projectId, key, 20);
+    file = files.slice().sort((a, b) => Number(b.fileDate || b.id || 0) - Number(a.fileDate || a.id || 0))[0];
     if (!file) throw new Error('该项目没有可下载的整合包文件');
   }
   const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'startpro-cf-pack-'));
   const tmpFile = path.join(tmpDir, (file.fileName || 'pack.zip').replace(/[\\/]/g, '_'));
   try {
-    await downloadFile(fileUrl(file), tmpFile, { sha1: sha1Of(file), size: file.fileLength || 0 });
+    const primary = fileUrl(file);
+    const candidates = [primary];
+    const mirrored = mirrorFileUrl(primary);
+    if (mirrored && mirrored !== primary) candidates.push(mirrored);
+    let lastErr;
+    for (const url of candidates) {
+      try {
+        await downloadFile(url, tmpFile, { sha1: sha1Of(file), size: file.fileLength || 0 });
+        lastErr = null;
+        break;
+      } catch (e) {
+        lastErr = e;
+        await fs.promises.rm(tmpFile, { force: true }).catch(() => {});
+      }
+    }
+    if (lastErr) throw lastErr;
     return await installPack({ key, filePath: tmpFile, ...rest });
   } finally {
     await fs.promises.rm(tmpDir, { recursive: true, force: true }).catch(() => {});

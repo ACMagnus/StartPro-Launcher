@@ -78,13 +78,13 @@ async function installVersion(versionId, ctx) {
   if (!manifest) {
     const hosts = require('./config').MIRROR_HOSTS;
     const host = hosts[mirror] || hosts.official;
-    manifest = await fetchJson(host.versionManifest, { timeout: 30000 });
+    manifest = await fetchJson(host.versionManifest, { timeout: 30000, fallbackUrls: mirror === 'bmclapi' ? [hosts.official.versionManifest] : [] });
   }
   if (!manifest || !Array.isArray(manifest.versions)) throw new Error('版本清单格式异常');
   const meta = manifest.versions.find((v) => v.id === versionId);
   if (!meta) throw new Error(`未找到版本 ${versionId}`);
 
-  const versionJson = await fetchJson(applyMirror(meta.url, mirror), { timeout: 30000 });
+  const versionJson = await fetchJson(applyMirror(meta.url, mirror), { timeout: 30000, fallbackUrls: mirror === 'bmclapi' ? [meta.url] : [] });
   const vdir = versionDir(gameDir, targetId);
   if (targetId !== versionId && fs.existsSync(vdir)) throw new Error(`版本「${targetId}」已存在，请换一个名称`);
   await fsp.mkdir(vdir, { recursive: true });
@@ -97,6 +97,7 @@ async function installVersion(versionId, ctx) {
     ? downloadFile(applyMirror(client.url, mirror), path.join(vdir, `${targetId}.jar`), {
         sha1: client.sha1,
         size: client.size,
+        fallbackUrls: mirror === 'bmclapi' ? [client.url] : [],
       }).catch((e) => {
         clientErr = e;
       })
@@ -151,7 +152,7 @@ async function installVersion(versionId, ctx) {
       const art = libraryArtifact(lib);
       if (art && art.url) {
         const dest = path.join(gameDir, 'libraries', art.path);
-        await downloadFile(applyMirror(art.url, mirror), dest, { sha1: art.sha1 || null, size: art.size || 0 });
+        await downloadFile(applyMirror(art.url, mirror), dest, { sha1: art.sha1 || null, size: art.size || 0, fallbackUrls: mirror === 'bmclapi' ? [art.url] : [] });
       }
       // 老版本 natives（分类器 jar 解压）
       if (lib.natives) {
@@ -160,7 +161,7 @@ async function installVersion(versionId, ctx) {
           const cls = lib.downloads.classifiers[key.replace('${arch}', process.arch === 'ia32' ? '32' : '64')];
           if (cls && cls.url) {
             const dest = path.join(gameDir, 'libraries', cls.path);
-            await downloadFile(applyMirror(cls.url, mirror), dest, { sha1: cls.sha1, size: cls.size });
+            await downloadFile(applyMirror(cls.url, mirror), dest, { sha1: cls.sha1, size: cls.size, fallbackUrls: mirror === 'bmclapi' ? [cls.url] : [] });
             extractNatives(dest, nativesDir);
           }
         }
@@ -177,6 +178,7 @@ async function installVersion(versionId, ctx) {
     await downloadFile(applyMirror(assetIndex.url, mirror), assetIndexFile, {
       sha1: assetIndex.sha1,
       size: assetIndex.size,
+      fallbackUrls: mirror === 'bmclapi' ? [assetIndex.url] : [],
     });
     assetIndexJson = JSON.parse(await fsp.readFile(assetIndexFile, 'utf8'));
     const objects = Object.values(assetIndexJson.objects || {});
@@ -191,14 +193,15 @@ async function installVersion(versionId, ctx) {
         const sub = hash.slice(0, 2);
         const dest = path.join(gameDir, 'assets', 'objects', sub, hash);
         try {
-          await downloadFile(`${assetBase}/${sub}/${hash}`, dest, { sha1: hash, size: obj.size, retries: 2 });
+          await downloadFile(`${assetBase}/${sub}/${hash}`, dest, {
+            sha1: hash,
+            size: obj.size,
+            retries: 2,
+            fallbackUrls: [`${altBase}/${sub}/${hash}`],
+          });
         } catch (e) {
-          // 单个资源文件失败时换镜像再试一次；仍失败则记录，不阻断整体安装
-          try {
-            await downloadFile(`${altBase}/${sub}/${hash}`, dest, { sha1: hash, size: obj.size, retries: 2 });
-          } catch (e2) {
-            assetErrors.push(hash);
-          }
+          // 主源与备用源都失败时记录，不阻断整体安装
+          assetErrors.push(hash);
         }
       },
       (done, total) => {
@@ -324,4 +327,31 @@ function tryRequire(name) {
   }
 }
 
-module.exports = { installVersion, rulesAllow, libraryArtifact, osName, archName, extractNatives };
+/** 下载加载器 profile 里的依赖库（Fabric / Quilt 等），缺失时自动回退官方 Maven */
+async function ensureLibraries(libraries, { gameDir, mirror = 'official', onProgress = () => {} } = {}) {
+  const libs = (libraries || []).filter((l) => rulesAllow(l));
+  let done = 0;
+  const report = () => onProgress(done, libs.length);
+  report();
+  await pool(
+    libs,
+    LIB_CONCURRENCY,
+    async (lib) => {
+      const art = libraryArtifact(lib);
+      if (!art || !art.url) return;
+      const dest = path.join(gameDir, 'libraries', art.path);
+      await downloadFile(applyMirror(art.url, mirror), dest, {
+        sha1: art.sha1 || null,
+        size: art.size || 0,
+        fallbackUrls: mirror === 'bmclapi' ? [art.url] : [],
+      });
+    },
+    (d) => {
+      done = d;
+      report();
+    }
+  );
+  return libs.length;
+}
+
+module.exports = { installVersion, rulesAllow, libraryArtifact, osName, archName, extractNatives, ensureLibraries };

@@ -9,19 +9,22 @@ const { Readable, Transform } = require('stream');
 const { pipeline } = require('stream/promises');
 const fsp = fs.promises;
 
-const UA = 'StartPro/1.2.6 (Electron)';
+const UA = 'StartPro/1.2.7 (Electron)';
 
-async function fetchJson(url, { timeout = 20000, retries = 3 } = {}) {
+async function fetchJson(url, { timeout = 20000, retries = 3, fallbackUrls = [] } = {}) {
+  const candidates = [url, ...(fallbackUrls || [])].filter((u, i, a) => u && a.indexOf(u) === i);
   let lastErr;
-  for (let i = 0; i < retries; i++) {
-    try {
-      const res = await fetch(url, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(timeout) });
-      if (!res.ok) throw new Error(`HTTP ${res.status} ${url}`);
-      return await res.json();
-    } catch (e) {
-      lastErr = e;
-      if (i < retries - 1) await new Promise((r) => setTimeout(r, 500 * (i + 1)));
+  for (let round = 0; round < Math.max(1, retries); round++) {
+    for (const cur of candidates) {
+      try {
+        const res = await fetch(cur, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(timeout) });
+        if (!res.ok) throw new Error(`HTTP ${res.status} ${cur}`);
+        return await res.json();
+      } catch (e) {
+        lastErr = e;
+      }
     }
+    if (round < retries - 1) await new Promise((r) => setTimeout(r, 500 * (round + 1)));
   }
   throw new Error(`请求失败：${lastErr && lastErr.message ? lastErr.message : lastErr}`);
 }
@@ -297,7 +300,7 @@ async function downloadOnce(url, dest, { timeout = 30 * 60 * 1000, size = 0, onP
  * 下载单个文件（带重试 + 可选的 sha1 校验）
  */
 async function downloadFile(url, dest, opts = {}) {
-  const { sha1 = null, sha256 = null, size = 0, retries = 3, onProgress = null } = opts;
+  const { sha1 = null, sha256 = null, size = 0, retries = 3, onProgress = null, fallbackUrls = [] } = opts;
   if (await exists(dest)) {
     if (sha256) {
       const h = await sha256File(dest);
@@ -311,39 +314,45 @@ async function downloadFile(url, dest, opts = {}) {
     }
     await fsp.unlink(dest).catch(() => {});
   }
-  // 先探测一次：拿到跳转后的最终 CDN 地址，并补全未知大小（更新包、整合包、JDK 等）。
-  // 这样每个分段请求直接命中 CDN，不用每块都重新走一遍 302 跳转。
-  let effectiveSize = size || 0;
-  let targetUrl = url;
-  if (!isProxyUrl(url)) {
-    const probe = await probeRemote(url);
-    if (probe.ok && probe.ranges) {
-      targetUrl = probe.url || url;
-      if (!effectiveSize) effectiveSize = probe.total;
-    }
-  }
+  // 主地址 + 备用地址（例如 BMCLAPI 跳转到失效节点时自动切回官方源）。
+  // 每一轮按顺序把所有地址都试一遍，再进入下一轮退避重试，单个地址挂掉不会卡死整个下载。
+  const candidates = [url, ...(fallbackUrls || [])].filter((u, i, a) => u && a.indexOf(u) === i);
   let lastErr;
-  for (let i = 0; i < retries; i++) {
-    try {
-      const canSegment = effectiveSize >= SEG_MIN && !isProxyUrl(url);
-      const bytes = canSegment
-        ? await downloadSegmented(targetUrl, dest, effectiveSize, { onProgress })
-        : await downloadOnce(url, dest, { size: effectiveSize, onProgress });
-      if (effectiveSize && bytes !== effectiveSize) throw new Error(`size mismatch ${bytes}/${effectiveSize}`);
-      if (sha256) {
-        const h = await sha256File(dest);
-        if (h !== sha256) throw new Error('sha256 mismatch');
-      } else if (sha1) {
-        const h = await sha1File(dest);
-        if (h !== sha1) throw new Error('sha1 mismatch');
+  for (let round = 0; round < Math.max(1, retries); round++) {
+    for (const curUrl of candidates) {
+      try {
+        // 先探测一次：拿到跳转后的最终 CDN 地址，并补全未知大小（更新包、整合包、JDK 等）。
+        // 这样每个分段请求直接命中 CDN，不用每块都重新走一遍 302 跳转。
+        let effectiveSize = size || 0;
+        let targetUrl = curUrl;
+        if (!isProxyUrl(curUrl)) {
+          const probe = await probeRemote(curUrl);
+          if (probe.ok && probe.ranges) {
+            targetUrl = probe.url || curUrl;
+            if (!effectiveSize) effectiveSize = probe.total;
+          }
+        }
+        const canSegment = effectiveSize >= SEG_MIN && !isProxyUrl(curUrl);
+        const bytes = canSegment
+          ? await downloadSegmented(targetUrl, dest, effectiveSize, { onProgress })
+          : await downloadOnce(curUrl, dest, { size: effectiveSize, onProgress });
+        if (effectiveSize && bytes !== effectiveSize) throw new Error(`size mismatch ${bytes}/${effectiveSize}`);
+        if (sha256) {
+          const h = await sha256File(dest);
+          if (h !== sha256) throw new Error('sha256 mismatch');
+        } else if (sha1) {
+          const h = await sha1File(dest);
+          if (h !== sha1) throw new Error('sha1 mismatch');
+        }
+        if (onProgress) onProgress(bytes, effectiveSize || bytes);
+        return { cached: false, bytes };
+      } catch (e) {
+        lastErr = e;
+        await fsp.unlink(dest).catch(() => {});
+        await fsp.unlink(dest + '.tmp').catch(() => {});
       }
-      if (onProgress) onProgress(bytes, effectiveSize || bytes);
-      return { cached: false, bytes };
-    } catch (e) {
-      lastErr = e;
-      await fsp.unlink(dest).catch(() => {});
-      await new Promise((r) => setTimeout(r, 400 * (i + 1)));
     }
+    if (round < retries - 1) await sleep(400 * (round + 1));
   }
   throw new Error(`下载失败: ${path.basename(dest)} (${lastErr && lastErr.message})`);
 }
