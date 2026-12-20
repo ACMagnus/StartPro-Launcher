@@ -9,7 +9,40 @@ const { Readable, Transform } = require('stream');
 const { pipeline } = require('stream/promises');
 const fsp = fs.promises;
 
-const UA = 'StartPro/1.4.0 (Electron)';
+const UA = 'StartPro/1.5.0 (Electron)';
+
+/* ---------- 任务取消：所有进行中的任务共用一组 AbortController ---------- */
+const cancelControllers = new Set();
+function addCancelController(c) { if (c) cancelControllers.add(c); }
+function removeCancelController(c) { cancelControllers.delete(c); }
+function cancelAllActive() {
+  let n = 0;
+  for (const c of cancelControllers) {
+    if (!c.signal.aborted) {
+      try { c.abort(); n++; } catch {}
+    }
+  }
+  return n > 0 || cancelControllers.size > 0;
+}
+function cancelError() {
+  const e = new Error('已取消');
+  e.name = 'AbortError';
+  e.code = 'TASK_CANCELLED';
+  return e;
+}
+function isCancelled() {
+  for (const c of cancelControllers) if (c.signal.aborted) return true;
+  return false;
+}
+function throwIfCancelled() { if (isCancelled()) throw cancelError(); }
+function reqSignal(timeout) {
+  const list = [];
+  if (timeout) list.push(AbortSignal.timeout(timeout));
+  for (const c of cancelControllers) list.push(c.signal);
+  if (!list.length) return undefined;
+  if (list.length === 1) return list[0];
+  return AbortSignal.any ? AbortSignal.any(list) : list[0];
+}
 
 async function fetchJson(url, { timeout = 20000, retries = 3, fallbackUrls = [] } = {}) {
   const candidates = [url, ...(fallbackUrls || [])].filter((u, i, a) => u && a.indexOf(u) === i);
@@ -17,10 +50,12 @@ async function fetchJson(url, { timeout = 20000, retries = 3, fallbackUrls = [] 
   for (let round = 0; round < Math.max(1, retries); round++) {
     for (const cur of candidates) {
       try {
-        const res = await fetch(cur, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(timeout) });
+        throwIfCancelled();
+        const res = await fetch(cur, { headers: { 'User-Agent': UA }, signal: reqSignal(timeout) });
         if (!res.ok) throw new Error(`HTTP ${res.status} ${cur}`);
         return await res.json();
       } catch (e) {
+        if (isCancelled()) throw cancelError();
         lastErr = e;
       }
     }
@@ -33,10 +68,12 @@ async function fetchText(url, { timeout = 20000, retries = 3 } = {}) {
   let lastErr;
   for (let i = 0; i < retries; i++) {
     try {
-      const res = await fetch(url, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(timeout) });
+      throwIfCancelled();
+      const res = await fetch(url, { headers: { 'User-Agent': UA }, signal: reqSignal(timeout) });
       if (!res.ok) throw new Error(`HTTP ${res.status} ${url}`);
       return await res.text();
     } catch (e) {
+      if (isCancelled()) throw cancelError();
       lastErr = e;
       if (i < retries - 1) await new Promise((r) => setTimeout(r, 500 * (i + 1)));
     }
@@ -107,7 +144,7 @@ async function probeRemote(url, { timeout = 12000 } = {}) {
   try {
     const res = await fetch(url, {
       headers: { 'User-Agent': UA, Range: 'bytes=0-0', 'Accept-Encoding': 'identity' },
-      signal: AbortSignal.timeout(timeout),
+      signal: reqSignal(timeout),
     });
     const cr = res.headers.get('content-range') || '';
     const m = /\/(\d+)\s*$/.exec(cr);
@@ -119,11 +156,13 @@ async function probeRemote(url, { timeout = 12000 } = {}) {
     // 记录 302 跳转后的最终 CDN 地址：所有分段直接打 CDN，省掉每块一次跳转往返
     return { ok: true, total, ranges: true, url: res.url || url };
   } catch {
+    if (isCancelled()) throw cancelError();
     return { ok: false };
   }
 }
 
 async function downloadSegmented(url, dest, size, { timeout = 30 * 60 * 1000, onProgress = null } = {}) {
+  throwIfCancelled();
   if (!size || size < SEG_MIN) return downloadOnce(url, dest, { timeout, size, onProgress });
   const workers = segmentsFor(size);
   const block = blockSizeFor(size, workers);
@@ -167,7 +206,9 @@ async function downloadSegmented(url, dest, size, { timeout = 30 * 60 * 1000, on
       const controller = new AbortController();
       const idle = setTimeout(() => controller.abort(new Error('STALLED')), BLOCK_IDLE);
       const hard = setTimeout(() => controller.abort(new Error('BLOCK_TIMEOUT')), Math.min(timeout, SEG_TIMEOUT));
-      const signal = AbortSignal.any ? AbortSignal.any([controller.signal, rangeAbort.signal]) : controller.signal;
+      const sigs = [controller.signal, rangeAbort.signal];
+      for (const c of cancelControllers) sigs.push(c.signal);
+      const signal = AbortSignal.any ? AbortSignal.any(sigs) : controller.signal;
       try {
         const res = await fetch(url, {
           headers: { 'User-Agent': UA, Range: `bytes=${start}-${end}`, 'Accept-Encoding': 'identity' },
@@ -200,6 +241,10 @@ async function downloadSegmented(url, dest, size, { timeout = 30 * 60 * 1000, on
       } catch (e) {
         lastErr = e;
         segBytes[bi] = 0;
+        if (isCancelled()) {
+          try { rangeAbort.abort(); } catch {}
+          throw cancelError();
+        }
         if (e && e.message === 'RANGE_UNSUPPORTED') {
           rangeUnsupported = true;
           try {
@@ -219,6 +264,7 @@ async function downloadSegmented(url, dest, size, { timeout = 30 * 60 * 1000, on
 
   const worker = async () => {
     while (!rangeUnsupported) {
+      if (isCancelled()) throw cancelError();
       const bi = nextBlock++;
       if (bi >= totalBlocks) return;
       await writeBlock(bi);
@@ -235,6 +281,7 @@ async function downloadSegmented(url, dest, size, { timeout = 30 * 60 * 1000, on
 
   if (failed) {
     await fsp.unlink(tmp).catch(() => {});
+    throwIfCancelled();
     return downloadOnce(url, dest, { timeout, size, onProgress });
   }
   try {
@@ -249,6 +296,7 @@ async function downloadSegmented(url, dest, size, { timeout = 30 * 60 * 1000, on
 }
 
 async function downloadOnce(url, dest, { timeout = 30 * 60 * 1000, size = 0, onProgress = null } = {}) {
+  throwIfCancelled();
   await fsp.mkdir(path.dirname(dest), { recursive: true });
   const tmp = dest + '.tmp';
   let start = 0;
@@ -257,7 +305,7 @@ async function downloadOnce(url, dest, { timeout = 30 * 60 * 1000, size = 0, onP
   } catch {}
   const headers = { 'User-Agent': UA };
   if (start > 0) headers.Range = `bytes=${start}-`;
-  const res = await fetch(url, { headers, signal: AbortSignal.timeout(timeout) });
+  const res = await fetch(url, { headers, signal: reqSignal(timeout) });
   // 服务器不支持 Range 时必须从头覆盖，不能接着旧 tmp 追加
   const append = start > 0 && res.status === 206;
   if (!res.ok && res.status !== 206) throw new Error(`HTTP ${res.status}`);
@@ -301,6 +349,7 @@ async function downloadOnce(url, dest, { timeout = 30 * 60 * 1000, size = 0, onP
  */
 async function downloadFile(url, dest, opts = {}) {
   const { sha1 = null, sha256 = null, size = 0, retries = 3, onProgress = null, fallbackUrls = [] } = opts;
+  throwIfCancelled();
   if (await exists(dest)) {
     if (sha256) {
       const h = await sha256File(dest);
@@ -323,10 +372,12 @@ async function downloadFile(url, dest, opts = {}) {
       try {
         // 只有「不知道大小」或「大到要走分段」时才先探测：拿到跳转后的最终 CDN 地址并确认 Range。
         // 已知大小的小文件直接单连接下载，省掉每个文件一次多余的探测往返（资源文件尤其明显）。
+        throwIfCancelled();
         let effectiveSize = size || 0;
         let targetUrl = curUrl;
         if (!isProxyUrl(curUrl) && (!size || size >= SEG_MIN)) {
           const probe = await probeRemote(curUrl);
+          throwIfCancelled();
           if (probe.ok && probe.ranges) {
             targetUrl = probe.url || curUrl;
             if (!effectiveSize) effectiveSize = probe.total;
@@ -347,6 +398,11 @@ async function downloadFile(url, dest, opts = {}) {
         if (onProgress) onProgress(bytes, effectiveSize || bytes);
         return { cached: false, bytes };
       } catch (e) {
+        if (isCancelled() || (e && (e.code === 'TASK_CANCELLED' || e.name === 'AbortError'))) {
+          await fsp.unlink(dest).catch(() => {});
+          await fsp.unlink(dest + '.tmp').catch(() => {});
+          if (isCancelled()) throw cancelError();
+        }
         lastErr = e;
         await fsp.unlink(dest).catch(() => {});
         await fsp.unlink(dest + '.tmp').catch(() => {});
@@ -366,10 +422,18 @@ async function pool(items, concurrency, worker, onItemDone) {
   const errors = [];
   async function run() {
     while (idx < items.length) {
+      if (isCancelled()) {
+        if (!errors.some((e) => e && e.code === 'TASK_CANCELLED')) errors.push(cancelError());
+        return;
+      }
       const cur = idx++;
       try {
         await worker(items[cur], cur);
       } catch (e) {
+        if (isCancelled()) {
+          if (!errors.some((x) => x && x.code === 'TASK_CANCELLED')) errors.push(cancelError());
+          return;
+        }
         errors.push(e);
       }
       done++;
@@ -393,4 +457,4 @@ function applyMirror(url, mirror) {
     .replace('https://resources.download.minecraft.net', 'https://bmclapi2.bangbang93.com/assets');
 }
 
-module.exports = { fetchJson, fetchText, downloadFile, pool, sha1File, sha256File, exists, applyMirror, UA, segmentsFor, blockSizeFor, probeRemote, isProxyUrl, SEG_MIN, downloadSegmented, downloadOnce };
+module.exports = { fetchJson, fetchText, downloadFile, pool, sha1File, sha256File, exists, applyMirror, UA, segmentsFor, blockSizeFor, probeRemote, isProxyUrl, SEG_MIN, downloadSegmented, downloadOnce, addCancelController, removeCancelController, cancelAllActive, cancelError, isCancelled, throwIfCancelled, reqSignal };

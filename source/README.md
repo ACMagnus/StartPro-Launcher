@@ -2,7 +2,7 @@
 
 StartPro Launcher（简称 SPL）是以 Plain Craft Launcher 2（PCL2）界面为蓝本的开源 Minecraft 启动器：**布局与配色按 PCL2 实机截图逐页对齐**，底层是真实的 Mojang 下载与启动流程，而不是只有外壳的演示页。
 
-Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.4.0**。
+Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.0**。
 
 作者：**竹下一刀魂**。
 
@@ -62,6 +62,8 @@ npm run selftest     # 命令行跑真实下载链路自检（不启动界面）
 | 下载加速 | ✅ | 2 MB 起自动分段并发（4 / 8 / 12 / 16 / 24 段随体积自适应，单段失败重试 3 次）；已知大小的小文件直接单连接，省掉每个文件一次探测往返；未知大小仍先用 1 字节 Range 探测再分段；gh-proxy 等反代域名自动退回单连接；原版安装的客户端 jar 与依赖库并行下载。 |
 | 启动加速 | ✅ | 主进程懒加载安装 / 启动 / Java 模块，减少冷启动解析耗时；顶栏导航悬停或按下时提前加载对应页面脚本；窗口样式与配置保存保持轻量，不阻塞首屏。 |
 | 版本列表加速 | ✅ | 版本扫描改为异步并行读取 JSON、jar 与各版本 mods 数量，版本多时不再阻塞主进程；启动前文件检查只做存在性校验，几十毫秒内完成。 |
+| 任务取消 | ✅ | 安装版本、安装加载器、下载整合包等任务的底部进度浮窗新增「取消」按钮：立即中断正在进行的单连接与多段并发下载、停止后续队列，并清理临时文件；已取消任务不会误报失败 |
+| 版本右键菜单 | ✅ | 版本选择页的版本卡片支持右键菜单：设为当前版本、打开版本文件夹、版本设置、复制版本、删除版本；与 PCL2 的操作习惯保持一致 |
 | Java 自动查找 | ✅ | 启动时后台扫描，设置页可手动重扫：PATH、`JAVA_HOME` / `JDK_HOME` / `JRE_HOME`、Windows 注册表（JavaSoft / Adoptium / Microsoft / Zulu / Corretto / Semeru）、常见 JDK 目录、微软商店官方启动器 runtime，以及 PCL / HMCL / Prism / MultiMC / ATLauncher 等启动器自带 Java；自动选最高版本，结果为空时再走 Temurin 自动安装 |
 | Java 自动安装 | ✅ | 按版本所需 Java（8 / 17 / 21 / 25）从 Adoptium 拉取 Temurin JDK 最新版，自动解压、校验、探测并设为默认；下载页显示所需 Java 与「已就绪 / 自动安装」，启动时缺 Java 直接自动下载并继续，不弹确认框 |
 | 内容管理 | ✅ | 版本设置 → 内容管理：Mod / 资源包 / 光影包分栏管理，启用/禁用、删除、全部启用/禁用、打开对应目录；读取 `fabric.mod.json` / `quilt.mod.json` / `mods.toml` / `mcmod.info` / `pack.mcmeta` 显示标题、版本与简介；同一 modId 重复安装会在顶部提醒；支持 `.disabled` 与资源包/光影包文件夹 |

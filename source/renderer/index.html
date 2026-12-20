@@ -19,7 +19,7 @@
       <div class="brand">
         <span class="brand-mark">SPL</span>
         <span class="brand-logo">StartPro</span>
-        <span class="brand-ver" id="brandVer">1.4.0</span>
+        <span class="brand-ver" id="brandVer">1.5.0</span>
       </div>
       <div class="vdtb" id="vdBar" hidden>
         <button class="vd-back" id="vdBack" title="返回">
@@ -52,7 +52,10 @@
   <div class="task-panel" id="taskPanel">
     <div class="tp-head">
       <span id="tpTitle">正在下载</span>
-      <span class="muted tiny" id="tpPercent">0%</span>
+      <span class="tp-head-right">
+        <span class="muted tiny" id="tpPercent">0%</span>
+        <button class="tp-cancel" id="tpCancel" type="button" title="取消当前下载 / 安装任务">取消</button>
+      </span>
     </div>
     <div class="progress" id="tpBar"><i></i></div>
     <div class="tp-detail">

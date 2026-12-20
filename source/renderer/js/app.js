@@ -572,8 +572,28 @@
     bar.classList.toggle('indeterminate', !p.total);
     bar.firstElementChild.style.width = `${pct}%`;
     el.dataset.taskId = p.taskId || '';
+    const cancelBtn = PCL.$('#tpCancel');
+    if (cancelBtn) {
+      cancelBtn.disabled = false;
+      cancelBtn.textContent = '取消';
+      cancelBtn.style.display = '';
+    }
   };
   PCL.hideTask = () => panel().classList.remove('on');
+  const tpCancel = PCL.$('#tpCancel');
+  if (tpCancel) {
+    tpCancel.addEventListener('click', async () => {
+      if (tpCancel.disabled) return;
+      tpCancel.disabled = true;
+      tpCancel.textContent = '取消中…';
+      try {
+        await API.task.cancel();
+      } catch (e) {
+        tpCancel.disabled = false;
+        tpCancel.textContent = '取消';
+      }
+    });
+  }
 
   /* ------------------------------ 启动状态 ------------------------------ */
   PCL.launchLog = (line) => {
@@ -634,10 +654,20 @@
     // 任务进度
     API.on('task:progress', (p) => PCL.showTask(p));
     API.on('task:done', (p) => {
-      PCL.$('#tpPercent').textContent = '完成';
-      PCL.$('#tpBar').firstElementChild.style.width = '100%';
-      setTimeout(() => PCL.hideTask(), 1400);
-      if (p.success) {
+      const wasCancel = !!p.cancelled || /已取消/.test(String(p.error || ''));
+      PCL.$('#tpPercent').textContent = wasCancel ? '已取消' : '完成';
+      PCL.$('#tpBar').classList.remove('indeterminate');
+      PCL.$('#tpBar').firstElementChild.style.width = wasCancel ? '0%' : '100%';
+      const cb = PCL.$('#tpCancel');
+      if (cb) cb.style.display = 'none';
+      setTimeout(() => PCL.hideTask(), wasCancel ? 900 : 1400);
+      if (wasCancel) {
+        PCL.toast(`${p.title} 已取消`, 'info', 2600);
+        API.versions.list().then((vs) => {
+          PCL.state.versions = vs;
+          if (PCL.state.page === 'versions' || PCL.state.page === 'home') PCL.render();
+        }).catch(() => {});
+      } else if (p.success) {
         PCL.toast(`${p.title} 完成`, 'success');
         API.versions.list().then((vs) => {
           PCL.state.versions = vs;

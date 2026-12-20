@@ -376,8 +376,90 @@
         PCL.go('home');
       };
 
+      const removeVersion = (id) => {
+        PCL.confirm(
+          '删除版本',
+          `确定删除「${id}」吗？该版本的 jar、Mod 与存档都会被移除，且不可恢复。`,
+          async () => {
+            try {
+              const r = await API.versions.del(id);
+              if (r && r.ok === false) throw new Error(r.error || '版本不存在');
+              state.versions = await API.versions.list();
+              if (state.settings.version === id) {
+                state.settings.version = state.versions[0] ? state.versions[0].id : '';
+                await PCL.saveSettings({ version: state.settings.version });
+              }
+              PCL.toast('已删除', 'success');
+              PCL.render();
+            } catch (e) {
+              PCL.toast('删除失败：' + String(e.message || e).replace(/^Error invoking remote method .*?: /, ''), 'error');
+            }
+          },
+          '删除'
+        );
+      };
+
+      const copyVersion = (id) => {
+        PCL.prompt('复制版本', '新版本名称', `${id}-副本`, async (name) => {
+          if (!name) return;
+          try {
+            await API.versions.copy(id, name);
+            state.versions = await API.versions.list();
+            PCL.toast(`已复制为 ${name}`, 'success', 2000);
+            PCL.render();
+          } catch (e) {
+            PCL.toast('复制失败：' + String(e.message || e).replace(/^Error invoking remote method .*?: /, ''), 'error');
+          }
+        }, '例如 1.21.4-副本');
+      };
+
+      // 版本卡片右键菜单（PCL2 习惯：设当前 / 打开目录 / 版本设置 / 复制 / 删除）
+      const openVersionMenu = (id, x, y) => {
+        closeMenu();
+        menu = document.createElement('div');
+        menu.className = 'vsel-menu';
+        menu.innerHTML = `
+          <button data-menu="use">${Icons.play}<span>设为当前版本</span></button>
+          <button data-menu="folder">${Icons.folder}<span>打开版本文件夹</span></button>
+          <button data-menu="settings">${Icons.gear}<span>版本设置</span></button>
+          <div class="vsel-menu-sep"></div>
+          <button data-menu="copy">${Icons.copy}<span>复制版本</span></button>
+          <button data-menu="del" class="danger">${Icons.trash}<span>删除版本</span></button>`;
+        document.body.appendChild(menu);
+        const mw = menu.offsetWidth || 176;
+        const mh = menu.offsetHeight || 180;
+        menu.style.left = `${Math.max(6, Math.min(x, window.innerWidth - mw - 8))}px`;
+        menu.style.top = `${Math.max(6, Math.min(y, window.innerHeight - mh - 8))}px`;
+        menu.querySelectorAll('[data-menu]').forEach((btn) =>
+          btn.addEventListener('click', async () => {
+            const action = btn.dataset.menu;
+            closeMenu();
+            if (action === 'use') return choose(id);
+            if (action === 'folder') return API.versions.open(id);
+            if (action === 'settings') {
+              pd.vTab = 'launch';
+              return PCL.go('version', { id });
+            }
+            if (action === 'copy') return copyVersion(id);
+            if (action === 'del') return removeVersion(id);
+          })
+        );
+        setTimeout(() => {
+          menuOutside = (e) => {
+            if (!menu) return closeMenu();
+            if (menu.contains(e.target)) return;
+            closeMenu();
+          };
+          document.addEventListener('mousedown', menuOutside, true);
+        }, 0);
+      };
+
       PCL.$$('.vsel-row', root).forEach((row) => {
         const id = row.dataset.id;
+        row.addEventListener('contextmenu', (e) => {
+          e.preventDefault();
+          openVersionMenu(id, e.clientX, e.clientY);
+        });
         row.addEventListener('click', async (e) => {
           const act = e.target.closest('[data-act]');
           if (act) {
@@ -394,26 +476,7 @@
               pd.vTab = 'launch';
               PCL.go('version', { id });
             } else if (act.dataset.act === 'del') {
-              PCL.confirm(
-                '删除版本',
-                `确定删除「${id}」吗？该版本的 jar、Mod 与存档都会被移除，且不可恢复。`,
-                async () => {
-                  try {
-                    const r = await API.versions.del(id);
-                    if (r && r.ok === false) throw new Error(r.error || '版本不存在');
-                    state.versions = await API.versions.list();
-                    if (state.settings.version === id) {
-                      state.settings.version = state.versions[0] ? state.versions[0].id : '';
-                      await PCL.saveSettings({ version: state.settings.version });
-                    }
-                    PCL.toast('已删除', 'success');
-                    PCL.render();
-                  } catch (e) {
-                    PCL.toast('删除失败：' + String(e.message || e).replace(/^Error invoking remote method .*?: /, ''), 'error');
-                  }
-                },
-                '删除'
-              );
+              removeVersion(id);
             }
             return;
           }

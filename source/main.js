@@ -34,7 +34,8 @@ function getAdmZip() {
 }
 
 const { Config, MIRROR_HOSTS } = require('./core/config');
-const { fetchJson } = require('./core/net');
+const net = require('./core/net');
+const { fetchJson } = net;
 const versionMod = require('./core/version');
 const installMod = lazyModule('./core/install');
 const launchMod = lazyModule('./core/launch');
@@ -231,6 +232,9 @@ function send(channel, payload) {
 /** 统一的任务进度推送 */
 function makeTask(kind, title) {
   const taskId = `${kind}-${++taskSeq}`;
+  const controller = new AbortController();
+  net.addCancelController(controller);
+  let taskFinished = false;
   let lastEmit = 0;
   let logBuf = [];
   let logTimer = null;
@@ -264,8 +268,13 @@ function makeTask(kind, title) {
     onProgress,
     log,
     done: (extra = {}) => {
+      if (!taskFinished) {
+        taskFinished = true;
+        net.removeCancelController(controller);
+      }
       flushLog();
-      send('task:done', { taskId, kind, title, ...extra });
+      const cancelled = controller.signal.aborted && extra.success === false;
+      send('task:done', { taskId, kind, title, ...(cancelled ? { cancelled: true } : {}), ...extra });
     },
   };
 }
@@ -362,6 +371,7 @@ function registerIpc() {
     return data;
   });
 
+  ipcMain.handle('task:cancel', () => ({ ok: true, cancelled: net.cancelAllActive() }));
   ipcMain.handle('settings:export', async () => {
     const r = await dialog.showSaveDialog(win, {
       title: '导出启动器配置',
@@ -705,7 +715,7 @@ function registerIpc() {
     if (!acc || acc.type !== 'msa' || !acc.accessToken) return { ok: false };
     try {
       const res = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.4.0' },
+        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.0' },
         signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) return { ok: false };

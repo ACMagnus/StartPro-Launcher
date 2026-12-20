@@ -1357,6 +1357,19 @@
   margin-bottom: 8px;
 }
 
+.task-panel .tp-head-right { display: inline-flex; align-items: center; gap: 8px; }
+.task-panel .tp-cancel {
+  border: 1px solid var(--line);
+  background: #fff;
+  color: var(--text-2);
+  border-radius: 5px;
+  padding: 2px 8px;
+  font-size: 11px;
+  cursor: pointer;
+}
+.task-panel .tp-cancel:hover:not(:disabled) { border-color: #e07a2c; color: #c4621b; }
+.task-panel .tp-cancel:disabled { opacity: .6; cursor: default; }
+
 .task-panel .tp-detail {
   margin-top: 6px;
   font-size: 11.5px;

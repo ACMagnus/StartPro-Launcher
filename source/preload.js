@@ -42,6 +42,7 @@ contextBridge.exposeInMainWorld('pcl', {
   diagnostics: { run: (logs) => invoke('diagnostics:run', logs) },
   mirror: { test: () => invoke('mirror:test') },
   cleaner: { scan: () => invoke('cleaner:scan'), clean: (keys) => invoke('cleaner:clean', keys) },
+  task: { cancel: () => invoke('task:cancel') },
   personal: {
     openDir: (sub) => invoke('personal:openDir', sub),
     pickBackground: () => invoke('personal:pickBackground'),

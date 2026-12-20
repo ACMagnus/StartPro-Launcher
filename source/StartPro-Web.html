@@ -2346,6 +2346,19 @@ body[data-page="version"] .view { padding: 0; display: flex; }
   margin-bottom: 8px;
 }
 
+.task-panel .tp-head-right { display: inline-flex; align-items: center; gap: 8px; }
+.task-panel .tp-cancel {
+  border: 1px solid var(--line);
+  background: #fff;
+  color: var(--text-2);
+  border-radius: 5px;
+  padding: 2px 8px;
+  font-size: 11px;
+  cursor: pointer;
+}
+.task-panel .tp-cancel:hover:not(:disabled) { border-color: #e07a2c; color: #c4621b; }
+.task-panel .tp-cancel:disabled { opacity: .6; cursor: default; }
+
 .task-panel .tp-detail {
   margin-top: 6px;
   font-size: 11.5px;
@@ -3205,7 +3218,7 @@ body:has(.launch-power) .web-note{display:none}
       <div class="brand">
         <span class="brand-mark">SPL</span>
         <span class="brand-logo">StartPro</span>
-        <span class="brand-ver" id="brandVer">1.4.0</span><span class="web-tag">WEB</span>
+        <span class="brand-ver" id="brandVer">1.5.0</span><span class="web-tag">WEB</span>
       </div>
       <div class="vdtb" id="vdBar" hidden>
         <button class="vd-back" id="vdBack" title="返回">
@@ -3238,7 +3251,10 @@ body:has(.launch-power) .web-note{display:none}
   <div class="task-panel" id="taskPanel">
     <div class="tp-head">
       <span id="tpTitle">正在下载</span>
-      <span class="muted tiny" id="tpPercent">0%</span>
+      <span class="tp-head-right">
+        <span class="muted tiny" id="tpPercent">0%</span>
+        <button class="tp-cancel" id="tpCancel" type="button" title="取消当前下载 / 安装任务">取消</button>
+      </span>
     </div>
     <div class="progress" id="tpBar"><i></i></div>
     <div class="tp-detail">
@@ -3554,6 +3570,7 @@ window.Icons = (() => {
         return { ok: true, switched, active: settings.gameDir, folders: mockFolders() };
       }
     },
+    task: { cancel: async () => ({ ok: true, cancelled: true }) },
     cleaner: {
       scan: async () => ({
         ok: true,
@@ -4652,8 +4669,28 @@ window.Icons = (() => {
     bar.classList.toggle('indeterminate', !p.total);
     bar.firstElementChild.style.width = `${pct}%`;
     el.dataset.taskId = p.taskId || '';
+    const cancelBtn = PCL.$('#tpCancel');
+    if (cancelBtn) {
+      cancelBtn.disabled = false;
+      cancelBtn.textContent = '取消';
+      cancelBtn.style.display = '';
+    }
   };
   PCL.hideTask = () => panel().classList.remove('on');
+  const tpCancel = PCL.$('#tpCancel');
+  if (tpCancel) {
+    tpCancel.addEventListener('click', async () => {
+      if (tpCancel.disabled) return;
+      tpCancel.disabled = true;
+      tpCancel.textContent = '取消中…';
+      try {
+        await API.task.cancel();
+      } catch (e) {
+        tpCancel.disabled = false;
+        tpCancel.textContent = '取消';
+      }
+    });
+  }
 
   /* ------------------------------ 启动状态 ------------------------------ */
   PCL.launchLog = (line) => {
@@ -4714,10 +4751,20 @@ window.Icons = (() => {
     // 任务进度
     API.on('task:progress', (p) => PCL.showTask(p));
     API.on('task:done', (p) => {
-      PCL.$('#tpPercent').textContent = '完成';
-      PCL.$('#tpBar').firstElementChild.style.width = '100%';
-      setTimeout(() => PCL.hideTask(), 1400);
-      if (p.success) {
+      const wasCancel = !!p.cancelled || /已取消/.test(String(p.error || ''));
+      PCL.$('#tpPercent').textContent = wasCancel ? '已取消' : '完成';
+      PCL.$('#tpBar').classList.remove('indeterminate');
+      PCL.$('#tpBar').firstElementChild.style.width = wasCancel ? '0%' : '100%';
+      const cb = PCL.$('#tpCancel');
+      if (cb) cb.style.display = 'none';
+      setTimeout(() => PCL.hideTask(), wasCancel ? 900 : 1400);
+      if (wasCancel) {
+        PCL.toast(`${p.title} 已取消`, 'info', 2600);
+        API.versions.list().then((vs) => {
+          PCL.state.versions = vs;
+          if (PCL.state.page === 'versions' || PCL.state.page === 'home') PCL.render();
+        }).catch(() => {});
+      } else if (p.success) {
         PCL.toast(`${p.title} 完成`, 'success');
         API.versions.list().then((vs) => {
           PCL.state.versions = vs;
@@ -5574,8 +5621,90 @@ window.Icons = (() => {
         PCL.go('home');
       };
 
+      const removeVersion = (id) => {
+        PCL.confirm(
+          '删除版本',
+          `确定删除「${id}」吗？该版本的 jar、Mod 与存档都会被移除，且不可恢复。`,
+          async () => {
+            try {
+              const r = await API.versions.del(id);
+              if (r && r.ok === false) throw new Error(r.error || '版本不存在');
+              state.versions = await API.versions.list();
+              if (state.settings.version === id) {
+                state.settings.version = state.versions[0] ? state.versions[0].id : '';
+                await PCL.saveSettings({ version: state.settings.version });
+              }
+              PCL.toast('已删除', 'success');
+              PCL.render();
+            } catch (e) {
+              PCL.toast('删除失败：' + String(e.message || e).replace(/^Error invoking remote method .*?: /, ''), 'error');
+            }
+          },
+          '删除'
+        );
+      };
+
+      const copyVersion = (id) => {
+        PCL.prompt('复制版本', '新版本名称', `${id}-副本`, async (name) => {
+          if (!name) return;
+          try {
+            await API.versions.copy(id, name);
+            state.versions = await API.versions.list();
+            PCL.toast(`已复制为 ${name}`, 'success', 2000);
+            PCL.render();
+          } catch (e) {
+            PCL.toast('复制失败：' + String(e.message || e).replace(/^Error invoking remote method .*?: /, ''), 'error');
+          }
+        }, '例如 1.21.4-副本');
+      };
+
+      // 版本卡片右键菜单（PCL2 习惯：设当前 / 打开目录 / 版本设置 / 复制 / 删除）
+      const openVersionMenu = (id, x, y) => {
+        closeMenu();
+        menu = document.createElement('div');
+        menu.className = 'vsel-menu';
+        menu.innerHTML = `
+          <button data-menu="use">${Icons.play}<span>设为当前版本</span></button>
+          <button data-menu="folder">${Icons.folder}<span>打开版本文件夹</span></button>
+          <button data-menu="settings">${Icons.gear}<span>版本设置</span></button>
+          <div class="vsel-menu-sep"></div>
+          <button data-menu="copy">${Icons.copy}<span>复制版本</span></button>
+          <button data-menu="del" class="danger">${Icons.trash}<span>删除版本</span></button>`;
+        document.body.appendChild(menu);
+        const mw = menu.offsetWidth || 176;
+        const mh = menu.offsetHeight || 180;
+        menu.style.left = `${Math.max(6, Math.min(x, window.innerWidth - mw - 8))}px`;
+        menu.style.top = `${Math.max(6, Math.min(y, window.innerHeight - mh - 8))}px`;
+        menu.querySelectorAll('[data-menu]').forEach((btn) =>
+          btn.addEventListener('click', async () => {
+            const action = btn.dataset.menu;
+            closeMenu();
+            if (action === 'use') return choose(id);
+            if (action === 'folder') return API.versions.open(id);
+            if (action === 'settings') {
+              pd.vTab = 'launch';
+              return PCL.go('version', { id });
+            }
+            if (action === 'copy') return copyVersion(id);
+            if (action === 'del') return removeVersion(id);
+          })
+        );
+        setTimeout(() => {
+          menuOutside = (e) => {
+            if (!menu) return closeMenu();
+            if (menu.contains(e.target)) return;
+            closeMenu();
+          };
+          document.addEventListener('mousedown', menuOutside, true);
+        }, 0);
+      };
+
       PCL.$$('.vsel-row', root).forEach((row) => {
         const id = row.dataset.id;
+        row.addEventListener('contextmenu', (e) => {
+          e.preventDefault();
+          openVersionMenu(id, e.clientX, e.clientY);
+        });
         row.addEventListener('click', async (e) => {
           const act = e.target.closest('[data-act]');
           if (act) {
@@ -5592,26 +5721,7 @@ window.Icons = (() => {
               pd.vTab = 'launch';
               PCL.go('version', { id });
             } else if (act.dataset.act === 'del') {
-              PCL.confirm(
-                '删除版本',
-                `确定删除「${id}」吗？该版本的 jar、Mod 与存档都会被移除，且不可恢复。`,
-                async () => {
-                  try {
-                    const r = await API.versions.del(id);
-                    if (r && r.ok === false) throw new Error(r.error || '版本不存在');
-                    state.versions = await API.versions.list();
-                    if (state.settings.version === id) {
-                      state.settings.version = state.versions[0] ? state.versions[0].id : '';
-                      await PCL.saveSettings({ version: state.settings.version });
-                    }
-                    PCL.toast('已删除', 'success');
-                    PCL.render();
-                  } catch (e) {
-                    PCL.toast('删除失败：' + String(e.message || e).replace(/^Error invoking remote method .*?: /, ''), 'error');
-                  }
-                },
-                '删除'
-              );
+              removeVersion(id);
             }
             return;
           }

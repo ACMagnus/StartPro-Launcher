@@ -258,6 +258,7 @@
         return { ok: true, switched, active: settings.gameDir, folders: mockFolders() };
       }
     },
+    task: { cancel: async () => ({ ok: true, cancelled: true }) },
     cleaner: {
       scan: async () => ({
         ok: true,
