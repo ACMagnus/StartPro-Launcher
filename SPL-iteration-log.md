@@ -60,3 +60,25 @@
   - `StartPro-Launcher-1.5.3.zip` SHA-256：5f835c0427e2561b3241023b2f0868ac76bb1b76d020e109c1a29585a1f3f073
   - `StartPro-Launcher-1.5.3-source.zip` SHA-256：3238589022a362608670c33c4c19c83278e1ee51b1bd08a970f7f28c94a4ef94
 - 遗留/边界：Windows 专属的替换文件自更新流程仍未在真实 Windows 上实机验证；单个分块连续无数据仍要经过 4 次尝试（每次最多 15 秒）才判定该分块失败并触发快速回退，全线路卡死时进入回退前的等待时间仍可继续压缩；回退单连接后会从 0 重新下载，不支持断点复用已完成的分段。`scripts/selftest.js` 的 fake-java 在 `/bin/sh` 下仍有 `Bad substitution` 提示，属于测试脚本自身问题，不影响真实安装/启动链路判定。
+
+## 2026-12-20 23:34（第二轮 · 半点任务）
+- 基线：1.5.3（commit 3be2afb）
+- 改动：分段线路卡死时快速判定并回退单连接
+  - 问题：虽然 1.5.3 已能在某个分块“重试耗尽”后立即叫停其余分块，但分块要各等满 4 轮（每轮 15 秒无数据看门狗 + 退避）才判定失败；整条线路或 CDN 卡死时，进入单连接回退前最坏要等约 60 秒。
+  - `core/net.js` 的 `downloadSegmented` 新增 `stalledBlocks` 与每分块 `blockStalls`：同一分块连续两次 15 秒无数据，或已有两个不同分块出现 15 秒无数据，立即置 `segmentFailed` 并通过 `abortWorkers()` 叫停全部分块，清理临时文件后回退 `downloadOnce`。单个分块反复卡死约 30 秒开始回退（原先最坏约 60 秒），多个分块同时卡死约 15 秒即可回退；偶发卡顿一次后重试成功的分块会从 `stalledBlocks` 移除并清零计数，不误伤后续正常分段。
+  - `worker` 循环同时检查 `segmentFailed`，避免触发回退后继续领取新分块。
+  - `scripts/net-test.js` 设置 `SPL_BLOCK_IDLE=400`（可用环境变量覆盖）并新增第 10 项测试：所有分块只发 4KB 即卡死，两个分块无数据判定后立即回退单连接，全程 < 2.5 秒且校验一致；测试总项数 11 项。
+  - 版本升至 1.5.4，同步更新器 UA、README（下载加速说明与测试命令）、`StartPro-Web.html`、下载站 `index.html`、`update.json`、`SHA256SUMS.txt`、根 `README.md`。
+- 验证：
+  - 全量 JS `node --check` 通过。
+  - `node scripts/net-test.js` 11/11 通过（总耗时 2.9 秒）。
+  - `node scripts/updater-test.js` 11/11 通过。
+  - `node scripts/diagnostics-test.js` 通过（完整版本 100 分、缺库版本 80 分）。
+  - `node scripts/ui-smoke.js` 22 步通过，无 JS 异常。
+  - 真实网络链路自检 `selftest.js 1.21.4` 通过：1.21.4 安装（客户端 27.0 MB、70 个依赖库）、Fabric 0.20.1 安装、Modrinth 搜索均成功，用时 21.7 秒。
+  - 线上 `update.json` 检查：前几次命中 1.5.3 缓存后刷新为 1.5.4；1.5.3 客户端实测得到 1.5.4、`hasUpdate=true`；raw 回退清单同为 1.5.4；下载站首页已显示 1.5.4 与两个新校验值；gh-proxy 镜像直链返回 200、长度 105195227。
+  - 完整包与源码包 `unzip -tq` 无错误；解包 app.asar 核对 `package.json` 为 1.5.4 且 `core/net.js` 含 `stalledBlocks / segmentFailed` 卡死快速回退逻辑。
+- 发布：是。功能 commit `cd707f3` 已推送（下载站文案澄清 commit `1dcee35`）；GitHub Release `v1.5.4`：https://github.com/ACMagnus/StartPro-Launcher/releases/tag/v1.5.4 ；下载站已生效：https://acmagnus.github.io/StartPro-Launcher/ 。
+  - `StartPro-Launcher-1.5.4.zip` SHA-256：104c53cd1e28845e5bb6385917c3cf981438fa1aab14cc2fec7117d7ba20c4e0
+  - `StartPro-Launcher-1.5.4-source.zip` SHA-256：8c82c549d52a1737cdb158ba75f9daa05b45339c23806582558aaa456518739e
+- 遗留/边界：Windows 专属的替换文件自更新流程仍未在真实 Windows 上实机验证；回退单连接后仍从 0 重新下载，未复用已完成的分段；`scripts/selftest.js` 的 fake-java 在 `/bin/sh` 下仍有 `Bad substitution` 提示，属于测试脚本自身问题，不影响真实安装/启动链路判定。
