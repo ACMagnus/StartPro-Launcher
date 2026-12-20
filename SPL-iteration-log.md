@@ -273,3 +273,37 @@
   - Windows 文件替换自更新未在真实 Windows Electron 实机验证；macOS 自动安装仅离线/模拟验证，未在真实 macOS 机器跑完整 GUI；分段 `.tmp` 跨进程恢复在源文件内容变化时仍依赖最终 SHA-256 校验兜底重下。
   - GitHub Pages 首页偶发 503（本轮 2/12），`update.json` 与 raw 回退稳定；属托管侧抖动。
 - 本轮结束：2026-12-21 04:39（自 04:08:25 起实际迭代约 30–31 分钟，满足不少于 30 分钟约束）。遗留：切换版本后服务器列表缓存未自动刷新（下轮 1.5.12 优先修复）；NeoForge 1.21.4 实机安装受上游 503/JDK 信任库阻塞；Windows 文件替换自更新未在真实 Windows Electron 实机验证；macOS 自动安装仅离线/模拟验证；GitHub Pages 偶发 503 但 raw 回退正常。
+
+### 1.5.12：更多页缓存自动刷新、切换目录清理旧版本与版本 ZIP 安全导出
+- 改动：
+  - `renderer/js/app.js`、`renderer/js/pages/select.js`（页面缓存失效）：
+    - 新增 `PCL.syncGameDataCaches(prev, next)`：游戏目录变化时清理 `serversData`、`savesData`、`shotsData`、`versionDetail`、`vSettings`、`content` 并推进异步代次；仅版本变化时清理 `serversData` 并推进服务器加载代次。`PCL.saveSettings` 与版本选择页文件夹切换的 `refreshData` 均调用该函数。
+  - `renderer/js/pages/more.js`（服务器/存档/截图自动刷新与竞态保护）：
+    - `mountServers` 在已有缓存时调用 `verifyServersContext` 向 `API.servers.context()` 核对版本、隔离目录、实际 `servers.dat` 路径；上下文不一致才重载，并用 `_srvCtxChecking` 与 `_srvGen` 防止循环渲染及旧请求覆盖新结果，覆盖版本管理、启动、重命名、文件夹菜单等其他入口的切换。
+    - `loadSaves`/`loadShots` 记录加载时的 `gameDir` 并在挂载时比对，目录不一致自动重载；加入 `_savesGen`/`_shotsGen` 代次，目录切换后旧请求结果不会写回，缩略图缓存只在同一游戏目录复用。
+  - `main.js`、`renderer/js/api.js`（切换游戏目录清理失效版本）：
+    - `settings:set` 在 `gameDir` 变更且补丁未显式携带 `version` 时，把旧目录的当前版本选择清空（与 `useGameFolder` 行为一致），避免全面检查/启动设置读到悬空版本；网页 Mock 同步该行为。
+  - `core/packexport.js`、`main.js`、`scripts/packexport-test.js`（单版本 ZIP 安全导出）：
+    - 新增并导出 `exportVersionZip({gameDir,versionId,outFile})`，`versions:export` 改用该函数。递归使用 `lstatSync` 跳过符号链接/失效链接；保留版本 JSON、客户端 jar、Mod、配置与 options，排除 `saves`、`logs`、`natives`、`crash-reports`、`.spl-trash` 以及任意 `*.log` 文件，修复旧 `addLocalFolder` 只排除 natives/logs、会把版本隔离存档打进“不含存档”备份的问题。
+    - `scripts/packexport-test.js` 增至 18 项，新增版本 JSON/jar/Mods/config/options 包含断言、存档/日志/natives/崩溃报告/回收站排除断言、符号链接跳过断言及不存在版本报错断言。
+  - 版本与文档：升级 **1.5.12**（`package.json`、`package-lock.json`、UA 版本、`main.js`、`renderer/index.html`、`README.md`）；重建 `StartPro-Web.html`（599,656 B，SHA-256 `76569ab2...b763f`）；`scripts/ui-smoke.js` 扩至 26 步，新增“服务器列表·切换版本自动刷新”“更多页·切换游戏目录自动刷新”（含旧版本选择清理），网页 Mock 的服务器上下文与列表随版本/目录动态变化。
+- 验证：
+  - 语法检查通过：源码、发行源码包解压副本、发行完整包解包 asar、从 1.5.11 真实暂存升级得到的 asar、暂存 asar 复跑副本全部 `node --check` 通过。
+  - 14 组离线回归全部通过：config 21、crash 7、launch、installer 13、install 4、net 28、updater 14、saves 6、java 15、diagnostics、accounts 18、version 39、servers 23、packexport 18；在源码解压副本与暂存升级 asar 副本上各复跑一轮全部通过。
+  - 界面回归：`ui-smoke.js` 26 步在桌面源码、源码包桌面页、发布前网页版、发行目录网页版、线上完整包内 `StartPro-Web.html` 均通过（每轮零 JS 异常）；新增两步输出 ok（2217ms / 3232ms）。
+  - 真实网络 `--full` 自检：1.21.4 18.7 s、1.20.1 62.7 s、1.16.5 15.4 s、1.18.2 26.4 s、1.7.10 25.7 s、1.12.2 40.9 s，全部退出 0；1.16.5/1.18.2/1.20.1/1.21.4 的 Fabric 与 Modrinth 均通过，classpath 缺失均为 0。1.7.10/1.12.2 的 Fabric 元数据请求超时（旧版本身不在 Fabric 支持范围），启动链路仍退出 0；1.7.10 客户端 jar 大小 5,256,245 B 且 SHA-1 与官方 JSON 一致，自检脚本仍按 >10MB 打印“✗ 异常”，已记录为下轮测试脚本修复项。
+  - 版本导出实测：对 1.21.4 真实版本目录导出 24,370,772 B / 3 条目（JSON+jar，无 logs/natives/saves），Fabric 版本 1,918 B / 2 条目；源码包重新执行 `build-web.js` 可复现相同 `StartPro-Web.html` 哈希。
+  - 发布包与升级：`app.asar` 1,373,281 B、61 条目（含目录），SHA-256 `42fafc823154d55e402bc9e6b7ddd8e6137650f483bc87468daa5f158408cd4d`，与源码逐文件一致；完整包 105,336,598 B、源码包 894,721 B，`unzip -t` 无错误；下载后的完整包解压再比对 asar 与网页哈希一致，暂存 asar 14 组离线回归全通过。用 1.5.11 发布 asar 内更新器实测：`check` 0.844 s 得到 1.5.12（`hasUpdate=true`），`stageUpdate` 总计 7.878 s 完成下载、校验、解压，staging 内 asar 哈希/版本 1.5.12 与本地一致；1.5.12 自检 `hasUpdate=false`，1.5.11/1.5.9/1.5.8→1.5.12 均为 true。
+  - 下载实测：官方直连 4.04 s / 105,336,598 B / 26.06 MB/s；gh-proxy 经 `core/net.downloadFile` 8.732 s / 11.50 MB/s / 32 次进度回调，SHA-256 正确、无 `.tmp`/`.tmp.json` 残留；同目标二次调用 156 ms 命中本地校验缓存，不发起网络请求；gh-proxy 源码包 1.80 s 哈希一致。
+  - 线上核对：Pages 对 `f7ff146` 构建 `built`；首页 299,227 B 含 `LATEST RELEASE · 1.5.12`、`下载 1.5.12`、当前版本卡片与两项 SHA-256，旧 1.5.11 下载链接与旧哈希残留 0；`update.json`、`SHA256SUMS.txt`、raw 清单与仓库一致；无头 Chromium 标题正常且无未捕获 JS 错误；Release 页面与三附件均 200/206，服务端 SHA-256 摘要与本地一致（完整包 `6465fc31…`、源码包 `2f1f2a41…`、校验文件 `c6bfe478…`）。
+  - 发布后线上轮询（05:24–05:37 多条）：首页在 22 轮中 21 次 200、1 次 503 随后恢复；`update.json`、`SHA256SUMS.txt`、raw 清单均 200 且为 1.5.12；Release 附件范围请求均 206；Pages 偶发 503 与上轮一致，raw 回退稳定。
+- 发布：是。功能/下载站 commit `f7ff146`，已推送 `origin/main`；Release `v1.5.12`：https://github.com/ACMagnus/StartPro-Launcher/releases/tag/v1.5.12
+  - `StartPro-Launcher-1.5.12.zip`（105,336,598 B）SHA-256：6465fc31aa9bce511a579cd4011688b1b0230d99b91525af4f0fa311b2963a89
+  - `StartPro-Launcher-1.5.12-source.zip`（894,721 B）SHA-256：2f1f2a415d6e1cbab68a3c6d11173c69f9a375ec519ae27d9b54941417475a27
+  - `StartPro-Launcher-1.5.12-SHA256SUMS.txt`（197 B）SHA-256：c6bfe4783f30cb9adc1860284890a22e142fa38d81206c8f85cc00bdbc13cd1e
+- 遗留/下轮优先：
+  - `scripts/selftest.js` 自检输出仍有两处误导：客户端 jar 用 `>10MB` 判断，1.7.10 的 5.26 MB 官方 jar 被标成“✗ 异常”；Java 选择用 `major===need || major>=need` 自行判断，1.7.10/1.16.5 需要 Java 8 时把 Java 21 显示为“找到匹配”，实际启动路径已正确使用 `pickJavaFor`/`javaFits`。下轮可改用共享 `pickBestJava` 并取消体积阈值或用 jar 校验结果。
+  - 1.7.10/1.12.2 自检在 Fabric 步骤仍请求旧版本不受支持的 Fabric 接口并等待超时；下轮可让 `selftest` 对不支持版本跳过 Fabric 或缩短超时。
+  - NeoForge 1.21.4 实机安装仍受 JDK 信任库 PKIX 与上游 503 阻塞；Windows 文件替换式自更新未在真实 Windows Electron 实机验证；macOS 自动安装仅离线/模拟验证；分段 `.tmp` 在源内容变化时依赖最终 SHA-256 兜底。
+  - GitHub Pages 首页/清单偶发 503（本轮 1/22），raw 回退稳定；属托管侧抖动。
+- 本轮结束：2026-12-21 05:37（自 05:06:49 起实际迭代约 30–31 分钟，满足不少于 30 分钟约束）。
