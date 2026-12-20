@@ -351,3 +351,50 @@
   - GitHub Pages 偶发 503/代理超时（本轮 `update.json` 1 次、`SHA256SUMS.txt` 2 次 503 与首轮一次代理超时，均随后恢复；首页 28/28 次 200），Release 附件 206 与 raw 回退稳定；属托管侧抖动。
   - `core/launch.js` 的 `checkLaunchFiles` 对客户端 jar 仍有两次 `statSync`（无功能影响，可下次顺手合并）；继承版本若子版本目录存在独立且内容合法的 jar，`clientJarTarget` 以底座官方大小判定时可能额外下载一次底座 jar，但不覆盖子版本 jar，不影响启动。
 - 本轮结束：2026-12-21 06:42（自 2026-12-21 06:11:19 起实际迭代约 30–31 分钟，满足不少于 30 分钟约束）。
+
+
+### 1.5.14：启动并发互斥、可取消的自动安装与发行包完整性校验
+- 改动：
+  - `core/launch-session.js`（新增）、`main.js`（启动并发门闩与单次取消令牌）：
+    - 新增 `LaunchGate` / `LaunchSession`：同一时间只允许一个启动流程处于准备阶段，游戏已运行时重复启动抛 `GAME_RUNNING`（“游戏已经在运行”），启动准备阶段并发调用抛 `LAUNCH_IN_PROGRESS`（“游戏正在启动中，请稍候”），不会同时拉起多个游戏进程，也不会替换或中断第一个流程。
+    - 每次启动拥有独立 `AbortController` 与 `onCancel` 钩子；`cancel()` 幂等并触发注册的回调，`check()` 在已取消时抛带 `LAUNCH_CANCELLED` 码的“已取消启动”，旧流程的取消状态不会污染下一次启动。`markRunning` / `clearRunning` 校验 session 归属，旧流程退出或失败不会误清新启动/新游戏的运行状态；`finish()` 只释放当前 session 的门闩。
+    - `main.js` 移除全局 `launchCancel`，`launch:start` 全程使用当前 session 的取消检查；`launch:stop` 取消当前准备中的 session，游戏进程已创建时再结束进程；`launch:status` 增加 `starting` 与 `versionId`（仍保留 `running`）。
+    - `makeTask` 增加 `cancel()`：只中止该任务对应的 AbortController；自动安装 Java 期间 `launch:stop` 通过 `session.onCancel(() => task.cancel())` 同步取消任务，任务面板收到 `task:done cancelled:true`。启动流程中下载层抛出的 `TASK_CANCELLED`（包括全局任务取消）统一收敛为 `LAUNCH_CANCELLED` / “已取消启动”，被取消的旧流程不会继续启动游戏。
+    - `isVersionBusy(id)` 统一判断启动准备中（`launchGate.active.versionId`）或运行中（`runningVersionId`），准备阶段同样禁止删除、重命名、修复该版本，避免与启动流程互相踩文件。
+  - `core/net.js`（独立 AbortSignal 取消支持，保留原有全局任务取消）：
+    - `isCancelled(signal)` / `throwIfCancelled(signal)` / `reqSignal(timeout, extraSignal)` 支持附加上下文信号；`fetchJson`、`fetchText`、`probeRemote`、`downloadSegmented`、`downloadOnce`、`downloadFileImpl` 均接收可选 `signal`，分段请求与单连接请求将该信号合并进 fetch 的 AbortSignal。
+    - 取消时立即中止分段所有分块与单连接传输、不进入重试，清理 `.tmp`、`.tmp.json` 与目标残片；落盘改名前的取消检查避免“已经取消仍写出文件”。全局 `cancelControllers` 机制保持不变，`cancelAllActive()` / `task:cancel` 旧路径仍有效；独立信号取消不会让其他并发下载被误伤。
+  - `core/java.js`、`core/authlib.js`（自动安装/外置登录组件下载可随启动取消）：
+    - `javaPackage(major, { signal })` 与 `installJava(major, { signal })` 在请求 Adoptium、下载、解压后、探测前后检查取消，并将 `signal` 传入 `fetchJson` / `downloadFile`；下载取消时由下载层清理临时文件，解压阶段取消失败会清理半成品目录并保留下载包。
+    - `latestMeta(mirror, { signal })` 与 `ensureInjector(rootDir, mirror, onProgress, { signal })` 透传取消信号，取消错误不再被备用源循环吞掉，并清理未完成文件；`main.js` 准备外置登录时传入 session 信号。
+  - `scripts/verify-release.js`（新增，防 1.5.12 漏打运行时依赖回归）：
+    - 读取发行目录 `resources/app.asar` 或 asar 文件：检查 `main.js`、`preload.js`、`package.json`、`renderer/index.html` 与全部 `core/*.js` 存在且与源码一致；检查 `package.json` 声明的每个生产依赖都实际打进 asar，且版本与 `package-lock.json` 一致；解包到临时目录后在 `env -u NODE_PATH` 的干净环境逐个 `require` 全部 core 模块并加载 `adm-zip`；源码版本一致时比对发行目录 `StartPro-Web.html` 与源码构建产物的 SHA-256。
+    - 对历史 1.5.12 发行包运行可准确报出 `adm-zip 缺失` 与解包加载失败；对 1.5.14 发行目录 14/14 通过。
+  - `core/launch.js`：合并 `checkLaunchFiles` 对客户端 jar 的两次 `statSync` 为一次（解决 1.5.13 遗留清理项）。
+  - 测试与脚本：
+    - 新增 `scripts/launch-session-test.js`（20 项）：并行启动拒绝、取消幂等与钩子、延迟注册取消钩子、旧取消不污染新启动、运行进程归属、运行中拒绝启动、过期 `finish` 不释放新门闩等。
+    - 新增 `scripts/main-launch-test.js`（18 项，最小 Electron/Java/Launch 桩加载真实 `main.js`）：并发 `launch:start` 拒绝、准备阶段 `versions:delete/rename/repair` 拒绝、准备阶段取消返回“已取消启动”且不拉起进程、取消后立即重启成功、运行/退出状态清理、自动安装 Java 期间取消防抖信号并让任务面板标记已取消、取消后可立即重试、空闲停止安全。
+    - `scripts/net-test.js` 从 28 项扩至 33 项：独立信号取消单连接、独立信号取消分段下载并清理临时文件/元数据且不重试、fetchJson 独立取消失败重试、原有全局任务取消与取消后恢复下载；`scripts/java-test.js` 从 15 项扩至 17 项：下载途中取消立即中止并清理临时文件、已提前取消的信号在请求前拒绝。
+    - `package.json` 增加 `test:session`、`test:main`、`verify:release` 脚本；README 与 `运行说明.txt` 同步功能说明、目录结构、测试命令与 1.5.14 包名。
+  - 版本与下载站：升级 **1.5.14**（`package.json`、`package-lock.json`、UA 版本、`main.js`、`renderer/index.html`、`README.md`、`运行说明.txt`）；重建 `StartPro-Web.html`（599,710 B，SHA-256 `0ca66f4b276121c357c2a8b76bf1b36ae22cb85ea50017cc7f562ee702ba93d4`）；下载站 `index.html`、`update.json`、`SHA256SUMS.txt`、`README.md` 同步 1.5.14，新增当前版本日志卡并把 1.5.13 标为「版本回顾」。
+- 验证：
+  - 语法检查通过：源码全部 JS（含 4 个新增脚本）、发行完整包解包产物、暂存升级包解包 asar 副本均 `node --check` 通过。
+  - 18 组离线回归全部通过：config 21、crash 7、launch（含参数解析/日志/文件检查）、installer 13、install 4、net 33、updater 14、saves 6、java 17、diagnostics、accounts 18、version 39、servers 23、packexport 18、content 23、repair 16、launch-session 20、main-launch 18；在源码目录与发行 asar 解包副本（`env -u NODE_PATH`）各复跑一轮全部通过。
+  - 界面回归：`ui-smoke.js` 26 步在桌面源码与发布前单文件 `StartPro-Web.html` 均通过且零 JS 异常。
+  - 真实网络 `--full` 自检（发行 asar 解包副本，全新目录）：1.21.4 用时 62.3 s 退出 0；936 个版本清单、客户端 27.0 MB SHA-1 与官方一致、classpath 71 项缺失 0、Java 21 兼容、Fabric 0.20.1 安装、Modrinth 搜索与启动链路均通过；启动参数品牌版本为 1.5.14。
+  - 真实 Java 自动安装取消实测（发行 asar 副本）：解析阶段取消在 663 ms 返回 `TASK_CANCELLED`；下载阶段（198 MB Temurin 安装包）在 1800 ms 触发取消后 86 ms（总 1886 ms）返回 `TASK_CANCELLED`，取消前进度为 32,768 / 207,869,899 字节，`java/downloads` 无残留文件。
+  - 发行包与校验：`resources/app.asar` 1,513,413 B、86 条目（含 `core/launch-session.js` 与 `node_modules/adm-zip@0.5.18` 共 23 个依赖条目），SHA-256 `df2db59070861ad2aa6a4a8062bd47467425351a5add9024c49a740ffef4916f`；`verify-release.js` 对发行目录与暂存升级目录均 14/14 通过；完整包 105,012,878 B（SHA-256 `42a0a4bba9ac5b33c2737f95af26d05f3cb6bd0e0f029b6645596fb6fe563124`）、源码包 917,536 B（SHA-256 `8003f491aaef82135751c522dc5233853a90cf2583a4e67425f22932197aa97a`）、校验文件 197 B（SHA-256 `578623e8aba2eee653c939ce7eab32384cff8ead49f87c755b4d7d4b2c739c38`）均 `unzip -t` 无错误；完整包解压后 asar/网页哈希与发行目录一致；源码包含新增模块与测试，镜像下载源码包 SHA-256 一致且 `build-web.js` 可复现 `0ca66f4b...`。
+  - 更新链路实测（1.5.13 发行 asar 解包后 `env -u NODE_PATH`，仅使用包内 adm-zip 0.5.16）：1.5.14 自身 `check` 1,211 ms 得 `hasUpdate=false`；以当前版本 1.5.13 检查 555 ms 得 `hasUpdate=true, version=1.5.14, sha256=42a0a4bb...`；`stageUpdate` 8,392 ms 完成下载/校验/解压（25 次进度回调，105,012,878 B），暂存 `resources/app.asar` 与 `StartPro-Web.html` 哈希均与本地一致；暂存 asar 解包后自检 `hasUpdate=false`（2,862 ms）且 `verify-release.js` 14/14 通过。
+  - 线上核对：GitHub Pages 对 `b81c9cd` 构建 `built`；Release `v1.5.14` 非 draft/非 prerelease，三个附件均为 `uploaded`，GitHub 服务端 SHA-256 摘要与本地一致，范围请求返回 206；线上首页 303,545 B 含 `LATEST RELEASE · 1.5.14`、`下载 1.5.14`、新日志卡与两项新 SHA-256，旧 `v1.5.13` 下载链接与旧哈希残留均为 0；无头 Chromium 可正常渲染页面并读取标题与当前版本；线上 `update.json`、`SHA256SUMS.txt`、raw 清单与仓库逐字节一致。
+  - 发布后线上巡检（07:27:45–07:40:57，共 28 轮）：首页 26/28 次 200（07:32:03 一次 503、07:37:50 一次请求超时）；`update.json` 22/28 次 200（4 次 503：07:29:22、07:34:13、07:34:38、07:35:26；2 次超时：07:37:16、07:37:50）；`SHA256SUMS.txt` 24/28 次 200（3 次 503：07:28:37、07:29:48、07:39:33；1 次超时：07:37:50）；Release 附件范围请求 26/28 次 206（2 次超时：07:35:53、07:36:35）；raw 清单 27/28 次 200（1 次超时：07:30:17）。07:37 前后出现一轮较集中的网络超时/503，随后均恢复；07:41:28 最终复核首页、`update.json`、`SHA256SUMS.txt`、raw 清单全部 200 且内容与仓库一致。属 GitHub Pages / Release CDN 偶发抖动，raw 回退仍最稳定。
+- 发布：是。功能/下载站 commit `b81c9cd`（含源码、测试、校验脚本、下载站与 README），已推送 `origin/main`；Release `v1.5.14`：https://github.com/ACMagnus/StartPro-Launcher/releases/tag/v1.5.14
+  - `StartPro-Launcher-1.5.14.zip`（105,012,878 B）SHA-256：42a0a4bba9ac5b33c2737f95af26d05f3cb6bd0e0f029b6645596fb6fe563124
+  - `StartPro-Launcher-1.5.14-source.zip`（917,536 B）SHA-256：8003f491aaef82135751c522dc5233853a90cf2583a4e67425f22932197aa97a
+  - `StartPro-Launcher-1.5.14-SHA256SUMS.txt`（197 B）SHA-256：578623e8aba2eee653c939ce7eab32384cff8ead49f87c755b4d7d4b2c739c38
+- 遗留/下轮优先：
+  - 准备阶段取消的响应边界：`ensureAccountToken` 的微软 refresh token 网络请求暂未接入启动取消信号，若恰在续期请求期间取消，需要等该请求返回后流程才收尾；另外被取消的旧流程尚未收尾前立即再次点击启动仍会收到“正在启动中，请稍候”，可在 `LaunchGate.begin` 支持安全接管已取消 session 并给账号续期加 signal。
+  - `downloadFile` 的同目标并发合并（`inflightDownloads`）会复用已有 Promise，后到调用方传入的独立 `signal` 目前不会中止已开始的下载；单启动流程内不影响，后续可增加按调用方等待/取消机制。
+  - 继承版本若子版本目录存在独立且内容合法的 jar，`clientJarTarget` 仍可能额外下载一次底座 jar（不覆盖子版本 jar，不影响启动）；1.5.13 遗留的 `checkLaunchFiles` 重复 `statSync` 本轮已合并。
+  - 历史未完成验证项保持不变：NeoForge 1.21.4（21.4.161）实机安装受 JDK 21 默认信任库 PKIX 与 `maven.neoforged.net` 503/超时阻塞，仅离线 mock；Windows 文件替换式自更新未在真实 Windows Electron 实机验证；macOS 自动安装仅路径/命令模拟与离线测试；分段 `.tmp` 跨进程恢复在源文件内容变化时仍依赖最终 SHA-256 兜底重下。
+  - GitHub Pages / Release CDN 偶发 503 与超时（本轮 28 轮巡检中首页/清单/附件各有 1–6 次异常，07:37 前后集中出现后恢复），raw 回退稳定；属托管侧网络抖动。
+- 本轮结束：2026-12-21 07:42（自 2026-12-21 07:10:08 起实际迭代约 31–32 分钟，满足不少于 30 分钟约束）。
