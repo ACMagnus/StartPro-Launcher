@@ -2,7 +2,7 @@
 
 StartPro Launcher（简称 SPL）是以 Plain Craft Launcher 2（PCL2）界面为蓝本的开源 Minecraft 启动器：**布局与配色按 PCL2 实机截图逐页对齐**，底层是真实的 Mojang 下载与启动流程，而不是只有外壳的演示页。
 
-Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.9**。
+Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.10**。
 
 作者：**竹下一刀魂**。
 
@@ -107,6 +107,7 @@ StartPro/
     ├── crash-test.js    崩溃分析超长日志尾部读取回归
     ├── installer-test.js 加载器命名、临时目录清理与安装器日志回归
     ├── install-test.js  基础版本安装与资源失败警告回归
+    ├── java-test.js     Java 自动安装、跨平台解压与深层目录探测回归
     └── preview-server.js 纯浏览器预览
 ```
 
@@ -169,9 +170,10 @@ node scripts/updater-test.js       # 更新检查：重试、备用源与坏清�
 node scripts/net-test.js           # 下载看门狗、分段回退与断点续传（28 项）：断流/卡死中断、备用源切换、校验、超时参数透传、分块失败/卡死快速回退、单连接与分段前缀续传、跨进程分段恢复与块哈希校验、identity 编码、完整 .tmp 复用
 node scripts/launch-test.js        # 启动链路：重复依赖库去重、版本修复统计、Java 兼容规则、UTF-8 拆块与日志行拼接
 NODE_PATH=/tmp/tools/node_modules node scripts/saves-test.js  # 存档导入：正常导入 / 同名自动改名 / 拒绝路径穿越、绝对路径与符号链接
-node scripts/config-test.js        # 配置持久化：原子写入、备份自动恢复、损坏保留、默认值深拷贝、导入去原型污染键
+node scripts/config-test.js        # 配置持久化：原子写入、备份自动恢复、损坏保留、默认值深拷贝、主配置/set/导入去原型污染键（21 项）
 node scripts/crash-test.js         # 崩溃分析：2MB+ latest.log 尾部异常、crash-report 头部 Description、全局日志回退
 node scripts/installer-test.js     # 加载器：自定义版本名规范化、Forge 独立临时目录与失败清理、跨块 UTF-8 日志
+NODE_PATH=/tmp/tools/node_modules node scripts/java-test.js  # Java 安装：Windows/Linux/macOS 解压命令、unzip 降级、macOS 深层目录探测、模拟完整安装与失败清理（11 项）
 NODE_PATH=/tmp/tools/node_modules node scripts/install-test.js  # 基础版本安装：自定义命名落盘、部分资源失败返回警告
 NODE_PATH=/tmp/tools/node_modules node scripts/updater-test.js  # 更新检查与暂存解压安全（14 项）
 ```

@@ -1,0 +1,159 @@
+'use strict';
+/**
+ * Java 自动安装回归：
+ * - Windows 通过环境变量传路径，Linux/macOS 使用 unzip 参数数组（不再用不支持 zip 的 GNU tar）
+ * - 真实 zip 解压（含空格/单引号路径）与系统 unzip 缺失时的 adm-zip 降级
+ * - macOS Temurin 的 Contents/Home/bin/java 深层结构可被 findJavaExe 找到
+ * - 本地模拟 Adoptium 下载 + 解压 + 探测 + 缓存 + 失败清理半成品目录（非 Windows）
+ * 运行：NODE_PATH=/tmp/tools/node_modules node scripts/java-test.js
+ */
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const http = require('http');
+const crypto = require('crypto');
+const assert = require('assert');
+const AdmZip = require('adm-zip');
+const java = require('../core/java');
+
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'spl-java-test-'));
+let pass = 0;
+const ok = (name, cond) => {
+  assert(cond, name);
+  pass++;
+  console.log('PASS', name);
+};
+const sha256 = (b) => crypto.createHash('sha256').update(b).digest('hex');
+
+async function main() {
+  // 1. 解压命令：Windows 环境变量，Linux/macOS 参数数组 unzip
+  const trickyZip = "C:\\Users\\O'Brien\\$tmp\\jdk.zip";
+  const trickyOut = "C:\\Users\\O'Brien\\$tmp\\out";
+  const winCmd = java.extractCommand(trickyZip, trickyOut, 'win32');
+  ok('Windows 解压命令继续通过环境变量传递路径',
+    winCmd.cmd === 'powershell' && !winCmd.args.join(' ').includes(trickyZip)
+      && winCmd.env.SPL_ZIP === trickyZip && winCmd.env.SPL_DEST === trickyOut);
+  for (const platform of ['linux', 'darwin']) {
+    const c = java.extractCommand("/tmp/a b'c.zip", "/tmp/out dir", platform);
+    ok(`${platform} zip 解压命令为 unzip 且路径作为独立参数传递`,
+      c.cmd === 'unzip' && c.args.includes("/tmp/a b'c.zip") && c.args.includes('/tmp/out dir')
+        && c.args.includes('-q') && c.args.includes('-o') && c.args.includes('-d'));
+  }
+
+  // 2. 构造带深层 macOS 目录的 zip，真实解压并查找
+  const script = '#!/bin/sh\necho \'openjdk version "21.0.5" 2024-10-15 LTS\' >&2\n';
+  const nested = 'jdk-21.0.5+11/Contents/Home/bin/java';
+  const zipBuf = (() => {
+    const z = new AdmZip();
+    z.addFile(nested, Buffer.from(script));
+    z.addFile('jdk-21.0.5+11/Contents/Home/release', Buffer.from('JAVA_VERSION="21.0.5"\n'));
+    return z.toBuffer();
+  })();
+  const trickyDir = path.join(root, "space and O'Brien");
+  const zipPath = path.join(trickyDir, 'OpenJDK 21.zip');
+  fs.mkdirSync(trickyDir, { recursive: true });
+  fs.writeFileSync(zipPath, zipBuf);
+  const outDir = path.join(trickyDir, 'out dir');
+  fs.mkdirSync(outDir, { recursive: true });
+  await java.extractZip(zipPath, outDir);
+  const extractedJava = path.join(outDir, 'jdk-21.0.5+11', 'Contents', 'Home', 'bin', 'java');
+  ok('真实 zip 解压到含空格/单引号目录并保留文件内容',
+    fs.existsSync(extractedJava) && fs.readFileSync(extractedJava, 'utf8') === script);
+
+  // 3. findJavaExe 深层查找（macOS 布局）、符号链接文件
+  const macRoot = path.join(root, 'mac-layout', 'temurin-21');
+  const macJava = path.join(macRoot, 'jdk-21.0.5+11', 'Contents', 'Home', 'bin', 'java');
+  fs.mkdirSync(path.dirname(macJava), { recursive: true });
+  fs.writeFileSync(macJava, script);
+  ok('findJavaExe 能找到 macOS Temurin 的 Contents/Home/bin/java', java.findJavaExe(macRoot) === macJava);
+  const linkRoot = path.join(root, 'link-layout');
+  const targetJava = path.join(linkRoot, 'jdk', 'lib', 'real-java');
+  const linkBin = path.join(linkRoot, 'jdk', 'bin');
+  fs.mkdirSync(path.dirname(targetJava), { recursive: true });
+  fs.mkdirSync(linkBin, { recursive: true });
+  fs.writeFileSync(targetJava, script);
+  fs.symlinkSync(path.relative(linkBin, targetJava), path.join(linkBin, 'java'));
+  ok('findJavaExe 支持 bin/java 为符号链接', java.findJavaExe(linkRoot) === path.join(linkBin, 'java'));
+
+  if (process.platform !== 'win32') {
+    // 4. 系统 PATH 中没有 unzip 时自动降级到 adm-zip
+    const outFallback = path.join(root, 'fallback-out');
+    fs.mkdirSync(outFallback, { recursive: true });
+    const oldPath = process.env.PATH;
+    try {
+      process.env.PATH = path.join(root, 'empty-path');
+      fs.mkdirSync(process.env.PATH, { recursive: true });
+      await java.extractZip(zipPath, outFallback);
+    } finally {
+      process.env.PATH = oldPath;
+    }
+    ok('缺少 unzip 时自动降级 adm-zip 仍能完成解压',
+      fs.existsSync(path.join(outFallback, 'jdk-21.0.5+11', 'Contents', 'Home', 'bin', 'java')));
+
+    // 5. 本地模拟 Adoptium：完整走 installJava 下载→解压→探测→缓存；失败时清理半成品
+    const server = http.createServer((req, res) => {
+      const body = server.card === 'bad' ? Buffer.from('not a real zip') : zipBuf;
+      if (req.url === '/jdk.zip' || req.url === '/bad.zip') {
+        res.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Length': body.length });
+        res.end(body);
+        return;
+      }
+      res.writeHead(404); res.end('not found');
+    });
+    server.card = 'good';
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const originalFetch = global.fetch;
+    let apiCalls = 0;
+    global.fetch = async (url, init) => {
+      const u = typeof url === 'string' ? url : (url && url.url) || String(url);
+      if (u.startsWith('https://api.adoptium.net/v3/')) {
+        apiCalls++;
+        const good = server.card !== 'bad';
+        const body = good ? zipBuf : Buffer.from('not a real zip');
+        const pkg = {
+          name: good ? 'OpenJDK21U-jdk_x64_linux_hotspot_21.0.5_11.zip' : 'OpenJDK21U-jdk_x64_linux_hotspot_21.0.5_11_bad.zip',
+          link: `${base}/${good ? 'jdk' : 'bad'}.zip`,
+          size: body.length,
+          checksum: sha256(body),
+        };
+        return new Response(JSON.stringify([{ release_name: 'jdk-21.0.5+11', version: { semver: '21.0.5+11' }, binary: { package: pkg } }]), {
+          status: 200, headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return originalFetch(url, init);
+    };
+    try {
+      const rootGood = path.join(root, 'install-good');
+      const r1 = await java.installJava(21, { rootDir: rootGood });
+      ok('installJava 模拟安装成功并识别嵌套 java 版本',
+        r1.major === 21 && r1.cached === false && path.resolve(r1.path).startsWith(path.resolve(rootGood))
+          && fs.existsSync(r1.path) && /jdk-21\.0\.5/.test(r1.path));
+      const archiveDir = path.join(rootGood, 'java', 'downloads');
+      ok('安装成功后清理下载的 Java 压缩包', fs.existsSync(archiveDir) && fs.readdirSync(archiveDir).length === 0);
+      const beforeCachedCalls = apiCalls;
+      const r2 = await java.installJava(21, { rootDir: rootGood });
+      ok('再次安装直接复用已安装 Java（cached=true，不再请求下载接口）', r2.cached === true && apiCalls === beforeCachedCalls);
+
+      server.card = 'bad';
+      const rootBad = path.join(root, 'install-bad');
+      let err = null;
+      try {
+        await java.installJava(21, { rootDir: rootBad });
+      } catch (e) {
+        err = e;
+      }
+      const badDir = path.join(rootBad, 'java', 'temurin-21');
+      const badArchive = path.join(rootBad, 'java', 'downloads', 'OpenJDK21U-jdk_x64_linux_hotspot_21.0.5_11_bad.zip');
+      ok('损坏压缩包解压失败时抛出可读错误并清理半成品目录，同时保留下载包供重试',
+        !!err && /解压失败/.test(err.message) && !fs.existsSync(badDir) && fs.existsSync(badArchive));
+    } finally {
+      global.fetch = originalFetch;
+      await new Promise((r) => server.close(r));
+    }
+  }
+
+  console.log(`\nJava 自动安装回归：${pass}/${pass} 通过`);
+}
+
+main().catch((e) => { console.error(e); process.exit(1); }).finally(() => fs.rmSync(root, { recursive: true, force: true }));

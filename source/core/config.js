@@ -84,6 +84,28 @@ function isPlainConfigObject(v) {
   return !!v && typeof v === 'object' && !Array.isArray(v);
 }
 
+const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+/** 递归清洗配置值：剔除原型污染键与非有限数字，避免 JSON/外部 IPC 数据污染内存对象 */
+function sanitizeConfigValue(v, depth = 0) {
+  if (depth > 20) return undefined;
+  if (v === null || typeof v === 'string' || typeof v === 'boolean') return v;
+  if (typeof v === 'number') return Number.isFinite(v) ? v : undefined;
+  if (Array.isArray(v)) {
+    return v.map((x) => sanitizeConfigValue(x, depth + 1)).filter((x) => x !== undefined);
+  }
+  if (isPlainConfigObject(v)) {
+    const out = {};
+    for (const k of Object.keys(v)) {
+      if (DANGEROUS_KEYS.has(k)) continue;
+      const sv = sanitizeConfigValue(v[k], depth + 1);
+      if (sv !== undefined) out[k] = sv;
+    }
+    return out;
+  }
+  return undefined;
+}
+
 class Config {
   constructor(rootDir) {
     this.root = rootDir || process.env.PCL2_ROOT || path.join(os.homedir(), '.pcl2');
@@ -102,7 +124,8 @@ class Config {
   }
 
   normalize(parsed) {
-    const out = { ...freshDefaults(), ...(isPlainConfigObject(parsed) ? parsed : {}) };
+    const clean = sanitizeConfigValue(parsed);
+    const out = { ...freshDefaults(), ...(isPlainConfigObject(clean) ? clean : {}) };
     if (['PCL2', 'Pro Start', 'PS', 'PCL2 启动器'].includes(out.customInfo)) out.customInfo = 'StartPro';
     if (!Array.isArray(out.accounts)) out.accounts = [];
     if (!Array.isArray(out.versionList)) out.versionList = [];
@@ -182,10 +205,11 @@ class Config {
       if (!isPlainConfigObject(parsed)) throw new Error('备份配置根节点不是对象');
       this.data = this.normalize(parsed);
       this.loadedFromBackup = true;
-      this.lastGoodRaw = backupRaw;
-      // 立即把备份恢复回主配置，避免下次启动再次走恢复流程
+      const restoredBody = JSON.stringify(this.data, null, 2) + '\n';
+      this.lastGoodRaw = restoredBody;
+      // 立即把清洗后的备份恢复回主配置，避免下次启动再次走恢复流程
       try {
-        this.writeAtomic(this.file, backupRaw);
+        this.writeAtomic(this.file, restoredBody);
         this.loadError = '';
       } catch (e) {
         // 主配置暂时写不回去也不影响本次运行，保留提示；下次保存会再次尝试原子写入
@@ -205,7 +229,7 @@ class Config {
     this.lastBackupError = '';
     try {
       fs.mkdirSync(this.root, { recursive: true });
-      const body = JSON.stringify(this.data, null, 2);
+      const body = JSON.stringify(this.data, null, 2) + '\n';
       const previousGood = this.lastGoodRaw;
       this.writeAtomic(this.file, body);
       // 备份始终保存上一份有效配置；首次保存则同步写入当前配置，保证任何时候都有可恢复副本
@@ -239,8 +263,9 @@ class Config {
   }
 
   set(patch) {
-    if (patch && typeof patch === 'object') {
-      Object.assign(this.data, patch);
+    const clean = sanitizeConfigValue(patch);
+    if (isPlainConfigObject(clean)) {
+      Object.assign(this.data, clean);
       // 保持「当前游戏目录一定在文件夹列表中」的不变量，避免切换目录后左侧列表缺少当前目录
       if (this.data.gameDir && Array.isArray(this.data.gameFolders) && !this.data.gameFolders.includes(this.data.gameDir)) {
         this.data.gameFolders.unshift(this.data.gameDir);
@@ -259,4 +284,4 @@ class Config {
   }
 }
 
-module.exports = { Config, DEFAULTS, MIRROR_HOSTS };
+module.exports = { Config, DEFAULTS, MIRROR_HOSTS, sanitizeConfigValue };

@@ -49,7 +49,8 @@ async function main() {
       && !winCmd.args.join(' ').includes('$tmp') && /\$env:SPL_ZIP/.test(winCmd.args[winCmd.args.length - 1])
       && winCmd.env.SPL_ZIP === trickyZip && winCmd.env.SPL_DEST === trickyOut);
   const nixCmd = extractCommand('/tmp/a b.zip', "/tmp/O'Brien", 'linux');
-  ok('Linux/macOS 解压仍使用参数数组传递 tar 路径', nixCmd.cmd === 'tar' && nixCmd.args.includes('/tmp/a b.zip') && nixCmd.args.includes("/tmp/O'Brien"));
+  ok('Linux/macOS zip 解压改用 unzip 并通过参数数组传递含空格/引号路径',
+    nixCmd.cmd === 'unzip' && nixCmd.args.includes('/tmp/a b.zip') && nixCmd.args.includes("/tmp/O'Brien") && !nixCmd.args.includes('-C'));
 
   // 2. 模拟下载源（只响应 Forge installer 地址）
   const originalFetch = global.fetch;

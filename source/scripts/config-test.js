@@ -59,6 +59,8 @@ try {
       && bakObj.customInfo === 'A' && !(bakObj.starredVersions || []).includes('1.21.4')
       && leftoverTemps(d3).length === 0);
   ok('保存后的 gameFolders 自动包含新 gameDir', mainObj.gameFolders.includes(homeDir));
+  ok('主配置与备份 JSON 文件以换行结尾，便于手工编辑和命令行工具处理',
+    fs.readFileSync(mainFile, 'utf8').endsWith('\n') && fs.readFileSync(bakFile, 'utf8').endsWith('\n'));
 
   // 3. 主配置损坏：自动从 .bak 恢复并保留损坏文件，同时恢复主文件供下次正常启动
   fs.writeFileSync(mainFile, '{broken json', 'utf8');
@@ -69,7 +71,8 @@ try {
   ok('损坏的主配置被另存为 config.json.corrupt 且原内容完整',
     fs.existsSync(mainFile + '.corrupt') && fs.readFileSync(mainFile + '.corrupt', 'utf8') === '{broken json');
   ok('恢复后主配置已写回有效 JSON，并给出恢复提示',
-    JSON.parse(fs.readFileSync(mainFile, 'utf8')).customInfo === 'A' && /备份恢复/.test(restored.recoveryNotice()));
+    JSON.parse(fs.readFileSync(mainFile, 'utf8')).customInfo === 'A' && /备份恢复/.test(restored.recoveryNotice())
+      && fs.readFileSync(mainFile, 'utf8').endsWith('\n'));
   const recheck = new Config(d3);
   ok('下一次启动直接读取主配置，不再重复走恢复流程',
     recheck.loadedFromBackup === false && recheck.recoveryNotice() === '' && recheck.get('customInfo') === 'A');
@@ -139,6 +142,40 @@ try {
       && !Object.prototype.hasOwnProperty.call(vs, 'constructor') && vs.v1.isolation === 'on'
       && vs.v1.nested.ok === 2 && vs.v1.nested.bad === null
       && Object.getPrototypeOf(vs.v1.nested) === Object.prototype && ({}).polluted === undefined);
+
+  // 8. 主配置加载与运行时 set 同样剔除原型污染键，避免手工编辑/外部 IPC 注入
+  const d8 = dir('main-sanitize');
+  const rawMain = JSON.parse(`{
+    "customInfo": "CleanMain",
+    "maxMemory": 2048,
+    "__proto__": {"pollutedTop": true},
+    "constructor": {"proto": true},
+    "versionSettings": {
+      "__proto__": {"pollutedVs": true},
+      "constructor": {"x": 1},
+      "v1": {"isolation": "on", "nested": {"__proto__": {"a": 1}, "ok": 2, "bad": null}}
+    }
+  }`);
+  fs.writeFileSync(path.join(d8, 'config.json'), JSON.stringify(rawMain), 'utf8');
+  const sanitized = new Config(d8);
+  const vsMain = sanitized.get('versionSettings');
+  ok('主配置加载剔除顶层与 versionSettings 的 __proto__/constructor 键且不污染原型',
+    sanitized.get('customInfo') === 'CleanMain' && sanitized.loadedFromBackup === false
+      && Object.getPrototypeOf(vsMain) === Object.prototype
+      && !Object.prototype.hasOwnProperty.call(vsMain, '__proto__')
+      && !Object.prototype.hasOwnProperty.call(vsMain, 'constructor')
+      && vsMain.v1.isolation === 'on' && vsMain.v1.nested.ok === 2 && vsMain.v1.nested.bad === null
+      && Object.getPrototypeOf(vsMain.v1.nested) === Object.prototype
+      && ({}).pollutedTop === undefined && ({}).pollutedVs === undefined && ({}).a === undefined);
+  const patch = JSON.parse(`{"customInfo":"Patched","__proto__":{"pollutedPatch":true},"constructor":{"bad":1},"versionSettings":{"v2":{"__proto__":{"nestedPolluted":true},"ok":true}}}`);
+  sanitized.set(patch);
+  const vsAfter = sanitized.get('versionSettings');
+  ok('Config.set 运行时补丁同样剔除危险键并正常保存其它字段',
+    sanitized.get('customInfo') === 'Patched' && !Object.prototype.hasOwnProperty.call(sanitized.get(), '__proto__')
+      && !Object.prototype.hasOwnProperty.call(vsAfter, '__proto__') && !Object.prototype.hasOwnProperty.call(vsAfter, 'constructor')
+      && vsAfter.v2.ok === true && Object.getPrototypeOf(vsAfter.v2) === Object.prototype
+      && ({}).pollutedPatch === undefined && ({}).nestedPolluted === undefined
+      && JSON.parse(fs.readFileSync(path.join(d8, 'config.json'), 'utf8')).customInfo === 'Patched');
 
   console.log(`\n配置持久化与备份测试：${pass}/${pass} 通过`);
 } finally {

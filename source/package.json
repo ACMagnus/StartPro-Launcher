@@ -1,6 +1,6 @@
 {
   "name": "startpro-launcher",
-  "version": "1.5.9",
+  "version": "1.5.10",
   "description": "StartPro Launcher (SPL) - an Electron Minecraft launcher",
   "main": "main.js",
   "scripts": {
@@ -18,7 +18,8 @@
     "test:crash": "node scripts/crash-test.js",
     "test:installer": "node scripts/installer-test.js",
     "test:install": "node scripts/install-test.js",
-    "test:saves": "node scripts/saves-test.js"
+    "test:saves": "node scripts/saves-test.js",
+    "test:java": "node scripts/java-test.js"
   },
   "keywords": [
     "minecraft",

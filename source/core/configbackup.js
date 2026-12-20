@@ -3,7 +3,7 @@
  * 启动器配置备份 / 恢复：
  * 只导出界面与游戏偏好，不包含账号令牌、API Key、Client ID 等敏感信息，也不包含机器相关路径。
  */
-const { DEFAULTS } = require('./config');
+const { DEFAULTS, sanitizeConfigValue: safeValue } = require('./config');
 
 const SECRET_KEYS = new Set([
   'accounts',
@@ -28,35 +28,14 @@ function isPlainObject(v) {
   return !!v && typeof v === 'object' && !Array.isArray(v);
 }
 
-const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
-
-/** 递归克隆并剔除原型污染键，仅保留 JSON 可表示的基础值 */
-function safeValue(v, depth = 0) {
-  if (depth > 12) return undefined;
-  if (v === null || typeof v === 'string' || typeof v === 'boolean') return v;
-  if (typeof v === 'number') return Number.isFinite(v) ? v : undefined;
-  if (Array.isArray(v)) {
-    return v.map((x) => safeValue(x, depth + 1)).filter((x) => x !== undefined);
-  }
-  if (isPlainObject(v)) {
-    const out = {};
-    for (const k of Object.keys(v)) {
-      if (DANGEROUS_KEYS.has(k)) continue;
-      const sv = safeValue(v[k], depth + 1);
-      if (sv !== undefined) out[k] = sv;
-    }
-    return out;
-  }
-  return undefined;
-}
-
 function buildBackup(configData) {
   const data = {};
   for (const key of BACKUP_KEYS) {
     const v = configData ? configData[key] : undefined;
     if (v === undefined || typeof v === 'function') continue;
     if (v === null || ['string', 'number', 'boolean'].includes(typeof v) || Array.isArray(v) || isPlainObject(v)) {
-      data[key] = JSON.parse(JSON.stringify(v));
+      const clean = safeValue(v);
+      if (clean !== undefined) data[key] = clean;
     }
   }
   return {

@@ -56,8 +56,18 @@ function javaRoot(rootDir) {
   return path.join(rootDir || path.join(os.homedir(), '.pcl2'), 'java');
 }
 
-function findJavaExe(dir, depth = 0) {
-  if (depth > 3) return null;
+function findJavaExe(dir, depth = 0, maxDepth = 6, visited = new Set()) {
+  // macOS Temurin 压缩包为 jdk-*/Contents/Home/bin/java（从安装根目录数第 4 层），
+  // 旧上限 3 会漏掉已安装的 Java，导致每次启动都重复下载；这里留足层级并防符号链接环。
+  if (depth > maxDepth) return null;
+  let real = dir;
+  try {
+    real = fs.realpathSync(dir);
+  } catch {
+    return null;
+  }
+  if (visited.has(real)) return null;
+  visited.add(real);
   let entries = [];
   try {
     entries = fs.readdirSync(dir, { withFileTypes: true });
@@ -66,11 +76,18 @@ function findJavaExe(dir, depth = 0) {
   }
   const exe = process.platform === 'win32' ? 'java.exe' : 'java';
   for (const e of entries) {
-    if (e.isFile() && e.name === exe && path.basename(dir) === 'bin') return path.join(dir, e.name);
+    if (e.name === exe && path.basename(dir) === 'bin' && (e.isFile() || e.isSymbolicLink())) {
+      const full = path.join(dir, e.name);
+      try {
+        if (fs.statSync(full).isFile()) return full;
+      } catch {
+        /* 损坏的符号链接，忽略 */
+      }
+    }
   }
   for (const e of entries) {
     if (e.isDirectory()) {
-      const r = findJavaExe(path.join(dir, e.name), depth + 1);
+      const r = findJavaExe(path.join(dir, e.name), depth + 1, maxDepth, visited);
       if (r) return r;
     }
   }
@@ -101,22 +118,60 @@ function extractCommand(zipFile, target, platform = process.platform) {
       env: { ...process.env, SPL_ZIP: zipFile, SPL_DEST: target },
     };
   }
-  return { cmd: 'tar', args: ['-xf', zipFile, '-C', target], env: process.env };
+  // Linux/macOS 的 GNU tar 不支持解压 zip（GNU tar 1.34 会报 This does not look like a tar archive），
+  // 统一使用系统自带 unzip，并通过参数数组安全传递含空格/引号的路径。
+  return { cmd: 'unzip', args: ['-q', '-o', zipFile, '-d', target], env: process.env };
 }
 
-function unzip(zipFile, target) {
+function runExtract({ cmd, args, env }) {
   return new Promise((resolve, reject) => {
-    const { cmd, args, env } = extractCommand(zipFile, target);
-    const p = spawn(cmd, args, { stdio: 'ignore', env });
-    p.on('close', (code) => (code === 0 ? resolve() : reject(new Error(`解压失败，代码 ${code}`))));
+    let stderr = '';
+    const p = spawn(cmd, args, { stdio: ['ignore', 'ignore', 'pipe'], env });
+    if (p.stderr) {
+      p.stderr.on('data', (buf) => {
+        if (stderr.length < 2000) stderr += buf.toString('utf8');
+      });
+    }
+    p.on('close', (code) => {
+      if (code === 0) resolve();
+      else {
+        const detail = stderr.trim().split(/\r?\n/).pop() || '';
+        reject(new Error(`解压失败，代码 ${code}${detail ? `：${detail.slice(0, 200)}` : ''}`));
+      }
+    });
     p.on('error', reject);
   });
 }
 
+/** 解压 zip：优先系统工具，失败或系统缺少 unzip 时退回内置 adm-zip，避免自动安装 Java 卡在解压 */
+async function unzip(zipFile, target) {
+  let firstErr = null;
+  try {
+    await runExtract(extractCommand(zipFile, target));
+    return;
+  } catch (e) {
+    firstErr = e;
+  }
+  try {
+    const AdmZip = require('adm-zip');
+    new AdmZip(zipFile).extractAllTo(target, true);
+  } catch (e) {
+    throw new Error(`解压失败：${firstErr.message || firstErr}；备用解压也失败：${e.message || e}`);
+  }
+}
+
 function untar(file, target) {
   return new Promise((resolve, reject) => {
-    const p = spawn('tar', ['-xzf', file, '-C', target], { stdio: 'ignore' });
-    p.on('close', (code) => (code === 0 ? resolve() : reject(new Error(`解压失败，代码 ${code}`))));
+    let stderr = '';
+    const p = spawn('tar', ['-xzf', file, '-C', target], { stdio: ['ignore', 'ignore', 'pipe'] });
+    if (p.stderr) p.stderr.on('data', (buf) => { if (stderr.length < 2000) stderr += buf.toString('utf8'); });
+    p.on('close', (code) => {
+      if (code === 0) resolve();
+      else {
+        const detail = stderr.trim().split(/\r?\n/).pop() || '';
+        reject(new Error(`解压失败，代码 ${code}${detail ? `：${detail.slice(0, 200)}` : ''}`));
+      }
+    });
     p.on('error', reject);
   });
 }
@@ -150,17 +205,24 @@ async function installJava(major, opts = {}) {
   });
 
   log('解压到 ' + dir);
-  await fsp.rm(dir, { recursive: true, force: true });
-  await fsp.mkdir(dir, { recursive: true });
-  if (pkg.name.endsWith('.zip')) await unzip(archive, dir);
-  else await untar(archive, dir);
+  let info = null;
+  try {
+    await fsp.rm(dir, { recursive: true, force: true });
+    await fsp.mkdir(dir, { recursive: true });
+    if (/\.zip$/i.test(pkg.name)) await unzip(archive, dir);
+    else await untar(archive, dir);
 
-  const exe = findJavaExe(dir);
-  if (!exe) throw new Error('解压完成但未找到 java 可执行文件');
-  if (process.platform !== 'win32') await fsp.chmod(exe, 0o755).catch(() => {});
-  const info = await probeJava(exe);
-  if (!info) throw new Error('安装的 Java 无法运行');
-  await fsp.unlink(archive).catch(() => {}); // 解压成功后不再保留安装包
+    const exe = findJavaExe(dir);
+    if (!exe) throw new Error('解压完成但未找到 java 可执行文件');
+    if (process.platform !== 'win32') await fsp.chmod(exe, 0o755).catch(() => {});
+    info = await probeJava(exe);
+    if (!info) throw new Error('安装的 Java 无法运行');
+  } catch (e) {
+    // 解压/探测失败时清掉半成品目录，但保留下载包：内容已通过 SHA-256 校验，下次重试可直接复用
+    await fsp.rm(dir, { recursive: true, force: true }).catch(() => {});
+    throw e;
+  }
+  await fsp.unlink(archive).catch(() => {}); // 安装成功后不再保留安装包
   invalidateJavaCache();
   log(`安装完成：${info.output}`);
   return { ...info, dir, cached: false };
@@ -217,4 +279,4 @@ async function pickJavaFor(versionId, gameDir, settingsJava, rootDir) {
   return { required: req, java: fit, list };
 }
 
-module.exports = { platformSpec, javaCatalog, javaPackage, installJava, installedJava, requiredJava, pickJavaFor, javaRoot, extractCommand };
+module.exports = { platformSpec, javaCatalog, javaPackage, installJava, installedJava, requiredJava, pickJavaFor, javaRoot, findJavaExe, extractCommand, extractZip: unzip };
