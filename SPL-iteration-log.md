@@ -307,3 +307,47 @@
   - NeoForge 1.21.4 实机安装仍受 JDK 信任库 PKIX 与上游 503 阻塞；Windows 文件替换式自更新未在真实 Windows Electron 实机验证；macOS 自动安装仅离线/模拟验证；分段 `.tmp` 在源内容变化时依赖最终 SHA-256 兜底。
   - GitHub Pages 首页/清单偶发 503（本轮 1/22），raw 回退稳定；属托管侧抖动。
 - 本轮结束：2026-12-21 05:37（自 05:06:49 起实际迭代约 30–31 分钟，满足不少于 30 分钟约束）。
+
+### 1.5.13：内容文件夹管理修复、截断客户端 jar 修复与发行包依赖补全
+- 改动：
+  - `core/content.js`（带版本号/点号资源包与光影包文件夹管理）：
+    - 修复资源包/光影包目录名以 `.版本号` 或 `.字母` 结尾（如 `Fresh Animations 1.9`、`BSL 8.3.6`）时被 `assertName` 误按不支持的文件扩展名拒绝，导致界面能看到条目但无法单独启用、禁用或删除的问题。
+    - `assertName(kind, name, isDir)` 增加实际条目类型参数；`assertEntry` 先 `lstat` 判断条目类型，文件夹只校验 `allowDirs` 与路径安全，文件才校验扩展名；同时拒绝含 NUL 的名称、保留路径穿越/重名冲突/不存在条目等校验。`list` 去掉重复的 `statSync` 调用。
+    - 新增 `scripts/content-test.js` 23 项：覆盖带版本号/点号资源包与光影包文件夹单文件/批量启停删除、资源包 zip 与 Mod jar 元数据读取、重复 modId 提示、重名冲突、非目录类型、非法名称与路径穿越拒绝。
+  - `core/repair.js`、`core/launch.js`（客户端 jar 完整性修复与启动前校验）：
+    - `clientJarTarget` 沿继承链回溯到声明 `downloads.client` 的版本，只有非空且大小与官方清单一致的 jar 才视为完整；缺失、0 字节或截断时返回该声明版本目录下的规范路径与官方清单，Fabric/Forge 继承版本会补全底座 jar；无官方清单的自建/整合包版本仅要求非空，不再用固定体积阈值误判。
+    - `checkLaunchFiles` 将 0 字节客户端 jar 视为缺失（`missingClient=true`），启动前拦下并提示到「检查并修复」，不再放行必然失败的启动。
+    - 新增 `scripts/repair-test.js` 16 项：用本机临时 HTTP 服务模拟下载，覆盖缺失、0 字节、截断、完整缓存不重复下载、继承版本底座 jar 修复、自建版本空/非空 jar 等场景。
+  - `core/launch.js`、`main.js`、`scripts/launch-test.js`（JVM/游戏参数容错解析）：
+    - 用状态机 `splitArgLine` 替换正则解析：支持单/双引号包裹空格、相邻引号拼接、反斜杠路径和仅转义引号本身；未闭合引号或仅引号不再抛出 `TypeError`/产生 `null.map`，也不会静默吞掉后续参数。导出 `splitArgLine` 并在 `effectiveLaunch` 中复用，`launch-test.js` 增加 4 项解析边界回归。
+  - 发行包关键修复（`resources/app.asar`）：
+    - 1.5.12 的发行 asar 只打了 61 个条目，遗漏生产依赖 `node_modules/adm-zip`；脱离开发环境后 `core/updater`、`core/curseforge`、`core/packexport` 等 `require` 直接 `MODULE_NOT_FOUND`，导致真实用户完整包的更新检查、CurseForge、版本修复、版本导出与整合包相关功能失败。核对 1.5.10/1.5.11 发行 asar 均为 85 条目且包含 adm-zip，确认是 1.5.12 打包回归。
+    - 1.5.13 将 `adm-zip@0.5.16` 完整打入 `app.asar`（85 条目，1,501,855 B，SHA-256 `757a7b4a...6184354e`）；解包 asar 后在 `env -u NODE_PATH` 下 29 个核心模块全部可加载，16 组离线回归全部通过，并实测内容管理读取 Mod 元数据与嵌套依赖解析正常。
+  - 自检脚本（`scripts/selftest.js`，解决 1.5.12 记录的遗留项）：
+    - 客户端 jar 不再用 `>10MB` 阈值，改为与合并版本 JSON 的官方 `downloads.client.sha1` 比对（自建/整合包无清单时只要求非空），1.7.10 的 5.0MB 官方 jar 现在正确显示“SHA-1 与官方清单一致”。
+    - Java 匹配改用 `pickBestJava` 共享兼容规则：1.16.5/1.7.10/1.12.2 正确显示“缺少兼容 Java 8（启动时会按设置自动安装）”，1.17+/1.18.2/1.20.1/1.21.4 显示兼容 Java 21，不再把 Java 21 错标为匹配 Java 8。
+    - Fabric 步骤先调用 `fabric.listGameVersions()`，对不在官方支持列表的 1.7.10/1.12.2 直接跳过，不再请求不受支持的 profile 等超时；完整自检耗时由约 25.7 s / 40.9 s 降至 7.7 s / 8.6 s。
+  - 界面回归与文档：`renderer/js/api.js` 网页 Mock 的资源包种子改为带目录标记的 `Fresh Animations 1.9`，`scripts/ui-smoke.js` 在「版本设置页」步骤内实际点击该文件夹的禁用/启用按钮并断言 `.disabled` 与恢复原名（仍为 26 步）；`package.json` 增加 `test:content`、`test:repair`；自检脚本与 README 功能表同步更新。
+  - 版本与文档：升级 **1.5.13**（`package.json`、`package-lock.json`、`core/{accounts,curseforge,diagnostics,modrinth,net}.js` UA、`main.js`、`renderer/index.html`、`README.md`）；重建 `StartPro-Web.html`（599,710 B，SHA-256 `9e3cbcbe...f4520808f`）；`运行说明.txt` 同步为 1.5.13 压缩包名；下载站 `index.html`、`update.json`、`SHA256SUMS.txt`、`README.md` 同步为 1.5.13 并更新新版本日志卡与两项哈希（完整包 `1aded571...`、源码包 `5179c7b6...`）。
+- 验证：
+  - 语法检查通过：源码、线上 Release 源码包解压副本、发行完整包与线上暂存更新包解包后的 `app.asar` 副本全部 `node --check` 通过。
+  - 16 组离线回归全部通过：config 21、crash 7、launch（新增 4 项参数解析）、installer 13、install 4、net 28、updater 14、saves 6、java 15、diagnostics、accounts 18、version 39、servers 23、packexport 18、content 23、repair 16；在源码解压副本、发行 asar 解包副本（不设置 `NODE_PATH`）与线上镜像下载的源码包解压副本上各复跑一轮全部通过。
+  - 界面回归：`ui-smoke.js` 26 步在桌面源码（最终版本号下复跑）、发布前单文件网页版、线上更新包内的 `StartPro-Web.html` 均通过且零 JS 异常；合并后的「版本设置页」步骤耗时 4.2 s，包含带版本号资源包文件夹禁用/启用断言。
+  - 真实网络 `--full` 自检（全新目录，6 个代表版本）：1.21.4 19.2 s、1.16.5 19.7 s、1.18.2 25.2 s、1.7.10 7.7 s、1.12.2 8.6 s、1.20.1 60.4 s，全部退出 0；六个版本客户端 jar 的 SHA-1 均与官方清单一致；Fabric 在 1.16.5/1.18.2/1.20.1/1.21.4 安装通过、classpath 正常，在 1.7.10/1.12.2 正确跳过；Modrinth 与启动链路均通过。
+  - 真实修复实测：复制 1.7.10 已安装版本后将客户端 jar 截为 0 字节，`checkLaunchFiles` 返回 `ok=false, missingClient=true`；`repairVersion` 3.05 s 仅补全 client 1 项，jar 恢复为 5,256,245 B、SHA-1 `e80d9b3b...`，启动前检查恢复 `ok=true`。真实 1.21.4 与 1.21.4-Fabric 0.20.1 版本检查均为完整，执行修复 `totalFixed=0, errors=0`，无误报或重复下载。
+  - 发布包与升级链路：完整包 `StartPro-Launcher-1.5.13.zip`（105,009,075 B，SHA-256 `1aded571...`）、源码包（903,145 B，SHA-256 `5179c7b6...`）、校验文件（197 B，SHA-256 `9076b201...`）均 `unzip -t` 无错误，顶层结构与 1.5.12 一致；解包 asar 与源码逐文件一致，`StartPro-Web.html` 与 `adm-zip@0.5.16` 均随包携带；从线上镜像下载的源码包解压执行 `build-web.js` 可复现相同网页哈希。
+  - 真实更新器实测（解包 asar，`env -u NODE_PATH`）：1.5.13 自身 `check` 0.913 s 得 `hasUpdate=false`，把当前版本设为 1.5.12 时 0.189 s 得 `hasUpdate=true`；`stageUpdate` 7.802 s 下载/校验/解压 105,009,075 B（29 次进度），暂存 `resources/app.asar` 与本地 SHA-256 一致、网页哈希一致，暂存 asar 脱离 `NODE_PATH` 可解析 adm-zip 并自检 `hasUpdate=false`。1.5.11 发行 asar 脱离 `NODE_PATH` 实测 `check` 3.735 s 得 1.5.13、`stageUpdate` 4.760 s 成功暂存同哈希 asar。复现 1.5.12 发行 asar 脱离 `NODE_PATH` 加载更新器确为 `MODULE_NOT_FOUND: adm-zip`，加外部 `NODE_PATH` 后可识别 1.5.13——说明 1.5.12 完整包无法内置自动更新，用户需手动下载 1.5.13，1.5.13 起恢复完整功能。
+  - 下载实测：gh-proxy 镜像经 `core/net.downloadFile` 下载完整包 8.749 s / 11.45 MB/s / 32 次进度回调，二次调用 167 ms 命中缓存，SHA-256 正确且无 `.tmp`/`.tmp.json` 残留；官方直链 2.477 s / 40.43 MB/s / 16 次进度回调，无残留；镜像下载线上源码包 2.243 s，哈希校验通过。
+  - 线上核对：GitHub Pages 对 `7ab6112` 构建 `built`；线上首页 301,546 B（无头 Chromium dump 301,590 B），含 `LATEST RELEASE · 1.5.13`、`下载 1.5.13`、当前版本日志卡与两项新 SHA-256，旧 `v1.5.12` 下载链接和旧哈希残留均为 0；无头 Chromium 标题正常、无未捕获 JS 错误；线上 `update.json`、raw 清单、`SHA256SUMS.txt` 与仓库一致（`SHA256SUMS.txt` 曾遇到一次 Pages 代理超时文本，重试后逐字节一致）；Release `v1.5.13` 非 draft/非 prerelease，三个附件 `uploaded`，GitHub 服务端 digest 与本地 SHA-256 完全一致，范围请求均 206、完整请求均 200。
+  - 发布后线上轮询（06:25–06:41，共 28 轮常规轮询）：首页 28/28 次 200；`update.json` 27/28 次 200（06:28:17 一次 503 后恢复）；`SHA256SUMS.txt` 26/28 次 200（06:31:54、06:40:41 各一次 503 后恢复；另 06:25 首次抓取遇到一次 Pages 代理超时文本，立即重试逐字节一致）；Release 附件范围请求 28/28 次 206；raw 清单 28/28 次 200。GitHub Pages 偶发 503 与历史一致，raw 回退稳定。
+- 发布：是。功能/下载站 commit `7ab6112`（含源码、下载站、校验文件与 README），已推送 `origin/main`；Release `v1.5.13`：https://github.com/ACMagnus/StartPro-Launcher/releases/tag/v1.5.13
+  - `StartPro-Launcher-1.5.13.zip`（105,009,075 B）SHA-256：1aded571c01d5df4ef643836e2271dfd901dea01915d6557a4682ff4e5177cc1
+  - `StartPro-Launcher-1.5.13-source.zip`（903,145 B）SHA-256：5179c7b638610b3a4dfb04ff5fe1eae8d2bf10418e1104a7f280ecd64b3973a0
+  - `StartPro-Launcher-1.5.13-SHA256SUMS.txt`（197 B）SHA-256：9076b2014939b1d9275badc05af403a94d17cf47d4b027999f4fc5b7ef93b76a
+- 遗留/下轮优先：
+  - **1.5.12 完整包内置自动更新不可用**：因缺少 `adm-zip`，1.5.12 用户无法在启动器内检查/安装 1.5.13，需手动下载 1.5.13 完整包覆盖；1.5.13 已修复并实测可更新。后续发布打包必须继续把 `node_modules/adm-zip` 打入 `app.asar`（1.5.10/1.5.11 与 1.5.13 为 85 条目），建议下轮补入可重复的发行打包/解包依赖检查脚本，防止再次遗漏。
+  - **启动并发与取消时序（代码复核发现，未改动已发布版本）**：`main.js` 的 `launch:start` 仅在入口检查 `runningGame`，但 `runningGame` 在账号校验、文件检查、Java 自动安装等多个 `await` 之后才赋值，IPC 被并发调用时多个启动流程可能同时通过检查并各起一个游戏进程；`launch:stop` 在自动安装 Java 期间只置全局 `launchCancel=true`，不会中止正在进行的下载，且下一次 `launch:start` 会立即把 `launchCancel` 复位为 false，导致被取消的旧流程可能继续启动。下轮优先改为每次启动独立代次/取消令牌并在整个流程期间维护 in-flight 状态，取消时同步中止对应下载任务，并补主进程流程回归测试。
+  - 历史未完成验证项保持不变：NeoForge 1.21.4（21.4.161）实机安装受 JDK 21 默认信任库 PKIX 与 `maven.neoforged.net` 503/超时阻塞，仅离线 mock；Windows 文件替换式自更新未在真实 Windows Electron 实机验证；macOS 自动安装仅路径/命令模拟与离线测试；分段 `.tmp` 跨进程恢复在源文件内容变化时仍依赖最终 SHA-256 兜底重下。
+  - GitHub Pages 偶发 503/代理超时（本轮首页、`update.json`、`SHA256SUMS.txt` 均各有 1 次异常后恢复），Release 附件 206 与 raw 回退稳定；属托管侧抖动。
+  - `core/launch.js` 的 `checkLaunchFiles` 对客户端 jar 仍有两次 `statSync`（无功能影响，可下次顺手合并）；继承版本若子版本目录存在独立且内容合法的 jar，`clientJarTarget` 以底座官方大小判定时可能额外下载一次底座 jar，但不覆盖子版本 jar，不影响启动。
+- 本轮结束：2026-12-21 06:42（自 2026-12-21 06:11:19 起实际迭代约 30–31 分钟，满足不少于 30 分钟约束）。
