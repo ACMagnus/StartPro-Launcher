@@ -7,12 +7,11 @@
     if (PCL.state.settings.themeColor) {
       document.documentElement.style.setProperty('--accent', PCL.state.settings.themeColor);
     }
-    // 版本号
+    // 版本号：直接复用首屏并发拉取到的 appInfo，不再多发一次 IPC
     try {
-      const info = await API.appInfo();
+      const info = PCL.state.pageData.appInfo || {};
       const el = PCL.$('#brandVer');
       if (el && info.version) el.textContent = 'v' + info.version;
-      PCL.state.pageData.appInfo = info;
     } catch (e) {}
 
     // 后台自动寻找本机 Java；找不到不阻塞界面，打开设置时会复用这份结果
@@ -44,7 +43,7 @@
       if (hp === 'version') PCL.state.pageData.vTab = ht;
       if (hp === 'more') PCL.state.pageData.moreTab = ht;
     }
-    if (hp && window.PCLPages[hp]) await PCL.go(hp);
+    if (hp && (window.PCLPages[hp] || PCL.ensurePage)) await PCL.go(hp);
     window.addEventListener('hashchange', () => {
       const h = (location.hash || '').replace('#', '');
       const [p, t] = h.split(':');
@@ -54,7 +53,7 @@
         if (p === 'version') PCL.state.pageData.vTab = t;
         if (p === 'more') PCL.state.pageData.moreTab = t;
       }
-      if (p && window.PCLPages[p]) PCL.go(p);
+      if (p) PCL.go(p);
     });
   };
 })();

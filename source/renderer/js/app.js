@@ -344,7 +344,62 @@
   /* ------------------------------ 路由 ------------------------------ */
   let renderSeq = 0;
 
+  // 除首页外的页面脚本首屏不解析，点到哪个页面再按需加载（Web 单文件版已内联，自动跳过）
+  const PAGE_SCRIPTS = {
+    select: 'pages/select.js',
+    versions: 'pages/versions.js',
+    version: 'pages/versions.js',
+    download: 'pages/download.js',
+    multiplayer: 'pages/multiplayer.js',
+    settings: 'pages/settings.js',
+    more: 'pages/more.js',
+  };
+  const scriptLoads = {};
+  function loadScriptOnce(file) {
+    if (!scriptLoads[file]) {
+      scriptLoads[file] = new Promise((resolve, reject) => {
+        const el = document.createElement('script');
+        el.src = 'js/' + file;
+        el.async = true;
+        el.onload = () => resolve();
+        el.onerror = () => {
+          delete scriptLoads[file];
+          el.remove();
+          reject(new Error('页面脚本加载失败：' + file));
+        };
+        document.body.appendChild(el);
+      });
+    }
+    return scriptLoads[file];
+  }
+  async function ensurePage(page) {
+    if ((window.PCLPages && window.PCLPages[page]) || !PAGE_SCRIPTS[page]) return;
+    try {
+      await loadScriptOnce(PAGE_SCRIPTS[page]);
+    } catch (e) {
+      console.error('[StartPro]', e);
+    }
+  }
+  PCL.ensurePage = ensurePage;
+  function preloadPagesIdle() {
+    const files = [...new Set(Object.values(PAGE_SCRIPTS))];
+    const run = async () => {
+      for (const file of files) {
+        // 同一个文件可能注册多个页面（versions.js 同时注册 versions 和 version）
+        const loaded = Object.keys(PAGE_SCRIPTS).some((k) => PAGE_SCRIPTS[k] === file && window.PCLPages && window.PCLPages[k]);
+        if (loaded) continue;
+        try {
+          await loadScriptOnce(file);
+        } catch {}
+        await new Promise((r) => setTimeout(r, 0));
+      }
+    };
+    if (window.requestIdleCallback) window.requestIdleCallback(() => run(), { timeout: 900 });
+    else setTimeout(run, 120);
+  }
+
   PCL.go = async (page, params = {}) => {
+    await ensurePage(page);
     PCL.state.page = page;
     PCL.state.params = params;
     syncNav();
@@ -622,6 +677,8 @@
     });
 
     await PCL.go('home');
+    // 首页显示后再利用空闲时间预取其余页面脚本，既不影响首屏，首次切换页面也无需等待
+    preloadPagesIdle();
 
     // 自动更新：不占启动关键路径。弹窗/游戏中自动延后，避免因为用户当时不在首页而永久跳过。
     PCL.updateAuto = { checked: false, running: false, timer: null };

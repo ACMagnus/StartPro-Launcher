@@ -3,12 +3,14 @@
  * 启动参数构建与游戏进程管理
  */
 const fs = require('fs');
+const fsp = fs.promises;
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
 const { spawn, execFile } = require('child_process');
 const { mergeVersionJson, versionGameDir, versionDir } = require('./version');
 const { rulesAllow, libraryArtifact, osName } = require('./install');
+const LAUNCHER_VERSION = require('../package.json').version;
 
 /** 离线账号 UUID：与官方一致（MD5("OfflinePlayer:"+name) 带连字符） */
 function offlineUuid(name) {
@@ -102,7 +104,7 @@ function buildLaunch(opts) {
     user_properties: account.properties ? JSON.stringify(account.properties) : '{}',
     natives_directory: natives,
     launcher_name: 'StartPro Launcher',
-    launcher_version: '1.2.3',
+    launcher_version: LAUNCHER_VERSION,
     classpath: cp.join(path.delimiter),
     classpath_separator: path.delimiter,
     library_directory: path.join(gameDir, 'libraries'),
@@ -116,7 +118,7 @@ function buildLaunch(opts) {
   const jvmArgs = [];
   jvmArgs.push(`-Djava.library.path=${natives}`);
   jvmArgs.push(`-Dminecraft.launcher.brand=${opts.launcherBrand || 'StartPro'}`);
-  jvmArgs.push('-Dminecraft.launcher.version=1.2.3');
+  jvmArgs.push(`-Dminecraft.launcher.version=${LAUNCHER_VERSION}`);
   if (opts.gameTitle) jvmArgs.push(`-Dminecraft.window.title=${opts.gameTitle}`);
   jvmArgs.push('-Dfile.encoding=UTF-8');
   if (version.arguments) {
@@ -194,8 +196,30 @@ function buildLaunch(opts) {
   };
 }
 
-/** 探测 Java 可执行文件版本信息 */
-function probeJava(javaPath) {
+/** 探测 Java 可执行文件版本信息（成功结果按路径 + 修改时间缓存，重复启动不再起子进程） */
+const probeCache = new Map();
+const PROBE_TTL = 5 * 60 * 1000;
+
+async function probeJava(javaPath) {
+  if (!javaPath) return null;
+  let sig = '';
+  try {
+    const st = await fsp.stat(javaPath);
+    sig = `${st.mtimeMs}:${st.size}`;
+  } catch {
+    return null;
+  }
+  const hit = probeCache.get(javaPath);
+  if (hit && hit.sig === sig && Date.now() - hit.at < PROBE_TTL) return { ...hit.info };
+  const info = await probeJavaUncached(javaPath);
+  if (info) {
+    if (probeCache.size > 300) probeCache.clear();
+    probeCache.set(javaPath, { sig, at: Date.now(), info });
+  }
+  return info;
+}
+
+function probeJavaUncached(javaPath) {
   return new Promise((resolve) => {
     execFile(javaPath, ['-version'], { timeout: 8000 }, (err, stdout, stderr) => {
       const text = `${stdout || ''}${stderr || ''}`;
@@ -250,30 +274,54 @@ const JAVA_SKIP_DIRS = new Set([
 ]);
 
 /** 在指定根目录下按 JDK 目录结构扫描，限制深度和目录数量，避免扫全盘 */
-function scanJavaRoot(root, maxDepth, source, found, stats) {
+async function existsDirAsync(p) {
+  try {
+    return (await fsp.stat(p)).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+async function existsFileAsync(p) {
+  try {
+    return (await fsp.stat(p)).isFile();
+  } catch {
+    return false;
+  }
+}
+
+async function mapLimit(items, limit, fn) {
+  let idx = 0;
+  const run = async () => {
+    while (idx < items.length) await fn(items[idx++]);
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length || 1) }, run));
+}
+
+/** 异步扫描 JDK 目录：不再用 readdirSync/statSync 阻塞主进程事件循环 */
+async function scanJavaRoot(root, maxDepth, source, found, stats) {
   if (!root || stats.dirs >= 2400) return;
   const dir = path.resolve(root);
-  if (!existsDir(dir)) return;
+  if (!(await existsDirAsync(dir))) return;
   stats.dirs += 1;
   for (const p of javaHomes(dir)) {
-    if (existsFile(p) && !found.has(p)) found.set(p, source);
+    if (!found.has(p) && (await existsFileAsync(p))) found.set(p, source);
   }
   if (maxDepth <= 0) return;
   let entries;
   try {
-    entries = fs.readdirSync(dir, { withFileTypes: true });
+    entries = await fsp.readdir(dir, { withFileTypes: true });
   } catch {
     return;
   }
+  const children = [];
   for (const ent of entries) {
     if (!ent.isDirectory()) continue;
     const name = ent.name;
     if (JAVA_SKIP_DIRS.has(name.toLowerCase())) continue;
-    const child = path.join(dir, name);
-    // 深度由 maxDepth 控制；对明确选定的 JDK/启动器目录逐层检查，
-    // 不靠目录名过滤，避免漏掉 `21.0.5-tem`、`jdk-17.0.8` 这类版本目录。
-    scanJavaRoot(child, maxDepth - 1, source, found, stats);
+    children.push(path.join(dir, name));
   }
+  await mapLimit(children, 6, (child) => scanJavaRoot(child, maxDepth - 1, source, found, stats));
 }
 
 function registryQuery(key) {
@@ -333,10 +381,42 @@ function probeCandidates(candidates) {
       if (info) results.push({ ...info, source: source || '' });
     }
   };
-  return Promise.all(Array.from({ length: Math.min(4, queue.length) }, worker)).then(() => results);
+  return Promise.all(Array.from({ length: Math.min(6, queue.length) }, worker)).then(() => results);
+}
+
+/* 检测结果缓存：启动游戏、打开设置、安装加载器都会问同一份 Java 列表，
+   5 分钟内直接复用，避免每次都扫目录 + 逐个执行 java -version。 */
+const JAVA_CACHE_TTL = 5 * 60 * 1000;
+let javaCache = null;
+let javaPending = null;
+const cloneJava = (list) => list.map((j) => ({ ...j }));
+
+function invalidateJavaCache() {
+  javaCache = null;
+  javaPending = null;
+  probeCache.clear();
 }
 
 async function detectJavaList(extraPaths = []) {
+  const key = JSON.stringify(Array.isArray(extraPaths) ? extraPaths.filter(Boolean).slice().sort() : []);
+  if (javaCache && javaCache.key === key && Date.now() - javaCache.at < JAVA_CACHE_TTL) {
+    return cloneJava(javaCache.list);
+  }
+  if (javaPending && javaPending.key === key) return cloneJava(await javaPending.promise);
+  let promise;
+  promise = detectJavaListUncached(extraPaths)
+    .then((list) => {
+      javaCache = { key, at: Date.now(), list };
+      return list;
+    })
+    .finally(() => {
+      if (javaPending && javaPending.promise === promise) javaPending = null;
+    });
+  javaPending = { key, promise };
+  return cloneJava(await promise);
+}
+
+async function detectJavaListUncached(extraPaths = []) {
   const found = new Map();
   const stats = { dirs: 0 };
   const exe = osName() === 'windows' ? 'java.exe' : 'java';
@@ -452,7 +532,7 @@ async function detectJavaList(extraPaths = []) {
     addRoot('/snap', 'Snap', 1);
   }
 
-  for (const [root, source, depth] of roots) scanJavaRoot(root, depth, source, found, stats);
+  await mapLimit(roots, 4, ([root, source, depth]) => scanJavaRoot(root, depth, source, found, stats));
 
   // PATH 里可能还有 java 的软链（Windows 上是 where.exe 返回的多个位置）
   if (win) {
@@ -538,4 +618,4 @@ function resolveClientJar(versionId, gameDir, depth = 0) {
   return null;
 }
 
-module.exports = { buildLaunch, launchGame, detectJavaList, probeJava, offlineUuid, defaultMemory, resolveClientJar };
+module.exports = { buildLaunch, launchGame, detectJavaList, invalidateJavaCache, probeJava, offlineUuid, defaultMemory, resolveClientJar };

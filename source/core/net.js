@@ -9,7 +9,7 @@ const { Readable, Transform } = require('stream');
 const { pipeline } = require('stream/promises');
 const fsp = fs.promises;
 
-const UA = 'StartPro/1.2.4 (Electron)';
+const UA = 'StartPro/1.2.5 (Electron)';
 
 async function fetchJson(url, { timeout = 20000, retries = 3 } = {}) {
   let lastErr;
@@ -41,14 +41,22 @@ async function fetchText(url, { timeout = 20000, retries = 3 } = {}) {
   throw new Error(`请求失败：${lastErr && lastErr.message ? lastErr.message : lastErr}`);
 }
 
-async function sha1File(file) {
+function hashFile(file, algo) {
   return new Promise((resolve, reject) => {
-    const hash = crypto.createHash('sha1');
+    const hash = crypto.createHash(algo);
     const rs = fs.createReadStream(file);
     rs.on('error', reject);
     rs.on('data', (c) => hash.update(c));
     rs.on('end', () => resolve(hash.digest('hex')));
   });
+}
+
+async function sha1File(file) {
+  return hashFile(file, 'sha1');
+}
+
+async function sha256File(file) {
+  return hashFile(file, 'sha256');
 }
 
 async function exists(p) {
@@ -62,13 +70,22 @@ async function exists(p) {
 
 const SEG_MIN = 4 * 1024 * 1024;
 const SEG_TIMEOUT = 3 * 60 * 1000;
+const BLOCK_IDLE = Number(process.env.SPL_BLOCK_IDLE) || 15000; // 单块 15 秒没有收到任何字节就判定连接卡死并重连
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** 分段数随体积增长，上限 16，避免大文件被单连接限速 */
+/** 并发连接数随体积增长，上限 24，避免大文件被单连接限速 */
 function segmentsFor(size) {
+  if (size >= 192 * 1024 * 1024) return 24;
   if (size >= 96 * 1024 * 1024) return 16;
   if (size >= 48 * 1024 * 1024) return 12;
   if (size >= 16 * 1024 * 1024) return 8;
   return 4;
+}
+
+/** 动态块大小：每个工作线程分到约 2 个块，既保留慢连接任务窃取，又避免过多小请求的开销 */
+function blockSizeFor(size, workers) {
+  const per = Math.ceil(size / Math.max(1, workers * 2));
+  return Math.max(1024 * 1024, Math.min(8 * 1024 * 1024, per));
 }
 
 /** 第三方反代（gh-proxy 等）不支持并发 Range，大文件分段会挂起，只走单连接 */
@@ -96,7 +113,8 @@ async function probeRemote(url, { timeout = 12000 } = {}) {
       if (res.body) await res.body.cancel();
     } catch {}
     if (!total) return { ok: false };
-    return { ok: true, total, ranges: true };
+    // 记录 302 跳转后的最终 CDN 地址：所有分段直接打 CDN，省掉每块一次跳转往返
+    return { ok: true, total, ranges: true, url: res.url || url };
   } catch {
     return { ok: false };
   }
@@ -104,86 +122,115 @@ async function probeRemote(url, { timeout = 12000 } = {}) {
 
 async function downloadSegmented(url, dest, size, { timeout = 30 * 60 * 1000, onProgress = null } = {}) {
   if (!size || size < SEG_MIN) return downloadOnce(url, dest, { timeout, size, onProgress });
-  const parts = segmentsFor(size);
-  const chunk = Math.ceil(size / parts);
+  const workers = segmentsFor(size);
+  const block = blockSizeFor(size, workers);
+  const totalBlocks = Math.ceil(size / block);
   const tmp = dest + '.tmp';
   await fsp.mkdir(path.dirname(dest), { recursive: true });
 
-  // 直接写入目标临时文件的对应偏移，避免先写 part 再顺序拼接：
-  // 少一遍完整磁盘读写，也避免大文件占用双倍临时空间。
-  await fsp.writeFile(tmp, Buffer.alloc(0));
-  await fsp.truncate(tmp, size);
+  // 预分配目标临时文件，所有工作线程用同一个 FileHandle 按偏移写入（pwrite），
+  // 不需要先写分片再拼接，也不存在多个写流竞争截断的问题。
+  const fh = await fsp.open(tmp, 'w+');
+  await fh.truncate(size);
 
-  const writeAt = async (buf, start) => {
-    const fh = await fsp.open(tmp, 'r+');
-    try {
-      await fh.write(buf, 0, buf.length, start);
-    } finally {
-      await fh.close();
-    }
-  };
-
-  const segBytes = new Array(parts).fill(0);
+  const segBytes = new Uint32Array(totalBlocks);
+  let nextBlock = 0;
+  let rangeUnsupported = false;
+  const rangeAbort = new AbortController();
   let lastReport = 0;
+  let lastTotal = 0;
+  const sumBytes = () => {
+    let n = 0;
+    for (let i = 0; i < totalBlocks; i++) n += segBytes[i];
+    return n;
+  };
   const report = (force = false) => {
     if (!onProgress) return;
     const now = Date.now();
-    if (!force && now - lastReport < 250) return;
+    if (!force && now - lastReport < 120) return;
     lastReport = now;
-    onProgress(Math.min(size, segBytes.reduce((a, b) => a + b, 0)), size);
+    lastTotal = Math.min(size, sumBytes());
+    onProgress(lastTotal, size);
   };
   report(true);
 
-  const tasks = [];
-  for (let i = 0; i < parts; i++) {
-    const start = i * chunk;
-    if (start >= size) break;
-    const end = Math.min(size - 1, start + chunk - 1);
-    tasks.push((async () => {
-      const expected = end - start + 1;
-      let lastErr;
-      for (let attempt = 0; attempt < 3; attempt++) {
-        try {
-          const res = await fetch(url, {
-            headers: { 'User-Agent': UA, Range: `bytes=${start}-${end}`, 'Accept-Encoding': 'identity' },
-            signal: AbortSignal.timeout(Math.min(timeout, SEG_TIMEOUT)),
-          });
-          if (res.status !== 206) throw new Error('RANGE_UNSUPPORTED');
-          let written = 0;
-          segBytes[i] = 0;
-          if (res.body) {
-            const out = fs.createWriteStream(tmp, { flags: 'r+', start });
-            const counter = new Transform({
-              transform(chunkBuf, enc, cb) {
-                written += chunkBuf.length;
-                segBytes[i] = written;
-                report();
-                cb(null, chunkBuf);
-              },
-            });
-            await pipeline(Readable.fromWeb(res.body), counter, out);
-          } else {
-            const buf = Buffer.from(await res.arrayBuffer());
-            written = buf.length;
-            segBytes[i] = written;
-            report(true);
-            await writeAt(buf, start);
-          }
-          if (written !== expected) throw new Error('SEGMENT_SIZE_MISMATCH');
-          return;
-        } catch (e) {
-          lastErr = e;
-          // Range 不被支持时没必要对每个分段重复重试，直接回退单连接
-          if (e && e.message === 'RANGE_UNSUPPORTED') break;
-          if (attempt < 2) await new Promise((r) => setTimeout(r, 350 * (attempt + 1)));
+  const writeBlock = async (bi) => {
+    const start = bi * block;
+    const end = Math.min(size - 1, start + block - 1);
+    const expected = end - start + 1;
+    let lastErr = null;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      if (rangeUnsupported) throw new Error('RANGE_UNSUPPORTED');
+      const controller = new AbortController();
+      const idle = setTimeout(() => controller.abort(new Error('STALLED')), BLOCK_IDLE);
+      const hard = setTimeout(() => controller.abort(new Error('BLOCK_TIMEOUT')), Math.min(timeout, SEG_TIMEOUT));
+      const signal = AbortSignal.any ? AbortSignal.any([controller.signal, rangeAbort.signal]) : controller.signal;
+      try {
+        const res = await fetch(url, {
+          headers: { 'User-Agent': UA, Range: `bytes=${start}-${end}`, 'Accept-Encoding': 'identity' },
+          signal,
+        });
+        if (res.status !== 206) {
+          try {
+            if (res.body) await res.body.cancel();
+          } catch {}
+          throw new Error('RANGE_UNSUPPORTED');
         }
+        if (!res.body) throw new Error('EMPTY_BODY');
+        idle.refresh();
+        let written = 0;
+        segBytes[bi] = 0;
+        // 每个块用独立的写流顺序落盘（pipeline 自动处理背压），块内失败只需重下这一小块
+        const out = fs.createWriteStream(tmp, { flags: 'r+', start });
+        const counter = new Transform({
+          transform(chunkBuf, enc, cb) {
+            idle.refresh();
+            written += chunkBuf.length;
+            segBytes[bi] = Math.min(written, expected);
+            report();
+            cb(null, chunkBuf);
+          },
+        });
+        await pipeline(Readable.fromWeb(res.body), counter, out);
+        if (written !== expected) throw new Error('SEGMENT_SHORT');
+        return;
+      } catch (e) {
+        lastErr = e;
+        segBytes[bi] = 0;
+        if (e && e.message === 'RANGE_UNSUPPORTED') {
+          rangeUnsupported = true;
+          try {
+            rangeAbort.abort();
+          } catch {}
+          break;
+        }
+        if (attempt < 3) await sleep(250 * (attempt + 1));
+      } finally {
+        clearTimeout(idle);
+        clearTimeout(hard);
       }
-      throw lastErr || new Error('SEGMENT_FAILED');
-    })());
+    }
+    report(true);
+    throw lastErr || new Error('SEGMENT_FAILED');
+  };
+
+  const worker = async () => {
+    while (!rangeUnsupported) {
+      const bi = nextBlock++;
+      if (bi >= totalBlocks) return;
+      await writeBlock(bi);
+    }
+  };
+
+  let failed = false;
+  try {
+    const settled = await Promise.allSettled(Array.from({ length: Math.min(workers, totalBlocks) }, worker));
+    failed = rangeUnsupported || settled.some((x) => x.status === 'rejected');
+  } finally {
+    await fh.close().catch(() => {});
   }
 
-  const settled = await Promise.allSettled(tasks);
-  if (settled.some((x) => x.status === 'rejected')) {
+  if (failed) {
     await fsp.unlink(tmp).catch(() => {});
     return downloadOnce(url, dest, { timeout, size, onProgress });
   }
@@ -250,9 +297,12 @@ async function downloadOnce(url, dest, { timeout = 30 * 60 * 1000, size = 0, onP
  * 下载单个文件（带重试 + 可选的 sha1 校验）
  */
 async function downloadFile(url, dest, opts = {}) {
-  const { sha1 = null, size = 0, retries = 3, onProgress = null } = opts;
+  const { sha1 = null, sha256 = null, size = 0, retries = 3, onProgress = null } = opts;
   if (await exists(dest)) {
-    if (sha1) {
+    if (sha256) {
+      const h = await sha256File(dest);
+      if (h === sha256) return { cached: true, bytes: size };
+    } else if (sha1) {
       const h = await sha1File(dest);
       if (h === sha1) return { cached: true, bytes: size };
     } else {
@@ -261,21 +311,29 @@ async function downloadFile(url, dest, opts = {}) {
     }
     await fsp.unlink(dest).catch(() => {});
   }
-  // 调用方没给大小时（更新包、整合包文件等）先探测一次：能分段就分段，别让大文件卡在单连接
+  // 先探测一次：拿到跳转后的最终 CDN 地址，并补全未知大小（更新包、整合包、JDK 等）。
+  // 这样每个分段请求直接命中 CDN，不用每块都重新走一遍 302 跳转。
   let effectiveSize = size || 0;
-  if (!effectiveSize) {
+  let targetUrl = url;
+  if (!isProxyUrl(url)) {
     const probe = await probeRemote(url);
-    if (probe.ok && probe.ranges && probe.total >= SEG_MIN) effectiveSize = probe.total;
+    if (probe.ok && probe.ranges) {
+      targetUrl = probe.url || url;
+      if (!effectiveSize) effectiveSize = probe.total;
+    }
   }
   let lastErr;
   for (let i = 0; i < retries; i++) {
     try {
       const canSegment = effectiveSize >= SEG_MIN && !isProxyUrl(url);
       const bytes = canSegment
-        ? await downloadSegmented(url, dest, effectiveSize, { onProgress })
+        ? await downloadSegmented(targetUrl, dest, effectiveSize, { onProgress })
         : await downloadOnce(url, dest, { size: effectiveSize, onProgress });
       if (effectiveSize && bytes !== effectiveSize) throw new Error(`size mismatch ${bytes}/${effectiveSize}`);
-      if (sha1) {
+      if (sha256) {
+        const h = await sha256File(dest);
+        if (h !== sha256) throw new Error('sha256 mismatch');
+      } else if (sha1) {
         const h = await sha1File(dest);
         if (h !== sha1) throw new Error('sha1 mismatch');
       }
@@ -283,6 +341,7 @@ async function downloadFile(url, dest, opts = {}) {
       return { cached: false, bytes };
     } catch (e) {
       lastErr = e;
+      await fsp.unlink(dest).catch(() => {});
       await new Promise((r) => setTimeout(r, 400 * (i + 1)));
     }
   }
@@ -325,4 +384,4 @@ function applyMirror(url, mirror) {
     .replace('https://resources.download.minecraft.net', 'https://bmclapi2.bangbang93.com/assets');
 }
 
-module.exports = { fetchJson, fetchText, downloadFile, pool, sha1File, exists, applyMirror, UA, segmentsFor, probeRemote, isProxyUrl, SEG_MIN };
+module.exports = { fetchJson, fetchText, downloadFile, pool, sha1File, sha256File, exists, applyMirror, UA, segmentsFor, blockSizeFor, probeRemote, isProxyUrl, SEG_MIN, downloadSegmented, downloadOnce };

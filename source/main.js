@@ -9,32 +9,51 @@ const os = require('os');
 const fs = require('fs');
 const { execFile } = require('child_process');
 const fsp = fs.promises;
-const AdmZip = require('adm-zip');
 
 app.setName('StartPro Launcher');
 
-const { Config } = require('./core/config');
+/* 首屏只加载启动必需的模块；其余按首次使用懒加载，减少主进程冷启动解析耗时。
+   懒加载代理在第一次读取属性时才 require，模块内部仍可正常拿到自己的导出对象。 */
+function lazyModule(id) {
+  let mod = null;
+  return new Proxy(
+    {},
+    {
+      get(_, prop) {
+        if (!mod) mod = require(id);
+        const v = mod[prop];
+        return typeof v === 'function' ? v.bind(mod) : v;
+      },
+    }
+  );
+}
+let _AdmZip = null;
+function getAdmZip() {
+  if (!_AdmZip) _AdmZip = require('adm-zip');
+  return _AdmZip;
+}
+
+const { Config, MIRROR_HOSTS } = require('./core/config');
 const { fetchJson } = require('./core/net');
-const { MIRROR_HOSTS } = require('./core/config');
 const versionMod = require('./core/version');
 const { installVersion } = require('./core/install');
-const fabric = require('./core/fabric');
-const forge = require('./core/forge');
-const modrinth = require('./core/modrinth');
-const curseforge = require('./core/curseforge');
-const optifine = require('./core/optifine');
-const quilt = require('./core/quilt');
-const updater = require('./core/updater');
-const ai = require('./core/ai');
-const packexport = require('./core/packexport');
-const accounts = require('./core/accounts');
-const authlib = require('./core/authlib');
 const { buildLaunch, launchGame, detectJavaList, probeJava, defaultMemory } = require('./core/launch');
 const java = require('./core/java');
-const { startLanScan } = require('./core/lanscan');
-const diagnostics = require('./core/diagnostics');
-const crash = require('./core/crash');
-const content = require('./core/content');
+const fabric = lazyModule('./core/fabric');
+const forge = lazyModule('./core/forge');
+const modrinth = lazyModule('./core/modrinth');
+const curseforge = lazyModule('./core/curseforge');
+const optifine = lazyModule('./core/optifine');
+const quilt = lazyModule('./core/quilt');
+const updater = lazyModule('./core/updater');
+const ai = lazyModule('./core/ai');
+const packexport = lazyModule('./core/packexport');
+const accounts = lazyModule('./core/accounts');
+const authlib = lazyModule('./core/authlib');
+const lanscan = lazyModule('./core/lanscan');
+const diagnostics = lazyModule('./core/diagnostics');
+const crash = lazyModule('./core/crash');
+const content = lazyModule('./core/content');
 
 let win = null;
 let config = null;
@@ -151,6 +170,7 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
+      spellcheck: false,
     },
   });
   try {
@@ -432,6 +452,7 @@ function registerIpc() {
       filters: [{ name: 'ZIP 压缩包', extensions: ['zip'] }],
     });
     if (picked.canceled || !picked.filePath) return { ok: false, canceled: true };
+    const AdmZip = getAdmZip();
     const zip = new AdmZip();
     zip.addLocalFolder(src, id, (p) => !/(^|[\\/])(natives|logs)([\\/]|$)/.test(p) && !/\.log$/i.test(p));
     zip.writeZip(picked.filePath);
@@ -549,7 +570,7 @@ function registerIpc() {
     if (!acc || acc.type !== 'msa' || !acc.accessToken) return { ok: false };
     try {
       const res = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.2.4' },
+        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.2.5' },
         signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) return { ok: false };
@@ -1553,6 +1574,7 @@ function registerIpc() {
   ipcMain.handle('install:pack', async (e, filePath) => {
     const task = makeTask('modpack', '安装整合包');
     try {
+      const AdmZip = getAdmZip();
       const zip = new AdmZip(filePath);
       const isCurse = !!zip.getEntry('manifest.json');
       const javaPath = await pickJava();
@@ -1588,7 +1610,7 @@ function registerIpc() {
   // —— 联机 ——
   ipcMain.handle('lan:start', async () => {
     if (lanScanner) return { ok: true };
-    lanScanner = startLanScan((server) => send('lan:server', server));
+    lanScanner = lanscan.startLanScan((server) => send('lan:server', server));
     return { ok: true };
   });
   ipcMain.handle('lan:stop', () => {
@@ -1752,6 +1774,10 @@ function ensureDesktopShortcut() {
   if (process.platform !== 'win32') return;
   try {
     const desktop = app.getPath('desktop');
+    // 快捷方式已存在且没有旧品牌残留时直接跳过：不再每次启动都拉起一次 PowerShell
+    const lnkPath = path.join(desktop, 'StartPro Launcher.lnk');
+    const legacyLeft = ['Pro Start.lnk', 'StartPro.lnk'].some((n) => fs.existsSync(path.join(desktop, n)));
+    if (!legacyLeft && fs.existsSync(lnkPath)) return;
     const target = app.isPackaged ? process.execPath : path.join(__dirname, 'start.bat');
     const icon = app.isPackaged ? process.execPath : path.join(__dirname, 'renderer', 'assets', 'icon.ico');
     const work = app.isPackaged ? path.dirname(process.execPath) : __dirname;

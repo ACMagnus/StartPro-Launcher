@@ -8,8 +8,8 @@ const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
-const { fetchJson } = require('./net');
-const { probeJava, detectJavaList } = require('./launch');
+const { fetchJson, downloadFile } = require('./net');
+const { probeJava, detectJavaList, invalidateJavaCache } = require('./launch');
 
 const API_BASE = 'https://api.adoptium.net/v3';
 
@@ -92,41 +92,6 @@ async function installedJava(rootDir) {
   return out;
 }
 
-/** 流式下载 + sha256 校验 + 进度回调 */
-async function downloadArchive(pkg, dest, onProgress) {
-  await fsp.mkdir(path.dirname(dest), { recursive: true });
-  const tmp = dest + '.part';
-  const res = await fetch(pkg.link, { headers: { 'User-Agent': 'StartPro/1.2.3' } });
-  if (!res.ok || !res.body) throw new Error(`下载失败 HTTP ${res.status}`);
-  const total = Number(res.headers.get('content-length')) || pkg.size || 0;
-  const hash = crypto.createHash('sha256');
-  let received = 0;
-  const file = fs.createWriteStream(tmp);
-  const reader = res.body.getReader();
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      received += value.length;
-      hash.update(value);
-      if (onProgress) onProgress(received, total);
-      if (!file.write(Buffer.from(value))) await new Promise((r) => file.once('drain', r));
-    }
-    await new Promise((resolve, reject) => file.end((e) => (e ? reject(e) : resolve())));
-  } catch (e) {
-    file.destroy();
-    await fsp.unlink(tmp).catch(() => {});
-    throw e;
-  }
-  const digest = hash.digest('hex');
-  if (pkg.checksum && digest !== pkg.checksum) {
-    await fsp.unlink(tmp).catch(() => {});
-    throw new Error('JDK 校验失败（sha256 不匹配）');
-  }
-  await fsp.rename(tmp, dest);
-  return dest;
-}
-
 function unzip(zipFile, target) {
   return new Promise((resolve, reject) => {
     const args =
@@ -168,7 +133,13 @@ async function installJava(major, opts = {}) {
   const pkg = await javaPackage(major);
   log(`下载 ${pkg.name}（${(pkg.size / 1024 / 1024).toFixed(0)} MB）`);
   const archive = path.join(root, 'downloads', pkg.name);
-  await downloadArchive(pkg, archive, onProgress);
+  // 走统一下载层：大文件自动分段并发 + sha256 校验，比单连接流式快数倍
+  await downloadFile(pkg.link, archive, {
+    sha256: pkg.checksum || null,
+    size: pkg.size || 0,
+    retries: 3,
+    onProgress,
+  });
 
   log('解压到 ' + dir);
   await fsp.rm(dir, { recursive: true, force: true });
@@ -182,6 +153,7 @@ async function installJava(major, opts = {}) {
   const info = await probeJava(exe);
   if (!info) throw new Error('安装的 Java 无法运行');
   await fsp.unlink(archive).catch(() => {}); // 解压成功后不再保留安装包
+  invalidateJavaCache();
   log(`安装完成：${info.output}`);
   return { ...info, dir, cached: false };
 }
@@ -221,24 +193,20 @@ async function requiredJava(versionId, gameDir) {
 /** 挑选满足要求的 Java：优先精确匹配，其次更高版本 */
 async function pickJavaFor(versionId, gameDir, settingsJava, rootDir) {
   const req = await requiredJava(versionId, gameDir);
-  const all = [];
+  const fits = (major) => major === req.major || (req.major === 17 && major === 21);
+  // 快路径：设置里手动指定的 Java 已满足要求，直接使用，不再扫描整机
   if (settingsJava) {
     const info = await probeJava(settingsJava).catch(() => null);
-    if (info) all.push(info);
+    if (info && fits(info.major)) return { required: req, java: info, list: [info] };
   }
-  all.push(...(await installedJava(rootDir)), ...(await detectJavaList([])));
-  const uniq = [];
-  const seen = new Set();
-  for (const j of all) {
-    if (!j || seen.has(j.path)) continue;
-    seen.add(j.path);
-    uniq.push(j);
-  }
-  const exact = uniq.find((j) => j.major === req.major);
-  // 只对 Java 17 放宽到 21：1.17–1.20.4 用 Java 21 通常还能跑；
-  // Java 8 必须精确匹配，Java 21+ 也不拿 Java 25 这类过新的运行库硬顶，否则容易直接崩。
-  const higher = req.major === 17 ? uniq.find((j) => j.major === 21) : null;
-  return { required: req, java: exact || higher || null, list: uniq };
+  // 其次看启动器自己装过的 Java，通常只有一个，探测很快
+  const managed = await installedJava(rootDir);
+  let fit = managed.find((j) => fits(j.major));
+  if (fit) return { required: req, java: fit, list: managed };
+  // 最后才扫描本机（带 5 分钟内存缓存 + 异步扫描，不卡主进程）
+  const list = await detectJavaList(settingsJava ? [settingsJava] : []);
+  fit = list.find((j) => fits(j.major)) || null;
+  return { required: req, java: fit, list };
 }
 
 module.exports = { platformSpec, javaCatalog, javaPackage, installJava, installedJava, requiredJava, pickJavaFor, javaRoot };

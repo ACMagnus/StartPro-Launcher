@@ -1,7 +1,7 @@
 {
-  "version": "1.2.4",
-  "notes": "版本设置里的 Mod 管理升级为内容管理：Mod / 资源包 / 光影包统一管理，显示标题、版本、简介与大小，支持启用、禁用、删除与重复检测；下载页搜索支持加载更多；大文件下载自动分段并发并增加镜像回退，速度明显提升。",
-  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.2.4/StartPro-Launcher-1.2.4.zip",
-  "sha256": "9322214fa74ad35b52193de95766e204afb0987f2f7db593f8c13bb2059c7600",
-  "publishedAt": "2026-12-19"
+  "version": "1.2.5",
+  "notes": "极致优化：首屏只加载核心模块，页面脚本按需加载 + 空闲预取；Java 扫描异步化并缓存，手动 Java 满足要求时不再扫整机；大文件下载改为块级工作窃取分段（4–24 并发、15 秒空闲自动重连），分段直连最终 CDN；Java 自动下载接入分段并校验 SHA-256；安装版本时客户端、依赖库、资源三路并行，资源并发 96。",
+  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.2.5/StartPro-Launcher-1.2.5.zip",
+  "sha256": "3a551fcb47aea246a8086ac28fccec963cd845206ed4ee69aef2b2e18d550da1",
+  "publishedAt": "2026-12-20"
 }
