@@ -139,3 +139,28 @@
   - `StartPro-Launcher-1.5.7.zip` SHA-256：10e5d7a4c48a59f8c199bf9d609c050bd1f6d495b8a6aad860b3075d26b687f4
   - `StartPro-Launcher-1.5.7-source.zip` SHA-256：0fac213ce971561c019c25f10a85c4fadf96831e6c6d7f6671009890905578a2
 - 本轮结束：2026-12-21 00:40（自 00:05:12 起实际迭代约 35 分钟，满足不少于 30 分钟约束）。遗留：Windows 文件替换自更新未实机验证；分段 `.tmp` 跨进程恢复仍只支持单连接；普通 `AbortError` 超时残片清理策略可在下一轮优化。
+
+### 1.5.8：分段下载跨进程续传、超时参数透传、启动/检查一致性、日志解码与存档导入安全
+- 改动：
+  - `core/net.js`（下载稳定性/断点恢复）：
+    - 分段下载每完成一个分块即把 `done` 位图与各块 SHA-256 写入 `.tmp.json` 元数据（串行原子写，避免并发回退）；进程被强杀/断电后，下一进程读取元数据并逐块校验哈希，只请求缺失/损坏的分块，校验通过的已完成分块直接复用；元数据与文件大小/块大小不匹配或哈希不符时自动丢弃并重下；成功、回退单连接或取消时清理 `.tmp.json`，普通失败保留元数据供后续恢复。
+    - 修复 `downloadFile` 忽略调用方 `timeout` / `idleTimeout` 选项的问题（此前测试传入但这些参数未传到底层，实际依赖模块默认值）；现在单连接与分段下载均真实透传。
+    - 仅在用户取消（`isCancelled()` / `TASK_CANCELLED`）时删除 `.tmp` 与 `.tmp.json`，普通超时/AbortError 保留可续传进度。
+  - `core/launch.js`：
+    - 启动前 `checkLaunchFiles` 对重复依赖库路径去重后再统计总数与缺失项；新增并导出 `javaFits(required, major)` 统一 Java 兼容规则（精确匹配，或 Java 17 版本兼容 Java 21）。
+    - `launchGame` 的 stdout/stderr 改为 `StringDecoder('utf8')` + 完整行缓冲：跨 data 块拆开的 UTF-8 多字节字符不再乱码，一行被拆块或末尾无换行的日志不再截断/丢失，退出前统一 flush。
+  - `core/java.js`、`core/diagnostics.js`：Java 选择与全面检查共用 `javaFits`，全面检查不再把「需要 Java 17、仅有 Java 21」误报为不匹配；全面检查依赖库同样先去重且缺失列表按路径去重，避免重复条目被算两次。
+  - `core/repair.js`、`core/install.js`：导出 `uniqLibraries`；版本修复对依赖库先去重，并按目标路径去重缺失队列，修复统计不再重复计数或并发补同一个文件。
+  - `core/saves.js`：新增 `validateZipEntries`，在解压外部存档 zip 前拒绝 `../` 路径穿越、绝对路径、Windows 盘符路径、NUL、超过 20 万条目与符号链接条目，防止恶意压缩包写出临时目录；重复导入同名世界仍自动改名不覆盖旧存档。
+  - 新增测试：`scripts/launch-test.js`（11 项：依赖去重、修复统计、Java 兼容、启动参数、UTF-8 拆块与日志行拼接）、`scripts/saves-test.js`（6 项：正常导入、同名不覆盖、路径穿越/绝对路径/盘符/符号链接拒绝）；`scripts/net-test.js` 扩至 23 项（新增超时选项透传、普通 AbortError 保进度、子进程强杀后跨进程复用已完成分块、篡改已完成分块后哈希校验重下、元数据/临时文件清理）；`scripts/diagnostics-test.js` 新增重复依赖唯一计数与 Java 17 + Java 21 兼容断言；README 同步更新并重建 `StartPro-Web.html`；版本升至 1.5.8。
+- 验证：
+  - 全量 JS `node --check` 通过；`net-test.js` 23/23；`updater-test.js` 11/11；`diagnostics-test.js` 通过；`launch-test.js` 11/11；`saves-test.js` 6/6；桌面版 `ui-smoke.js` 23 步通过；单文件 `StartPro-Web.html` 23 步冒烟通过（零 JS 异常）。
+  - 真实网络全新目录自检：1.21.4 9.4 s、1.16.5 10.7 s、1.20.1 10.4 s 全部通过；用线上镜像下载的 1.5.8 源码包复跑语法检查、`net-test` 23/23、`launch-test`、`saves-test` 6/6、1.21.4（8.5 s）与 1.16.5（9.5 s）自检均通过，源码包内无 node_modules/.git/临时文件。
+  - 真实 Forge 1.16.5 36.2.34 全新安装 99.0 s 通过（bmclapi，check 59 个依赖库 missing=0，mainClass `cpw.mods.modlauncher.Launcher`）；随后实测删除一个 Forge 依赖库与 1.16.5 客户端 jar，`repairVersion` 5.6 s 内补回 client=1、libraries=1、checked.libraries=59、errors=0，再次检查通过；Quilt 1.21.4（loader 0.24.0）全新安装 35.8 s 通过（83 个依赖库 missing=0，mainClass `org.quiltmc.loader.impl.launch.knot.KnotClient`）；Modrinth Sodium（1.21.4-fabric）安装 2.0 s 成功、内容管理器识别 `id=sodium / title=Sodium`。
+  - 真实 1.5.8 发行包 `downloadFile` 测速：gh-proxy 镜像 11.28 MB/s（8.91 s，32 次进度回调）、GitHub 直链 39.78 MB/s（2.53 s），SHA-256 均为 `ea1a2b90...`；预置一个有效分块元数据后从 GitHub 直链续传，首个进度即为已完成的 3,292,256 字节，2.33 s 完成剩余 31 块，最终 SHA-256 正确且 `.tmp`/`.tmp.json` 清理干净；块大小不匹配的元数据被拒绝并自动全量重下。
+  - 线上核对：GitHub Pages `update.json` 更新到 1.5.8，首页显示 `LATEST RELEASE · 1.5.8`、当前版本 1.5.8、1.5.7 版本回顾；raw 清单一致；1.5.7 客户端实测检查更新到 1.5.8（文件名与 SHA-256 匹配），`stageUpdate` 成功下载校验并暂存解压出 `StartPro Launcher.exe`；镜像与官方直链下载完整包 SHA-256 与清单一致。
+- 发布：是。功能/下载站 commit `cafa29f`，Release `v1.5.8`：https://github.com/ACMagnus/StartPro-Launcher/releases/tag/v1.5.8
+  - `StartPro-Launcher-1.5.8.zip`（105,352,183 B）SHA-256：ea1a2b90efdd361220925a1daced2434c7792e0de1130fc8615102bbbccda5df
+  - `StartPro-Launcher-1.5.8-source.zip`（852,941 B）SHA-256：66f5a35359b55e69d01f899b701d366dc115b5d90a5838fb1ae5f73929d2cf76
+- 未验证/遗留：NeoForge 1.21.4（21.4.161）真实安装器在云主机环境因 JDK 21 默认信任库 PKIX 失败，切换系统 CA 后 `maven.neoforged.net` 返回 503/下载超时（120 s 未完成），属上游/环境网络因素，本轮未完成 NeoForge 实机安装校验（Forge/NeoForge 代码本轮未改动）；Windows 文件替换自更新仍未在真实 Windows Electron 实机验证；分段 `.tmp` 跨进程续传验证覆盖同目标同内容文件，若下载中途源文件内容变化仍依赖最终 SHA-256 校验兜底后重下。
+- 本轮结束：2026-12-21 01:38（自 01:08:23 起实际迭代约 30 分钟，满足不少于 30 分钟约束）。遗留：NeoForge 1.21.4 因上游/环境网络（JDK 信任库 PKIX、maven.neoforged.net 503）未完成实机安装校验；Windows 文件替换自更新未在真实 Windows Electron 实机验证；跨进程分段恢复依赖最终 SHA-256 兜底应对源文件内容变化。
