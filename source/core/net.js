@@ -9,7 +9,7 @@ const { Readable, Transform } = require('stream');
 const { pipeline } = require('stream/promises');
 const fsp = fs.promises;
 
-const UA = 'StartPro/1.5.2 (Electron)';
+const UA = 'StartPro/1.5.3 (Electron)';
 
 /* ---------- 任务取消：所有进行中的任务共用一组 AbortController ---------- */
 const cancelControllers = new Set();
@@ -179,7 +179,11 @@ async function downloadSegmented(url, dest, size, { timeout = 30 * 60 * 1000, on
   const segBytes = new Uint32Array(totalBlocks);
   let nextBlock = 0;
   let rangeUnsupported = false;
+  let segmentFailed = false; // 任一分块重试耗尽后立即叫停其余分块，尽快回退单连接，不白等整包下完
   const rangeAbort = new AbortController();
+  const abortWorkers = () => {
+    try { rangeAbort.abort(); } catch {}
+  };
   let lastReport = 0;
   let lastTotal = 0;
   const sumBytes = () => {
@@ -204,6 +208,7 @@ async function downloadSegmented(url, dest, size, { timeout = 30 * 60 * 1000, on
     let lastErr = null;
     for (let attempt = 0; attempt < 4; attempt++) {
       if (rangeUnsupported) throw new Error('RANGE_UNSUPPORTED');
+      if (segmentFailed) throw lastErr || new Error('SEGMENT_ABORTED');
       const controller = new AbortController();
       const idle = setTimeout(() => controller.abort(new Error('STALLED')), BLOCK_IDLE);
       const hard = setTimeout(() => controller.abort(new Error('BLOCK_TIMEOUT')), Math.min(timeout, SEG_TIMEOUT));
@@ -243,14 +248,14 @@ async function downloadSegmented(url, dest, size, { timeout = 30 * 60 * 1000, on
         lastErr = e;
         segBytes[bi] = 0;
         if (isCancelled()) {
-          try { rangeAbort.abort(); } catch {}
+          abortWorkers();
           throw cancelError();
         }
+        // 其他分块已判定失败或服务端不支持 Range：不用再退避重试，立即退出让下载器回退单连接
+        if (rangeUnsupported || segmentFailed) throw e;
         if (e && e.message === 'RANGE_UNSUPPORTED') {
           rangeUnsupported = true;
-          try {
-            rangeAbort.abort();
-          } catch {}
+          abortWorkers();
           break;
         }
         if (attempt < 3) await sleep(250 * (attempt + 1));
@@ -260,6 +265,8 @@ async function downloadSegmented(url, dest, size, { timeout = 30 * 60 * 1000, on
       }
     }
     report(true);
+    segmentFailed = true;
+    abortWorkers();
     throw lastErr || new Error('SEGMENT_FAILED');
   };
 

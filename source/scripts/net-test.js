@@ -17,12 +17,105 @@ for (let i = 0; i < payload.length; i++) payload[i] = i % 251;
 const sha1 = crypto.createHash('sha1').update(payload).digest('hex');
 const sha256 = crypto.createHash('sha256').update(payload).digest('hex');
 
+const big = Buffer.alloc(4 * 1024 * 1024);
+for (let i = 0; i < big.length; i++) big[i] = (i * 7 + 3) % 251;
+const bigSha1 = crypto.createHash('sha1').update(big).digest('hex');
+const MB = 1024 * 1024;
+
 async function main() {
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'spl-net-test-'));
   const counts = {};
+  const hits = {};
   const hangingResponses = new Set();
+  const timers = new Set();
+  const slowRange = (req, res, start, end) => {
+    res.writeHead(206, {
+      'Content-Length': end - start + 1,
+      'Content-Range': `bytes ${start}-${end}/${big.length}`,
+      'Accept-Ranges': 'bytes',
+      'Content-Type': 'application/octet-stream',
+    });
+    let off = start;
+    const timer = setInterval(() => {
+      if (res.destroyed) {
+        clearInterval(timer);
+        timers.delete(timer);
+        return;
+      }
+      if (off > end) {
+        clearInterval(timer);
+        timers.delete(timer);
+        res.end();
+        return;
+      }
+      const next = Math.min(end + 1, off + 8 * 1024);
+      res.write(big.subarray(off, next));
+      off = next;
+    }, 120); // 1MB 约 15 秒才发完，用来验证失败时不会等其余分块慢慢下完
+    timers.add(timer);
+    res.on('close', () => { clearInterval(timer); timers.delete(timer); });
+  };
+  const rangeOf = (req) => {
+    const m = /^bytes=(\d+)-(\d+)$/.exec(req.headers.range || '');
+    return m ? [Number(m[1]), Number(m[2])] : null;
+  };
   const server = http.createServer((req, res) => {
     counts[req.url] = (counts[req.url] || 0) + 1;
+    const range = rangeOf(req);
+    if (req.url === '/seg-ok') {
+      if (range) {
+        const [s, e] = range;
+        res.writeHead(206, { 'Content-Length': e - s + 1, 'Content-Range': `bytes ${s}-${e}/${big.length}`, 'Accept-Ranges': 'bytes' });
+        res.end(big.subarray(s, e + 1));
+      } else {
+        res.writeHead(200, { 'Content-Length': big.length });
+        res.end(big);
+      }
+      return;
+    }
+    if (req.url === '/seg-fail-one') {
+      if (!range) {
+        hits['fail-full'] = (hits['fail-full'] || 0) + 1;
+        res.writeHead(200, { 'Content-Length': big.length });
+        res.end(big);
+        return;
+      }
+      const [s, e] = range;
+      if (s === 0 && e === 0) {
+        res.writeHead(206, { 'Content-Length': 1, 'Content-Range': `bytes 0-0/${big.length}`, 'Accept-Ranges': 'bytes' });
+        res.end(big.subarray(0, 1));
+        return;
+      }
+      if (s === 2 * MB) {
+        res.writeHead(500);
+        res.end('range block broken');
+        return;
+      }
+      slowRange(req, res, s, e);
+      return;
+    }
+    if (req.url === '/seg-range-broken') {
+      if (!range) {
+        hits['broken-full'] = (hits['broken-full'] || 0) + 1;
+        res.writeHead(200, { 'Content-Length': big.length });
+        res.end(big);
+        return;
+      }
+      const [s, e] = range;
+      if (s === 0 && e === 0) {
+        res.writeHead(206, { 'Content-Length': 1, 'Content-Range': `bytes 0-0/${big.length}`, 'Accept-Ranges': 'bytes' });
+        res.end(big.subarray(0, 1));
+        return;
+      }
+      if (s === MB) {
+        // 模拟 CDN 中途忽略 Range：直接回整包 200
+        res.writeHead(200, { 'Content-Length': big.length });
+        res.end(big);
+        return;
+      }
+      slowRange(req, res, s, e);
+      return;
+    }
     if (req.url === '/ok') {
       res.writeHead(200, { 'Content-Length': payload.length, 'Content-Type': 'application/octet-stream' });
       res.end(payload);
@@ -126,8 +219,28 @@ async function main() {
     );
     ok('关闭看门狗时总超时兜底仍生效', !fs.existsSync(p6) && !fs.existsSync(p6 + '.tmp'));
 
-    console.log(`\n单连接下载看门狗测试：${pass}/${pass} 通过`);
+    // 7. 大文件分段下载正常路径
+    const p7 = dest('seg-ok.bin');
+    const r7 = await net.downloadFile(`${base}/seg-ok`, p7, { sha1: bigSha1, size: big.length, retries: 1, timeout: 60000 });
+    ok('大文件分段下载正常完成并通过校验', !r7.cached && r7.bytes === big.length && fs.readFileSync(p7).equals(big));
+
+    // 8. 某个分块持续 500：重试耗尽后立即叫停其它慢分块并回退单连接，不等整包下完
+    const p8 = dest('seg-fail-one.bin');
+    const t8 = Date.now();
+    const r8 = await net.downloadFile(`${base}/seg-fail-one`, p8, { sha1: bigSha1, size: big.length, retries: 1, timeout: 60000 });
+    const dt8 = Date.now() - t8;
+    ok('分块持续失败时快速叫停其余分块并回退单连接成功', fs.readFileSync(p8).equals(big) && (hits['fail-full'] || 0) >= 1 && dt8 < 4500);
+
+    // 9. 服务端中途对某个 Range 回 200：立即中止其余分块并回退单连接
+    const p9 = dest('seg-range-broken.bin');
+    const t9 = Date.now();
+    const r9 = await net.downloadFile(`${base}/seg-range-broken`, p9, { sha1: bigSha1, size: big.length, retries: 1, timeout: 60000 });
+    const dt9 = Date.now() - t9;
+    ok('分段中途遇到不支持 Range 时立即回退单连接成功', fs.readFileSync(p9).equals(big) && (hits['broken-full'] || 0) >= 1 && dt9 < 3000);
+
+    console.log(`\n下载看门狗与分段回退测试：${pass}/${pass} 通过`);
   } finally {
+    for (const t of timers) clearInterval(t);
     for (const res of hangingResponses) {
       try { res.destroy(); } catch {}
     }
