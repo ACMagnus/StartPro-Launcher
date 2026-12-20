@@ -195,3 +195,38 @@
   - Windows 文件替换自更新仍未在真实 Windows Electron 实机验证；分段 `.tmp` 跨进程恢复在源文件内容变化时仍依赖最终 SHA-256 校验兜底重下。
   - 小项：`core/config.js` 文件末尾缺少换行；主配置 `load()` 未像导入备份一样递归剔除 `__proto__` 等原型污染键（备份导入路径已剔除），下轮可顺手统一。
 - 本轮结束：2026-12-21 02:32（自 02:01:33 起实际迭代约 30 分钟，满足不少于 30 分钟约束）。遗留：Linux 自动安装 Java 的 zip 解压沿用 `tar -xf` 在 GNU tar 下失败，下轮 1.5.10 优先修复；NeoForge 1.21.4 实机安装受上游 503/JDK 信任库阻塞；Windows 文件替换自更新未在真实 Windows Electron 实机验证；跨进程分段恢复依赖最终 SHA-256 应对源文件内容变化。
+
+### 1.5.10：修复 Java 自动安装跨平台解压与 macOS 目录探测，主配置原型污染清洗
+- 改动：
+  - `core/java.js`（跨平台 Java 安装修复）：
+    - `extractCommand` 非 Windows 分支由 `tar -xf` 改为 `unzip -q -o <zip> -d <target>`，参数数组传递路径，修复 Linux GNU tar 无法解压 zip 的已确认 Bug；新增 `extractZip` 导出，系统解压失败或缺少 `unzip` 时自动降级到内置 `adm-zip`，错误信息保留首条失败原因。
+    - `findJavaExe` 查找深度上限由 3 提升到 6（防符号链接目录环），修复 macOS Temurin `jdk-*/Contents/Home/bin/java` 位于第 4 层被漏掉、导致已安装 Java 反复重新下载的兼容性问题；`bin/java` 为符号链接时也可识别。
+    - `installJava` 在解压、查找或版本探测失败时清理半成品安装目录 `temurin-*`，但保留下载目录中已通过 SHA-256 校验的压缩包供重试；成功安装后仍删除安装包。
+    - 导出 `findJavaExe` 与 `extractZip` 供回归测试使用；`untar` 同步捕获 stderr 以便定位解压错误。
+  - `core/config.js`、`core/configbackup.js`（配置安全与持久化）：
+    - 新增并导出 `sanitizeConfigValue`，递归剔除 `__proto__`/`constructor`/`prototype` 等危险键及非有限数字；主配置 `normalize/load` 与运行时 `Config.set` 均先清洗，补齐上轮遗留的主配置加载原型污染防护。
+    - 备份导入复用 `sanitizeConfigValue` 并移除重复实现；备份导出同样经过清洗。
+    - 主配置保存、备份保存及损坏后从 `.bak` 恢复写回的 JSON 均补末尾换行，并在恢复时写入清洗后的内容（修复 `core/config.js` 末尾缺换行小项）。
+  - `scripts/java-test.js` 新增 11 项 Java 自动安装回归：Windows 环境变量传参、Linux/macOS `unzip` 参数、真实 zip 解压到含空格/单引号路径、macOS 深层目录与符号链接 java 查找、PATH 无 `unzip` 时 adm-zip 降级、本地模拟 Adoptium 完整安装/缓存复用/损坏包失败清理与下载包保留。
+  - `scripts/installer-test.js` 更新非 Windows 解压命令断言为 `unzip`；`scripts/config-test.js` 扩充到 21 项，新增 JSON 末尾换行、主配置加载危险键清洗、运行时 `set` 危险键清洗断言。
+  - 版本升至 **1.5.10**：`package.json`、`package-lock.json`、各 UA、`renderer/index.html`、`README.md`，重新生成 `StartPro-Web.html`（594,466 B）；`package.json` 增加 `test:java` 脚本，README 更新版本与测试说明。
+- 验证：
+  - 全量 JS `node --check` 通过（源码、发布源码包解压副本、线上源码包解压副本均通过）。
+  - 离线回归：`config-test.js` 21/21、`crash-test.js` 7/7、`launch-test.js` 通过、`installer-test.js` 13/13、`install-test.js` 4/4、`net-test.js` 28/28、`updater-test.js` 14/14、`saves-test.js` 6/6、`java-test.js` 11/11、`diagnostics-test.js` 通过；发布后再次复跑全部离线套件通过；config/java/installer/updater/net 连续 3 轮复跑全部通过。
+  - 界面：桌面 `scripts/ui-smoke.js` 23 步通过、单文件 `StartPro-Web.html` 23 步通过；提交发布后复跑两者均通过、零 JS 异常。
+  - 真实 Java 自动安装：源码包 Adoptium Java 21（198 MB，21.0.13.1）8.5 s 完成并二次调用命中缓存；Java 8（99 MB，1.8.0_514）4.9 s 完成并命中缓存；发布 asar 内 `core/java` 安装 Java 17（185 MB，17.0.21.1）6.7 s 完成并命中缓存；覆盖 Java 8/17/21 三类实际运行时。
+  - 真实自检：线上源码包全新目录 1.21.4 `--full` 22.1 s、1.16.5 `--full` 19.4 s、1.20.1 `--full` 64.5 s 全部退出 0（classpath 缺失 0，Fabric/Modrinth/启动链路通过）。
+  - 真实加载器：Forge 1.16.5 36.2.34（BMCLAPI，Java 11）48.4 s 安装成功，18,793 行日志无 U+FFFD，临时目录残留 0；补装 1.16.5 基础客户端 10.7 s 后 `checkLaunchFiles` 通过，missingLibraries=0、totalLibraries=59、mainClass=`cpw.mods.modlauncher.Launcher`。Quilt 1.21.4（0.24.0）3.8 s 安装成功，自定义名称 `Quilt:Test*?Pack. ` 规范化为 `Quilt_Test__Pack`，mainClass=`org.quiltmc.loader.impl.launch.knot.KnotClient`，完整性通过。
+  - 发布包与 asar：`app.asar` 85 项、解包后 29 个核心模块 `require` 无错误，与源码逐文件一致；完整包/源码包 `unzip -t` 无错误；包内 `StartPro-Web.html` 与源码哈希一致 `8bb44cc9…bcd43`，线上源码包重新执行 `build-web.js` 可复现相同哈希；asar 冒烟通过（配置 200 次连续保存有效/无 `.tmp`、原型污染清洗、损坏后 `.bak` 恢复、内置 adm-zip 在 PATH 无 `unzip` 时降级解压、macOS 深层路径查找）。
+  - 下载与升级实测：gh-proxy 镜像下载 1.5.10 完整包 8.49 s / 11.79 MB/s / 31 次进度回调，SHA-256 正确；1.5.10 自身 `check` 并 `stageUpdate` 8.1 s 成功、asar 与本地一致；已发布 1.5.9 asar 内更新器检查到 1.5.10 并真实暂存成功（18.8 s，105,001,787 B）。
+  - 线上核对：GitHub Pages 构建成功（commit `48dbf9a`）；访问 `update.json` 首次构建中随后返回 1.5.10，`raw` 清单与 `SHA256SUMS.txt` 与仓库一致；首页无头浏览器加载正常（标题、`LATEST RELEASE · 1.5.10`、当前版本 1.5.10、1.5.9 版本回顾、旧 1.5.9 下载链接与哈希残留 0）；更新检查 1.5.9→1.5.10 `hasUpdate=true`、1.5.8→1.5.10 true、1.5.10→1.5.10 false；Release `v1.5.10` 三个附件齐全、draft/prerelease 均 false，服务端资产 SHA-256 摘要与本地一致，关键链接均 200。
+  - 发布后 16 轮线上轮询（03:20–03:25）：首页 12/16 次 200、`update.json` 12/16 次 200，偶发 503 随后恢复，raw 清单 16/16 次 200；更新器已有 raw 回退，可绕开 Pages 抖动；03:26–03:31 又追加 9 轮轮询全部返回 200。
+- 发布：是。功能/下载站 commit `48dbf9a`，Release `v1.5.10`：https://github.com/ACMagnus/StartPro-Launcher/releases/tag/v1.5.10
+  - `StartPro-Launcher-1.5.10.zip`（105,001,787 B）SHA-256：08710b04072ed9dba4d45c15fde46b9288cdaaf57ebc2e7c339a92d48223d1e1
+  - `StartPro-Launcher-1.5.10-source.zip`（874,225 B）SHA-256：739de5c26bed7065f9c8759eaec94248dc349b1dbe06d8a6ec48ae09a6ee1c39
+- 遗留/下轮优先：
+  - NeoForge 1.21.4（21.4.161）实机安装仍受 JDK 信任库 PKIX 与 `maven.neoforged.net` 503/超时阻塞，本轮仅回归 Forge/Quilt 真实安装，未完成 NeoForge 实机验证。
+  - Windows 文件替换自更新未在真实 Windows Electron 实机验证；macOS 的 Temurin 目录与 unzip 路径为离线/模拟验证，未在真实 macOS 机器执行完整 GUI 自动安装。
+  - 分段 `.tmp` 跨进程恢复在源文件内容变化时仍依赖最终 SHA-256 校验兜底重下。
+  - GitHub Pages 首页/清单偶发 503（约 1/4 轮询），raw 清单与更新器回退稳定；属托管侧抖动。
+- 本轮结束：2026-12-21 03:34（自 03:04:30 起实际迭代约 30 分钟，满足不少于 30 分钟约束）。遗留：NeoForge 1.21.4 实机安装受上游 503/JDK 信任库阻塞；Windows 文件替换自更新未在真实 Windows Electron 实机验证；macOS 自动安装仅离线/模拟验证；GitHub Pages 偶发 503 但 raw 回退正常。
