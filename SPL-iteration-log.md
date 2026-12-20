@@ -164,3 +164,34 @@
   - `StartPro-Launcher-1.5.8-source.zip`（852,941 B）SHA-256：66f5a35359b55e69d01f899b701d366dc115b5d90a5838fb1ae5f73929d2cf76
 - 未验证/遗留：NeoForge 1.21.4（21.4.161）真实安装器在云主机环境因 JDK 21 默认信任库 PKIX 失败，切换系统 CA 后 `maven.neoforged.net` 返回 503/下载超时（120 s 未完成），属上游/环境网络因素，本轮未完成 NeoForge 实机安装校验（Forge/NeoForge 代码本轮未改动）；Windows 文件替换自更新仍未在真实 Windows Electron 实机验证；分段 `.tmp` 跨进程续传验证覆盖同目标同内容文件，若下载中途源文件内容变化仍依赖最终 SHA-256 校验兜底后重下。
 - 本轮结束：2026-12-21 01:38（自 01:08:23 起实际迭代约 30 分钟，满足不少于 30 分钟约束）。遗留：NeoForge 1.21.4 因上游/环境网络（JDK 信任库 PKIX、maven.neoforged.net 503）未完成实机安装校验；Windows 文件替换自更新未在真实 Windows Electron 实机验证；跨进程分段恢复依赖最终 SHA-256 兜底应对源文件内容变化。
+
+### 1.5.9：配置防损坏、超长崩溃日志修复、安装/下载与直连稳定性增强
+- 改动：
+  - `core/config.js`（配置持久化/恢复）：配置写入改为「临时文件 + fsync + 原子替换」（POSIX 0600）；每次保存把上一份有效配置保留为 `config.json.bak`，首次保存则同步写入当前配置；主配置 JSON 损坏或根节点不是对象时自动从 `.bak` 恢复并写回主配置，损坏文件另存 `config.json.corrupt`，新增 `loadedFromBackup`/`loadError`/`recoveryNotice()`/`lastSaveError`/`lastBackupError`，`save()` 返回布尔结果且失败不遗留临时文件；默认配置改为深拷贝，修复 `gameFolders`/`versionSettings` 等数组对象跨 Config 实例共享并污染 `DEFAULTS` 的隐患；`Config.set()` 自动把新 `gameDir` 加入 `gameFolders`。
+  - `core/configbackup.js`：导出备份/导入增加递归 `safeValue`，剔除 `__proto__`/`constructor`/`prototype` 并过滤非有限数字。
+  - `core/net.js`：单连接下载增加 `Accept-Encoding: identity`，避免 CDN gzip 压缩传输导致 Content-Length、进度与断点偏移不一致；目标缓存校验通过时清理遗留 `.tmp`/`.tmp.json`；改名落盘前被强杀留下的完整 `.tmp`（无分段元数据）先按 `sha256`/`sha1`/已知 `size` 校验，通过直接改名复用（返回 `resumed:true`），完整但校验失败才丢弃重下。
+  - `core/crash.js`：新增 `readRange`/`readHead`/`readTail`，超过 2MB 的 `logs/latest.log` 改读末尾 2MB 并丢弃截断首行半行，不再漏掉日志末尾异常堆栈与内存不足建议；crash-report 仍读头部 `Description`；排查建议同时扫描首尾关键片段。
+  - `core/version.js`：新增并导出 `sanitizeVersionName`，替换 Windows 非法字符和控制字符、清理首尾点空格、限制 80 字符、避开 `CON/PRN/AUX/NUL/COM1..9/LPT1..9` 保留设备名；接入原版 `installVersion` 的 `targetName`、Fabric、Forge/NeoForge、Quilt、OptiFine、Modrinth/CurseForge 整合包名称，自动生成名称保持不变。
+  - `core/forge.js`：Forge/NeoForge 安装器改用 `mkdtemp` 独立临时目录（`startpro-forge-`/`startpro-neoforge-`），`try/finally` 保证下载、运行、失败或超时后都清理，消除固定 `pcl2-*.jar` 并发/重试冲突和失败残留；安装器 stdout/stderr 改为 `StringDecoder('utf8')` + 行缓冲，跨块中文与拆行日志不再乱码。
+  - `core/launch.js`：新增并导出 `parseServerAddress`、`serverLaunchArgs`，直连服务器支持 `host`、`host:port`、`[IPv6]:port`、`[IPv6]`、裸 IPv6，端口校验 1–65535，非法地址在 `buildLaunch` 明确报错；1.20+ 使用 `--quickPlayMultiplayer`（IPv6 自动加方括号），旧版使用 `--server/--port`。
+  - `core/install.js`、`main.js`、`renderer/js/app.js`：基础版本安装返回 `assetFailures`/`assetTotal`，各安装 IPC 在 `task.done`/返回值加入 `warning`，部分资源下载失败时界面弹出警告并提示在版本菜单执行「修复」，不再只显示安装成功。
+  - `core/updater.js`、`core/saves.js`、`core/java.js`：`stageUpdate` 解压更新包前调用 `validateZipEntries` 拦截 `../`、绝对路径、盘符、NUL、超量条目和符号链接；`extractCommand` 将 Windows PowerShell 解压改为环境变量 `SPL_ZIP`/`SPL_DEST` 传路径，不再把含单引号或 `$` 的路径拼进命令字符串；`archive` 使用 `path.basename(pkg.name)`。
+  - 版本升至 1.5.9，同步 `package.json`/`package-lock.json`/UA/`renderer/index.html`/`renderer/js/pages/select.js`/README，重新生成 `StartPro-Web.html`（594,465 B）；`package.json` 增加 `test:launch/config/crash/installer/install/saves` 脚本与 README 测试说明（net 28 项、updater 14 项等）。
+- 验证：
+  - 全量 JS `node --check` 通过（源码、发布源码包解压副本均通过）；离线回归：`config-test.js` 18/18、`crash-test.js` 7/7、`launch-test.js` 26 项、`installer-test.js` 13/13、`install-test.js` 4/4、`net-test.js` 28/28、`updater-test.js` 14/14、`saves-test.js` 6/6、`diagnostics-test.js` 通过；其中 net/updater/config/installer/crash 连续 3 轮复跑全部通过；发布源码包解压副本复跑语法与上述离线套件全部通过。
+  - 桌面 `scripts/ui-smoke.js` 23 步通过、零 JS 异常；单文件 `StartPro-Web.html` 23 步冒烟通过；提交后再次复跑桌面版与网页版 23 步均通过；从源码重建 `StartPro-Web.html` 与仓库/线上包内版本 SHA-256 完全一致（`43fe2f3d...`）。
+  - 全新目录真实自检（跳过资源）：1.21.4 约 10 s、1.16.5 约 9 s、1.20.1 约 10 s 全部退出 0；`--full` 带资源文件完整安装：1.21.4 20.9 s、1.20.1 47.8 s、1.16.5 16.4 s 全部通过（classpath 无缺失、Fabric/Modrinth/假 Java 启动链路通过）。
+  - 真实加载器安装：Forge 1.16.5 36.2.34 全新安装（BMCLAPI，Java 11）69.1 s 成功，19,791 行安装器日志无 U+FFFD 乱码，安装后 `/tmp/startpro-forge-*` 临时目录残留 0，启动 mainClass=`cpw.mods.modlauncher.Launcher`、classpath=60、`checkLaunchFiles.ok=true`、缺失依赖 0；Quilt 1.21.4（loader 0.24.0）使用含非法字符的自定义名称 `My:Quilt*?Pack. ` 真实安装 4.3 s，自动规范化为 `My_Quilt__Pack`，classpath=84、完整性检查通过。
+  - 真实下载层：用 1.5.9 发布源码 `downloadFile` 经 gh-proxy 下载 1.5.9 完整包 8.81 s / 11.4 MB/s / 32 次进度回调，SHA-256 正确；预置错误完整 `.tmp` 能校验失败后重新下载，预置正确完整 `.tmp`（无 `.tmp.json`）直接改名复用并返回 `resumed:true`；curl 实测官方直链 105,358,004 B/3.86 s（约 27.3 MB/s）、镜像 8.32 s（约 12.7 MB/s）。
+  - 发布包与线上：发布 asar 解包 29 个核心模块 `require` 无错误，与源码逐文件比对 54 个应用文件零差异；对 200 次配置连续保存压力测试无 JSON 损坏、无 `.tmp` 残留；4.48 MB 合成日志验证 `readTail` 可取到末尾 OOM 且不含旧头部；对发布 asar 做配置备份恢复/损坏文件另存/默认值隔离/命名清洗/服务器地址解析冒烟均通过（期间测试脚本误用 `Config.set` 键值入参和 `serverLaunchArgs` 版本号入参，均确认为测试写法问题，按真实 API 复测通过）。
+  - 线上核对：GitHub Pages `update.json`、首页、`SHA256SUMS.txt` 与 raw 清单均为 1.5.9（首页 `LATEST RELEASE · 1.5.9`、当前 1.5.9、1.5.8 版本回顾，旧版下载链接 0 处残留，全部关键地址 HTTP 200）；1.5.8 客户端 `updater.check` 实测得到 1.5.9 且 `hasUpdate=true`，1.5.9 检查为 `false`；`stageUpdate` 真实下载暂存 1.5.9 成功（105,358,004 B，staging 内 `package.json` 版本 1.5.9、asar 与本地发布包 SHA-256 一致）；Release 三个附件齐全且 draft/prerelease 均为 false。
+  - 发布后 10 轮线上轮询：9 轮首页 200，02:25:20 一次 GitHub Pages 首页 503（随后恢复，`update.json` 与 gh-proxy 镜像始终 200）；复查时首页仍偶发 503，属 GitHub Pages 侧抖动，更新器已有 raw 回退，不代表附件或清单缺失。
+- 发布：是。功能/下载站 commit `2037f00`，Release `v1.5.9`：https://github.com/ACMagnus/StartPro-Launcher/releases/tag/v1.5.9
+  - `StartPro-Launcher-1.5.9.zip`（105,358,004 B）SHA-256：413aac8be684bef11356b3f155057980946879f32d599b58089b8b76b95a70d2
+  - `StartPro-Launcher-1.5.9-source.zip`（872,588 B）SHA-256：d44712c29d9f6a5c63c0868a901118e12b315533799c26ce265e9898463ee1c4
+- 遗留/下轮优先：
+  - 发布后额外验证确认一个既有 Linux Bug：`core/java.js` 的 `extractCommand` 在非 Windows 仍用 `tar -xf` 解压 zip，云主机 GNU tar 1.34 报 `This does not look like a tar archive`，Linux 桌面版「自动安装 Java」会失败；Windows PowerShell 路径已改为环境变量传参（已验证含单引号/`$` 路径安全），macOS 的 bsdtar 支持 zip。建议下轮 1.5.10 优先改为 `unzip`/内置 `adm-zip` 解压并补跨平台回归（本轮因已发布 1.5.9，未混入该改动）。
+  - NeoForge 1.21.4（21.4.161）实机安装仍受 JDK 21 默认信任库 PKIX 与 `maven.neoforged.net` 503/超时阻塞，本轮仅做 Forge/NeoForge 离线 mock 回归，未完成 NeoForge 实机安装验证。
+  - Windows 文件替换自更新仍未在真实 Windows Electron 实机验证；分段 `.tmp` 跨进程恢复在源文件内容变化时仍依赖最终 SHA-256 校验兜底重下。
+  - 小项：`core/config.js` 文件末尾缺少换行；主配置 `load()` 未像导入备份一样递归剔除 `__proto__` 等原型污染键（备份导入路径已剔除），下轮可顺手统一。
+- 本轮结束：2026-12-21 02:32（自 02:01:33 起实际迭代约 30 分钟，满足不少于 30 分钟约束）。遗留：Linux 自动安装 Java 的 zip 解压沿用 `tar -xf` 在 GNU tar 下失败，下轮 1.5.10 优先修复；NeoForge 1.21.4 实机安装受上游 503/JDK 信任库阻塞；Windows 文件替换自更新未在真实 Windows Electron 实机验证；跨进程分段恢复依赖最终 SHA-256 应对源文件内容变化。
