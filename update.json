@@ -1,7 +1,7 @@
 {
-  "version": "1.3.0",
-  "notes": "版本修复 / 重命名、高级启动参数（独立全屏 / JVM / 游戏参数）、版本级标题与品牌修复、下载源自动测速；下载 2 MB 起分段且小文件免探测，主进程懒加载与页面预加载提速。",
-  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.3.0/StartPro-Launcher-1.3.0.zip",
-  "sha256": "a812acd8a4d0a11b42d142552f20c21034db979e718474957395754fe953b575",
+  "version": "1.4.0",
+  "notes": "启动前完整性校验（缺客户端或依赖库时明确提示并引导修复）、全局 JVM / 游戏参数、百宝箱空间清理、启动器配置备份与恢复；版本列表改为异步并行扫描，启动前检查只做快速存在性校验。",
+  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.4.0/StartPro-Launcher-1.4.0.zip",
+  "sha256": "1c7e241fa465e91e81f251ef682bcccc67d98437445333b7bd7837173938da9c",
   "publishedAt": "2026-12-20"
 }

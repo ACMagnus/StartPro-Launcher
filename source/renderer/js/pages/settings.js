@@ -155,6 +155,15 @@
           </select>
         </div>
         <div class="set-row">
+          <label>全局 JVM 参数</label>
+          <input class="input" id="setGlobalJvmArgs" value="${PCL.esc(s.jvmArgs || '')}" placeholder="-XX:+UseG1GC -Dfile.encoding=UTF-8" />
+        </div>
+        <div class="set-row">
+          <label>全局游戏参数</label>
+          <input class="input" id="setGlobalGameArgs" value="${PCL.esc(s.gameArgs || '')}" placeholder="例如 --demo 或 --width 1280 --height 720" />
+        </div>
+        <div class="tiny muted mt-6">版本设置里填写了对应参数时，该版本会优先使用自己的参数；留空则跟随这里的全局设置。</div>
+        <div class="set-row">
           <label>游戏窗口</label>
           <div class="set-window">
             <select class="select" id="setWindowMode">
@@ -233,6 +242,8 @@
       PCL.saveSettings({ optimizeMem: e.target.value === '1' });
       PCL.toast(e.target.value === '1' ? '已开启全局 G1GC 内存优化' : '已关闭全局内存优化', 'success', 1800);
     });
+    PCL.$('#setGlobalJvmArgs', root)?.addEventListener('change', (e) => PCL.saveSettings({ jvmArgs: e.target.value.trim() }));
+    PCL.$('#setGlobalGameArgs', root)?.addEventListener('change', (e) => PCL.saveSettings({ gameArgs: e.target.value.trim() }));
     PCL.$('#setWindowMode', root)?.addEventListener('change', (e) => {
       PCL.saveSettings({ windowMode: e.target.value });
       PCL.render();
@@ -638,6 +649,16 @@
       </div>
 
       <div class="card settings-card mt-12">
+        <div class="card-title">配置备份</div>
+        <div class="tiny muted" style="line-height:1.8">导出界面主题、游戏启动与下载偏好到 JSON；不包含账号令牌、API Key 和本机路径。换电脑或重装启动器后可一键恢复。</div>
+        <div class="pers-btns mt-8">
+          <button class="btn small" id="btnExportConfig">导出配置</button>
+          <button class="btn small" id="btnImportConfig">导入配置</button>
+          <span class="tiny muted ellipsis" id="configBackupResult"></span>
+        </div>
+      </div>
+
+      <div class="card settings-card mt-12">
         <div class="card-title">账户</div>
         <div class="field">
           <label>微软登录 Client ID</label>
@@ -660,6 +681,37 @@
       ollama: { base: 'http://127.0.0.1:11434/v1', model: 'qwen2.5:7b' },
     };
     const aiField = (id) => PCL.$(`#${id}`, root);
+    PCL.$('#btnExportConfig', root)?.addEventListener('click', async () => {
+      const out = PCL.$('#configBackupResult', root);
+      try {
+        const r = await API.settings.exportBackup();
+        if (!r || r.ok === false) {
+          if (!(r && r.cancelled)) PCL.toast((r && r.error) || '导出失败', 'error');
+          return;
+        }
+        if (out) out.textContent = `已导出 ${r.keys || ''} 项 → ${r.path}`;
+        PCL.toast('启动器配置已导出', 'success', 2400);
+      } catch (e) {
+        PCL.toast(safeErr(e, '导出失败'), 'error');
+      }
+    });
+    PCL.$('#btnImportConfig', root)?.addEventListener('click', async () => {
+      const out = PCL.$('#configBackupResult', root);
+      try {
+        const r = await API.settings.importBackup();
+        if (!r || r.ok === false) {
+          if (!(r && r.cancelled)) PCL.toast((r && r.error) || '导入失败', 'error', 4000);
+          return;
+        }
+        PCL.state.settings = await API.settings.get();
+        if (PCL.applyPersonal) await PCL.applyPersonal();
+        if (out) out.textContent = `已恢复 ${r.applied} 项设置`;
+        PCL.toast(`已导入 ${r.applied} 项启动器配置`, 'success', 2600);
+        PCL.render();
+      } catch (e) {
+        PCL.toast(safeErr(e, '导入失败'), 'error');
+      }
+    });
     const saveAiFields = async () => {
       if (!aiField('setAiBase')) return PCL.state.settings;
       return PCL.saveSettings({

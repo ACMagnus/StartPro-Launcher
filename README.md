@@ -15,8 +15,8 @@
 [![Stars](https://img.shields.io/github/stars/ACMagnus/StartPro-Launcher?style=flat-square&color=ffb000&label=stars)](https://github.com/ACMagnus/StartPro-Launcher)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-4a9be0?style=flat-square)](#下载)
 
-[**下载 Windows 完整包**](https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.3.0/StartPro-Launcher-1.3.0.zip) ·
-[**下载源码**](https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.3.0/StartPro-Launcher-1.3.0-source.zip) ·
+[**下载 Windows 完整包**](https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.4.0/StartPro-Launcher-1.4.0.zip) ·
+[**下载源码**](https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.4.0/StartPro-Launcher-1.4.0-source.zip) ·
 [**官方网站**](https://acmagnus.github.io/StartPro-Launcher/) ·
 [**问题反馈**](https://github.com/ACMagnus/StartPro-Launcher/issues) ·
 [**讨论区**](https://github.com/ACMagnus/StartPro-Launcher/discussions)
@@ -66,23 +66,23 @@ StartPro Launcher（SPL）不是只画了一层启动器外壳。它的下载、
 
 ## 下载
 
-当前版本：**1.3.0 · 版本修复 / 重命名、高级启动参数、下载源自动测速与启动 / 下载加速**
+当前版本：**1.4.0 · 启动前完整性校验、全局启动参数、空间清理、配置备份与版本扫描加速**
 
 | 文件 | 说明 |
 | --- | --- |
-| [StartPro-Launcher-1.3.0.zip](https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.3.0/StartPro-Launcher-1.3.0.zip) | Windows 完整包，约 110 MB，内置 Electron，**不需要 Node.js**；新增版本文件检查与修复、版本重命名、高级启动参数（独立全屏 / JVM / 游戏参数）、下载源自动测速，并修复版本级标题/品牌信息不生效；优化下载分段与探测、主进程懒加载和页面预加载；保留 1.2.9 的「游玩辅助」彗星端全部版本与 1.2.8 的版本优先安装流程 |
-| [StartPro-Launcher-1.3.0-source.zip](https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.3.0/StartPro-Launcher-1.3.0-source.zip) | 源码包；仓库 [`source/`](source/) 目录同样保留完整源码 |
-| [StartPro-Launcher-1.3.0-SHA256SUMS.txt](https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.3.0/StartPro-Launcher-1.3.0-SHA256SUMS.txt) | 两个包的 SHA-256 校验值 |
+| [StartPro-Launcher-1.4.0.zip](https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.4.0/StartPro-Launcher-1.4.0.zip) | Windows 完整包，约 110 MB，内置 Electron，**不需要 Node.js**；新增启动前完整性校验（缺客户端或依赖库时明确提示并引导修复）、全局 JVM / 游戏参数、百宝箱空间清理、启动器配置备份与恢复；版本列表改为异步并行扫描；保留 1.3.0 的版本修复 / 重命名 / 下载源测速，1.2.9 的「游玩辅助」彗星端全部版本与 1.2.8 的版本优先安装流程 |
+| [StartPro-Launcher-1.4.0-source.zip](https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.4.0/StartPro-Launcher-1.4.0-source.zip) | 源码包；仓库 [`source/`](source/) 目录同样保留完整源码 |
+| [StartPro-Launcher-1.4.0-SHA256SUMS.txt](https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.4.0/StartPro-Launcher-1.4.0-SHA256SUMS.txt) | 两个包的 SHA-256 校验值 |
 | [官网](https://acmagnus.github.io/StartPro-Launcher/) | 在线介绍与下载页 |
 
 ### 快速开始
 
-1. 下载并解压 `StartPro-Launcher-1.3.0.zip`。
+1. 下载并解压 `StartPro-Launcher-1.4.0.zip`。
 2. 双击 `start.bat`，或直接双击 `StartPro Launcher.exe`。
 3. 首次启动会创建配置目录 `%APPDATA%\StartPro Launcher`，不会接管你现有的 `.minecraft`。
 4. 在「设置 → 游戏 → 游戏目录」切换到自己的 `.minecraft`，或直接安装一个新版本。
 
-下载后可用 `certutil -hashfile StartPro-Launcher-1.3.0.zip SHA256` 对照 [SHA256SUMS.txt](https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.3.0/StartPro-Launcher-1.3.0-SHA256SUMS.txt)。
+下载后可用 `certutil -hashfile StartPro-Launcher-1.4.0.zip SHA256` 对照 [SHA256SUMS.txt](https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.4.0/StartPro-Launcher-1.4.0-SHA256SUMS.txt)。
 
 ## 内置 AI 怎么用
 
@@ -107,7 +107,7 @@ StartPro Launcher（SPL）不是只画了一层启动器外壳。它的下载、
 - 1.2.0 及之后版本启动约 4 秒后自动检查 `update.json`。
 - 发现新版本会下载完整包、校验 SHA-256，并在退出后替换程序文件、重新打开。
 - 自动更新只替换程序目录，不碰 `%APPDATA%\StartPro Launcher` 里的配置和游戏目录。
-- 1.1.8 及更早版本没有自动更新代码，需要手动安装一次 1.3.0。
+- 1.1.8 及更早版本没有自动更新代码，需要手动安装一次 1.4.0。
 
 ## 从源码运行
 

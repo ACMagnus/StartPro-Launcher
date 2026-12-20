@@ -4,6 +4,7 @@
  */
 const fs = require('fs');
 const path = require('path');
+const fsp = fs.promises;
 
 function versionsDir(gameDir) {
   return path.join(gameDir, 'versions');
@@ -61,6 +62,57 @@ function listLocalVersions(gameDir) {
     });
   }
   return out.sort((a, b) => new Date(b.lastUsed) - new Date(a.lastUsed));
+}
+
+/** 异步并行版：启动和刷新版本列表时不再阻塞主进程，版本很多时更明显 */
+async function listLocalVersionsAsync(gameDir) {
+  const dir = versionsDir(gameDir);
+  let names;
+  try {
+    names = await fsp.readdir(dir);
+  } catch {
+    return [];
+  }
+  const items = await Promise.all(
+    names.map(async (name) => {
+      const vd = path.join(dir, name);
+      let st;
+      try {
+        st = await fsp.stat(vd);
+      } catch {
+        return null;
+      }
+      if (!st.isDirectory()) return null;
+      const jsonPath = path.join(vd, `${name}.json`);
+      let json;
+      try {
+        json = JSON.parse(await fsp.readFile(jsonPath, 'utf8'));
+      } catch {
+        return null;
+      }
+      const jarPath = path.join(vd, `${name}.jar`);
+      let jarExists = false;
+      let size = 0;
+      let mtime = st.mtime;
+      try {
+        const js = await fsp.stat(jarPath);
+        jarExists = true;
+        size = js.size;
+        mtime = js.mtime;
+      } catch {}
+      return {
+        id: name,
+        type: json.type || (json.inheritsFrom ? 'modified' : 'release'),
+        inheritsFrom: json.inheritsFrom || '',
+        releaseTime: json.releaseTime || mtime.toISOString(),
+        lastUsed: mtime.toISOString(),
+        jar: jarExists,
+        size,
+        loader: detectLoader(json, name) || (json.inheritsFrom ? detectLoader(null, json.inheritsFrom) : ''),
+      };
+    })
+  );
+  return items.filter(Boolean).sort((a, b) => new Date(b.lastUsed) - new Date(a.lastUsed));
 }
 
 function detectLoader(json, id) {
@@ -148,6 +200,7 @@ module.exports = {
   versionsDir,
   versionDir,
   listLocalVersions,
+  listLocalVersionsAsync,
   readVersionJson,
   mergeVersionJson,
   versionGameDir,

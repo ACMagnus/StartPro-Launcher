@@ -16,6 +16,8 @@ const DEFAULTS = {
   javaPath: '',
   autoInstallJava: true, // 启动时缺少所需 Java 可自动下载
   optimizeMem: true, // 全局默认启用 G1GC 内存优化参数（版本设置可单独覆盖）
+  jvmArgs: '', // 全局附加 JVM 参数（版本设置里填写后优先使用版本自己的）
+  gameArgs: '', // 全局附加游戏参数
   gameTitle: '',
   customInfo: 'StartPro',
   launcherVisibility: 'keep',

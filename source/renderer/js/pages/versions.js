@@ -634,10 +634,10 @@
           <div class="card vd-card mt-12">
             <div class="card-title">高级启动参数</div>
             <div class="set-row vd-row"><label>JVM 参数</label>
-              <input class="input" id="vdJvmArgs" value="${PCL.esc(vc.jvmArgs || '')}" placeholder="-XX:+UseG1GC（空格分隔）" />
+              <input class="input" id="vdJvmArgs" value="${PCL.esc(vc.jvmArgs || '')}" placeholder="留空则使用全局 JVM 参数；多个参数用空格分隔" />
             </div>
             <div class="set-row vd-row"><label>游戏参数</label>
-              <input class="input" id="vdGameArgs" value="${PCL.esc(vc.gameArgs || '')}" placeholder="例如 --width 1280 --height 720" />
+              <input class="input" id="vdGameArgs" value="${PCL.esc(vc.gameArgs || '')}" placeholder="留空则使用全局游戏参数，例如 --width 1280 --height 720" />
             </div>
             <div class="tiny muted" style="line-height:1.7">参数按空格分隔，含空格的路径用英文双引号包住；保存后下次启动生效。</div>
           </div>`;

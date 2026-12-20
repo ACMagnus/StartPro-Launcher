@@ -38,6 +38,8 @@ const { fetchJson } = require('./core/net');
 const versionMod = require('./core/version');
 const installMod = lazyModule('./core/install');
 const launchMod = lazyModule('./core/launch');
+const configBackup = lazyModule('./core/configbackup');
+const cleanerMod = lazyModule('./core/cleaner');
 const java = lazyModule('./core/java');
 const fabric = lazyModule('./core/fabric');
 const forge = lazyModule('./core/forge');
@@ -152,8 +154,8 @@ function effectiveLaunch(id) {
   const fullscreen = vc.fullscreen === 'on' ? true : vc.fullscreen === 'off' ? false : !!config.get('fullscreen');
   const parseArgLine = (v) =>
     String(v || '').trim() ? String(v).trim().match(/(?:[^\s"]+|"[^"]*")+/g).map((a) => a.replace(/^"|"$/g, '')) : [];
-  const extraJvmArgs = parseArgLine(vc.jvmArgs);
-  const extraGameArgs = parseArgLine(vc.gameArgs);
+  const extraJvmArgs = parseArgLine(String(vc.jvmArgs || '').trim() ? vc.jvmArgs : config.get('jvmArgs'));
+  const extraGameArgs = parseArgLine(String(vc.gameArgs || '').trim() ? vc.gameArgs : config.get('gameArgs'));
   const optimizeMem = vc.optimizeMem === 'off' ? false : vc.optimizeMem === 'on' ? true : config.get('optimizeMem') !== false;
   const loginMode = vc.loginMode || '';
   const gameTitle = vc.gameTitle || config.get('gameTitle') || '';
@@ -360,6 +362,53 @@ function registerIpc() {
     return data;
   });
 
+  ipcMain.handle('settings:export', async () => {
+    const r = await dialog.showSaveDialog(win, {
+      title: '导出启动器配置',
+      defaultPath: `StartPro-配置备份-${new Date().toISOString().slice(0, 10)}.json`,
+      filters: [{ name: 'JSON 配置', extensions: ['json'] }],
+    });
+    if (r.canceled || !r.filePath) return { ok: false, cancelled: true };
+    const payload = configBackup.buildBackup(config.get());
+    await fsp.writeFile(r.filePath, JSON.stringify(payload, null, 2), 'utf8');
+    return { ok: true, path: r.filePath, keys: Object.keys(payload.data).length };
+  });
+  ipcMain.handle('settings:import', async () => {
+    const r = await dialog.showOpenDialog(win, {
+      title: '导入启动器配置',
+      properties: ['openFile'],
+      filters: [{ name: 'JSON 配置', extensions: ['json'] }],
+    });
+    if (r.canceled || !r.filePaths || !r.filePaths[0]) return { ok: false, cancelled: true };
+    let raw;
+    try {
+      raw = JSON.parse(await fsp.readFile(r.filePaths[0], 'utf8'));
+    } catch (e) {
+      return { ok: false, error: `配置文件不是有效的 JSON：${(e && e.message) || e}` };
+    }
+    let parsed;
+    try {
+      parsed = configBackup.sanitizeImported(raw);
+    } catch (e) {
+      return { ok: false, error: (e && e.message) || '配置文件格式不正确' };
+    }
+    if (!parsed.applied) return { ok: false, error: '备份里没有可用的启动器配置' };
+    config.set(parsed.patch);
+    if (parsed.patch.windowOpacity != null && win && !win.isDestroyed()) {
+      try {
+        win.setOpacity(Math.max(0.5, Math.min(1, Number(parsed.patch.windowOpacity || 100) / 100)));
+      } catch {}
+    }
+    if (parsed.patch.mirror) {
+      manifestCache = null;
+      manifestMirror = null;
+    }
+    return { ok: true, applied: parsed.applied, skipped: parsed.skipped, path: r.filePaths[0] };
+  });
+
+  ipcMain.handle('cleaner:scan', () => cleanerMod.scan(config.get('gameDir')));
+  ipcMain.handle('cleaner:clean', (e, keys) => cleanerMod.clean(config.get('gameDir'), keys));
+
   ipcMain.handle('diagnostics:run', async (e, logs) => {
     const gameDir = config.get('gameDir');
     const versionId = config.get('version');
@@ -382,23 +431,30 @@ function registerIpc() {
   });
 
   // —— 版本 ——
-  ipcMain.handle('versions:list', () => {
+  ipcMain.handle('versions:list', async () => {
     const gameDir = config.get('gameDir');
-    const locals = versionMod.listLocalVersions(gameDir);
+    const locals = await versionMod.listLocalVersionsAsync(gameDir);
     const recent = new Map((config.get('versionList') || []).map((v) => [v.id, v.at]));
-    return locals
-      .map((v) => {
+    const byId = new Map(locals.map((v) => [v.id, v]));
+    const baseOf = (v) => {
+      let cur = v;
+      for (let i = 0; i < 8 && cur && cur.inheritsFrom && byId.has(cur.inheritsFrom); i++) cur = byId.get(cur.inheritsFrom);
+      return cur && cur.inheritsFrom ? versionMod.baseVersionId(v.id, gameDir) : cur ? cur.id : v.id;
+    };
+    const rows = await Promise.all(
+      locals.map(async (v) => {
         let mods = 0;
         try {
           const runDir = versionMod.versionGameDir(gameDir, v.id, effectiveLaunch(v.id).isolation);
-          const modsDir = path.join(runDir, 'mods');
-          if (fs.existsSync(modsDir)) mods = fs.readdirSync(modsDir).filter((f) => /\.jar(\.disabled)?$/i.test(f)).length;
+          const names = await fsp.readdir(path.join(runDir, 'mods'));
+          mods = names.filter((f) => /\.jar(\.disabled)?$/i.test(f)).length;
         } catch {}
         const at = Number(recent.get(v.id));
         const used = recent.has(v.id) && Number.isFinite(at) && at > 0 && at <= 8.64e15 ? new Date(at).toISOString() : v.lastUsed;
-        return { ...v, mods, lastUsed: used, gameVersion: versionMod.baseVersionId(v.id, gameDir), dir: versionMod.versionDir(gameDir, v.id) };
+        return { ...v, mods, lastUsed: used, gameVersion: baseOf(v), dir: versionMod.versionDir(gameDir, v.id) };
       })
-      .sort((a, b) => new Date(b.lastUsed) - new Date(a.lastUsed));
+    );
+    return rows.sort((a, b) => new Date(b.lastUsed) - new Date(a.lastUsed));
   });
   ipcMain.handle('versions:delete', async (e, id) => {
     if (runningVersionId === id) throw new Error('该版本正在运行，请先结束游戏');
@@ -649,7 +705,7 @@ function registerIpc() {
     if (!acc || acc.type !== 'msa' || !acc.accessToken) return { ok: false };
     try {
       const res = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.3.0' },
+        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.4.0' },
         signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) return { ok: false };
@@ -1191,6 +1247,16 @@ function registerIpc() {
       if (eff.loginMode === 'offline' && acc.type !== 'offline') {
         throw new Error('该版本设置为仅离线登录，请先切换离线账号');
       }
+      launchPhase('检查文件', '正在校验客户端与依赖库', 14);
+      const fileCheck = launchMod.checkLaunchFiles(versionId, config.get('gameDir'));
+      if (!fileCheck.ok) {
+        if (fileCheck.error) throw new Error(fileCheck.error);
+        const parts = [];
+        if (fileCheck.missingClient) parts.push('客户端 jar');
+        if (fileCheck.missingLibraries.length) parts.push(`${fileCheck.missingLibraries.length} 个依赖库`);
+        throw new Error(`版本文件不完整：缺少${parts.join('、')}。请到 版本设置 → 概览 → 检查并修复 补全后再启动`);
+      }
+      checkCancel();
       let authlibJar = '';
       if (acc.type === 'authlib') {
         launchPhase('准备外置登录', '正在准备 authlib-injector', 16);

@@ -15,6 +15,8 @@ contextBridge.exposeInMainWorld('pcl', {
   settings: {
     get: () => invoke('settings:get'),
     set: (patch) => invoke('settings:set', patch),
+    exportBackup: () => invoke('settings:export'),
+    importBackup: () => invoke('settings:import'),
   },
   folders: {
     list: () => invoke('folders:list'),
@@ -39,6 +41,7 @@ contextBridge.exposeInMainWorld('pcl', {
   },
   diagnostics: { run: (logs) => invoke('diagnostics:run', logs) },
   mirror: { test: () => invoke('mirror:test') },
+  cleaner: { scan: () => invoke('cleaner:scan'), clean: (keys) => invoke('cleaner:clean', keys) },
   personal: {
     openDir: (sub) => invoke('personal:openDir', sub),
     pickBackground: () => invoke('personal:pickBackground'),

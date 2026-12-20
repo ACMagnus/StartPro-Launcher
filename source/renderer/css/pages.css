@@ -2044,3 +2044,13 @@
 /* 下载源测速 */
 .mirror-test-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 2px 0 8px; }
 .mirror-test-row .btn svg { width: 13px; height: 13px; }
+
+/* 百宝箱 · 空间清理 */
+.clean-head { line-height: 1.8; margin-bottom: 10px; }
+.clean-row { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; margin-bottom: 8px; border: 1px solid var(--line); border-radius: 8px; background: #fff; cursor: pointer; }
+.clean-row:hover { border-color: var(--theme); }
+.clean-row input { margin-top: 3px; accent-color: var(--theme); }
+.clean-main { flex: 1; min-width: 0; }
+.clean-title { display: flex; justify-content: space-between; align-items: center; font-size: 13px; font-weight: 600; }
+.clean-size { color: var(--theme); font-weight: 600; }
+.clean-total { margin-top: 10px; padding: 8px 10px; border-radius: 6px; background: var(--soft); font-size: 12px; }

@@ -158,6 +158,7 @@
             <div class="more-tile diagnose" data-act="diagnose"><div class="mt-icon">${Icons.shield}</div><div><div class="mt-title">全面检查</div><div class="mt-desc">Java、版本文件、网络、内存、账号一次查完</div></div></div>
             <div class="more-tile" data-act="openDir"><div class="mt-icon">${Icons.folder}</div><div><div class="mt-title">打开游戏目录</div><div class="mt-desc">${PCL.esc(state.settings.gameDir || '')}</div></div></div>
             <div class="more-tile" data-act="openVersions"><div class="mt-icon">${Icons.box}</div><div><div class="mt-title">版本文件夹</div><div class="mt-desc">查看全部已安装版本</div></div></div>
+            <div class="more-tile" data-act="cleaner"><div class="mt-icon">${Icons.trash}</div><div><div class="mt-title">空间清理</div><div class="mt-desc">清理游戏日志、崩溃报告与启动器回收站</div></div></div>
             <div class="more-tile" data-act="preview"><div class="mt-icon">${Icons.cpu}</div><div><div class="mt-title">启动参数预览</div><div class="mt-desc">检查 classpath 与 JVM 参数</div></div></div>
             <div class="more-tile" data-act="log"><div class="mt-icon">${Icons.log}</div><div><div class="mt-title">运行日志</div><div class="mt-desc">最近 ${logs.length} 行输出</div></div></div>
             <div class="more-tile" data-act="config"><div class="mt-icon">${Icons.sliders}</div><div><div class="mt-title">当前配置</div><div class="mt-desc">以 JSON 查看全部设置</div></div></div>
@@ -244,6 +245,7 @@
           if (act === 'diagnose') PCL.diagnostics.open();
           else if (act === 'update') checkUpdate();
           else if (act === 'crash') analyzeCrash();
+          else if (act === 'cleaner') openCleaner();
           else if (act === 'openDir' || act === 'openVersions') API.versions.open('');
           else if (act === 'preview') preview();
           else if (act === 'log') showLog(state);
@@ -1008,6 +1010,70 @@
       footer: `<button class="btn" data-open-dir>${Icons.folder}打开崩溃目录</button><button class="btn primary" data-close>关闭</button>`,
       onMount: (wrap) => {
         wrap.querySelector('[data-open-dir]')?.addEventListener('click', () => API.crash.openDir(r.dir));
+      },
+    });
+  }
+
+  async function openCleaner() {
+    PCL.modal({
+      title: '空间清理',
+      width: 620,
+      body: `<div class="clean-head tiny muted">只清理可安全重建的日志、崩溃报告和启动器回收站，不会碰存档、Mod 与资源文件。</div><div id="cleanerBody"><div class="tiny muted">正在扫描…</div></div>`,
+      footer: `<button class="btn" data-close>关闭</button><button class="btn primary" id="cleanerRun" disabled>清理选中项</button>`,
+      onMount: (wrap) => {
+        const body = wrap.querySelector('#cleanerBody');
+        const run = wrap.querySelector('#cleanerRun');
+        let last = null;
+        const draw = (data) => {
+          last = data;
+          const cats = data.categories || [];
+          if (!cats.length) {
+            body.innerHTML = '<div class="empty">没有可清理的内容</div>';
+            run.disabled = true;
+            return;
+          }
+          body.innerHTML =
+            cats
+              .map(
+                (c) => `<label class="clean-row">
+                  <input type="checkbox" data-clean-key="${PCL.esc(c.key)}" ${c.files > 0 ? 'checked' : ''} ${c.files > 0 ? '' : 'disabled'} />
+                  <div class="clean-main">
+                    <div class="clean-title"><span>${PCL.esc(c.label)}</span><span class="clean-size">${PCL.fmtSize(c.bytes)}</span></div>
+                    <div class="tiny muted">${PCL.esc(c.desc)} · ${c.files} 个文件</div>
+                  </div>
+                </label>`
+              )
+              .join('') +
+            `<div class="clean-total">共可释放 <b>${PCL.fmtSize(data.totalBytes)}</b>（${data.totalFiles} 个文件）</div>`;
+          run.disabled = data.totalFiles === 0;
+        };
+        const doScan = async () => {
+          body.innerHTML = '<div class="tiny muted">正在扫描…</div>';
+          run.disabled = true;
+          try {
+            draw(await API.cleaner.scan());
+          } catch (e) {
+            body.innerHTML = `<div class="empty">扫描失败：${PCL.esc(safeErr(e, '未知错误'))}</div>`;
+          }
+        };
+        run.addEventListener('click', async () => {
+          const keys = PCL.$$('[data-clean-key]:checked', wrap).map((i) => i.dataset.cleanKey);
+          if (!keys.length) return PCL.toast('请先勾选要清理的项目', 'error');
+          run.disabled = true;
+          run.textContent = '清理中…';
+          try {
+            const r = await API.cleaner.clean(keys);
+            PCL.toast(`已清理 ${r.removedFiles} 个文件，释放 ${PCL.fmtSize(r.freedBytes)}`, 'success', 3200);
+            if (r.errors && r.errors.length) PCL.toast(`${r.errors.length} 个文件无法删除，可能正被占用`, 'error', 3600);
+            await doScan();
+          } catch (e) {
+            PCL.toast(safeErr(e, '清理失败'), 'error');
+            run.disabled = false;
+          } finally {
+            run.textContent = '清理选中项';
+          }
+        });
+        doScan();
       },
     });
   }

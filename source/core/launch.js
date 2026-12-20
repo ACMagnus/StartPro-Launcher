@@ -621,4 +621,40 @@ function resolveClientJar(versionId, gameDir, depth = 0) {
   return null;
 }
 
-module.exports = { buildLaunch, launchGame, detectJavaList, invalidateJavaCache, probeJava, offlineUuid, defaultMemory, resolveClientJar };
+/**
+ * 启动前关键文件检查：客户端 jar 与当前系统需要的依赖库是否存在。
+ * 只做快速存在性校验，不计算哈希，几十毫秒内完成。
+ */
+function checkLaunchFiles(versionId, gameDir) {
+  let version;
+  try {
+    version = mergeVersionJson(versionId, gameDir);
+  } catch (e) {
+    return { ok: false, error: `版本 JSON 无法读取：${(e && e.message) || e}`, missingClient: true, missingLibraries: [], totalLibraries: 0 };
+  }
+  const missing = [];
+  let total = 0;
+  const seen = new Set();
+  for (const lib of version.libraries || []) {
+    if (!rulesAllow(lib)) continue;
+    const art = libraryArtifact(lib);
+    if (!art || !art.path) continue;
+    total++;
+    const abs = path.join(gameDir, 'libraries', art.path);
+    if (!fs.existsSync(abs) && !seen.has(abs)) {
+      seen.add(abs);
+      missing.push(art.path);
+    }
+  }
+  const clientJar = resolveClientJar(versionId, gameDir);
+  const missingClient = !clientJar;
+  return {
+    ok: !missingClient && missing.length === 0,
+    versionId,
+    missingClient,
+    missingLibraries: missing,
+    totalLibraries: total,
+  };
+}
+
+module.exports = { buildLaunch, launchGame, detectJavaList, invalidateJavaCache, probeJava, offlineUuid, defaultMemory, resolveClientJar, checkLaunchFiles };

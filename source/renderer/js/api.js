@@ -211,6 +211,31 @@
         settings = { ...settings, ...p };
         try { localStorage.setItem(LS_KEY, JSON.stringify(settings)); } catch (e) {}
         return settings;
+      },
+      exportBackup: async () => {
+        const skip = new Set(['accounts', 'account', 'aiApiKey', 'curseForgeApiKey', 'msClientId', 'gameDir', 'gameFolders', 'javaPath', 'backgroundImage', 'backgroundMusic', 'skinFile', 'versionList']);
+        const data = {};
+        for (const [k, v] of Object.entries(settings)) if (!skip.has(k)) data[k] = v;
+        try {
+          localStorage.setItem('startpro-config-backup', JSON.stringify({ app: 'StartPro Launcher', kind: 'config-backup', version: 1, exportedAt: new Date().toISOString(), data }));
+          return { ok: true, path: '浏览器本地存储 / startpro-config-backup', keys: Object.keys(data).length };
+        } catch (e) {
+          return { ok: false, error: String(e) };
+        }
+      },
+      importBackup: async () => {
+        try {
+          const raw = JSON.parse(localStorage.getItem('startpro-config-backup') || 'null');
+          if (!raw || !raw.data) return { ok: false, error: '还没有导出过配置备份' };
+          const skip = new Set(['accounts', 'account', 'aiApiKey', 'curseForgeApiKey', 'msClientId', 'gameDir', 'gameFolders', 'javaPath', 'backgroundImage', 'backgroundMusic', 'skinFile', 'versionList']);
+          const patch = {};
+          for (const [k, v] of Object.entries(raw.data)) if (!skip.has(k) && v !== null && ['string', 'number', 'boolean'].includes(typeof v)) patch[k] = v;
+          settings = { ...settings, ...patch };
+          try { localStorage.setItem(LS_KEY, JSON.stringify(settings)); } catch (e) {}
+          return { ok: true, applied: Object.keys(patch).length, skipped: 0, path: '浏览器本地存储' };
+        } catch (e) {
+          return { ok: false, error: String(e) };
+        }
       }
     },
     folders: {
@@ -232,6 +257,19 @@
         saveMockSettings({ gameFolders: paths, gameDir: switched ? paths[0] : settings.gameDir, version: switched ? '' : settings.version });
         return { ok: true, switched, active: settings.gameDir, folders: mockFolders() };
       }
+    },
+    cleaner: {
+      scan: async () => ({
+        ok: true,
+        totalBytes: 184 * 1024 * 1024,
+        totalFiles: 46,
+        categories: [
+          { key: 'logs', label: '游戏日志', desc: 'logs 目录内的日志文件，下次启动游戏会自动重新生成', files: 32, bytes: 42 * 1024 * 1024 },
+          { key: 'crash', label: '崩溃报告', desc: 'crash-reports 目录内的历史崩溃文本', files: 11, bytes: 6 * 1024 * 1024 },
+          { key: 'trash', label: '启动器回收站', desc: '「删除存档」时移入的本地回收站内容，清理后无法恢复', files: 3, bytes: 136 * 1024 * 1024 }
+        ]
+      }),
+      clean: async (keys) => ({ ok: true, removedFiles: 46, freedBytes: 184 * 1024 * 1024, errors: [], keys })
     },
     mirror: {
       test: async () => ({
