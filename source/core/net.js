@@ -9,7 +9,7 @@ const { Readable, Transform } = require('stream');
 const { pipeline } = require('stream/promises');
 const fsp = fs.promises;
 
-const UA = 'StartPro/1.5.3 (Electron)';
+const UA = 'StartPro/1.5.4 (Electron)';
 
 /* ---------- 任务取消：所有进行中的任务共用一组 AbortController ---------- */
 const cancelControllers = new Set();
@@ -180,6 +180,7 @@ async function downloadSegmented(url, dest, size, { timeout = 30 * 60 * 1000, on
   let nextBlock = 0;
   let rangeUnsupported = false;
   let segmentFailed = false; // 任一分块重试耗尽后立即叫停其余分块，尽快回退单连接，不白等整包下完
+  const stalledBlocks = new Set(); // 出现过 15 秒无数据的分块编号，用于尽快识别整条分段线路卡死
   const rangeAbort = new AbortController();
   const abortWorkers = () => {
     try { rangeAbort.abort(); } catch {}
@@ -206,11 +207,13 @@ async function downloadSegmented(url, dest, size, { timeout = 30 * 60 * 1000, on
     const end = Math.min(size - 1, start + block - 1);
     const expected = end - start + 1;
     let lastErr = null;
+    let blockStalls = 0;
     for (let attempt = 0; attempt < 4; attempt++) {
       if (rangeUnsupported) throw new Error('RANGE_UNSUPPORTED');
       if (segmentFailed) throw lastErr || new Error('SEGMENT_ABORTED');
       const controller = new AbortController();
-      const idle = setTimeout(() => controller.abort(new Error('STALLED')), BLOCK_IDLE);
+      let stalled = false;
+      const idle = setTimeout(() => { stalled = true; controller.abort(new Error('STALLED')); }, BLOCK_IDLE);
       const hard = setTimeout(() => controller.abort(new Error('BLOCK_TIMEOUT')), Math.min(timeout, SEG_TIMEOUT));
       const sigs = [controller.signal, rangeAbort.signal];
       for (const c of cancelControllers) sigs.push(c.signal);
@@ -243,6 +246,9 @@ async function downloadSegmented(url, dest, size, { timeout = 30 * 60 * 1000, on
         });
         await pipeline(Readable.fromWeb(res.body), counter, out);
         if (written !== expected) throw new Error('SEGMENT_SHORT');
+        // 该分块已恢复并下完，不再计入“卡死分块”
+        stalledBlocks.delete(bi);
+        blockStalls = 0;
         return;
       } catch (e) {
         lastErr = e;
@@ -250,6 +256,16 @@ async function downloadSegmented(url, dest, size, { timeout = 30 * 60 * 1000, on
         if (isCancelled()) {
           abortWorkers();
           throw cancelError();
+        }
+        // 卡死判定：同一分块连续两次无数据，或已有两个不同分块卡死，说明分段线路基本不可用，
+        // 不再让每个分块各等满 4 轮（最多 60 秒），立即回退单连接。
+        if (stalled) {
+          blockStalls++;
+          stalledBlocks.add(bi);
+          if (blockStalls >= 2 || stalledBlocks.size >= 2) {
+            segmentFailed = true;
+            abortWorkers();
+          }
         }
         // 其他分块已判定失败或服务端不支持 Range：不用再退避重试，立即退出让下载器回退单连接
         if (rangeUnsupported || segmentFailed) throw e;
@@ -271,7 +287,7 @@ async function downloadSegmented(url, dest, size, { timeout = 30 * 60 * 1000, on
   };
 
   const worker = async () => {
-    while (!rangeUnsupported) {
+    while (!rangeUnsupported && !segmentFailed) {
       if (isCancelled()) throw cancelError();
       const bi = nextBlock++;
       if (bi >= totalBlocks) return;

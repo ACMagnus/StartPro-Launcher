@@ -1,7 +1,7 @@
 {
-  "version": "1.5.3",
-  "notes": "分段回退更快：某个分块重试耗尽或服务端中途不支持 Range 时立即叫停其余分块、清理残片并回退单连接，不再等整包分段下完；正常分段下载与 15 秒断流看门狗保持不变。下载离线测试扩充到 10 项。",
-  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.3/StartPro-Launcher-1.5.3.zip",
-  "sha256": "5f835c0427e2561b3241023b2f0868ac76bb1b76d020e109c1a29585a1f3f073",
+  "version": "1.5.4",
+  "notes": "分段卡死回退更快：同一分块连续两次或两个不同分块 15 秒无数据时，立即叫停所有分块并回退单连接，不再等每个分块各重试 4 轮；偶发卡顿重试成功会清除标记，慢速但持续有数据不会误判。下载离线测试扩充到 11 项。",
+  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.4/StartPro-Launcher-1.5.4.zip",
+  "sha256": "104c53cd1e28845e5bb6385917c3cf981438fa1aab14cc2fec7117d7ba20c4e0",
   "publishedAt": "2026-12-20"
 }

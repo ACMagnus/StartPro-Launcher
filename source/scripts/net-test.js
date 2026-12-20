@@ -4,6 +4,7 @@
  * 运行：SPL_DL_IDLE=250 node scripts/net-test.js
  */
 process.env.SPL_DL_IDLE = process.env.SPL_DL_IDLE || '250';
+process.env.SPL_BLOCK_IDLE = process.env.SPL_BLOCK_IDLE || '400';
 const http = require('http');
 const fs = require('fs');
 const os = require('os');
@@ -92,6 +93,29 @@ async function main() {
         return;
       }
       slowRange(req, res, s, e);
+      return;
+    }
+    if (req.url === '/seg-stall-all') {
+      if (!range) {
+        hits['stall-full'] = (hits['stall-full'] || 0) + 1;
+        res.writeHead(200, { 'Content-Length': big.length });
+        res.end(big);
+        return;
+      }
+      const [s, e] = range;
+      if (s === 0 && e === 0) {
+        res.writeHead(206, { 'Content-Length': 1, 'Content-Range': `bytes 0-0/${big.length}`, 'Accept-Ranges': 'bytes' });
+        res.end(big.subarray(0, 1));
+        return;
+      }
+      // 每个分块只发 4KB 就卡住不吐数据
+      res.writeHead(206, {
+        'Content-Length': e - s + 1,
+        'Content-Range': `bytes ${s}-${e}/${big.length}`,
+        'Accept-Ranges': 'bytes',
+      });
+      res.write(big.subarray(s, s + 4096));
+      hangingResponses.add(res);
       return;
     }
     if (req.url === '/seg-range-broken') {
@@ -237,6 +261,13 @@ async function main() {
     const r9 = await net.downloadFile(`${base}/seg-range-broken`, p9, { sha1: bigSha1, size: big.length, retries: 1, timeout: 60000 });
     const dt9 = Date.now() - t9;
     ok('分段中途遇到不支持 Range 时立即回退单连接成功', fs.readFileSync(p9).equals(big) && (hits['broken-full'] || 0) >= 1 && dt9 < 3000);
+
+    // 10. 所有分块都卡住不吐数据：两次无数据判定后立即回退单连接，不逐个等满 4 轮
+    const p10 = dest('seg-stall-all.bin');
+    const t10 = Date.now();
+    const r10 = await net.downloadFile(`${base}/seg-stall-all`, p10, { sha1: bigSha1, size: big.length, retries: 1, timeout: 60000 });
+    const dt10 = Date.now() - t10;
+    ok('多个分块同时卡死时快速回退单连接成功', fs.readFileSync(p10).equals(big) && (hits['stall-full'] || 0) >= 1 && dt10 < 2500);
 
     console.log(`\n下载看门狗与分段回退测试：${pass}/${pass} 通过`);
   } finally {

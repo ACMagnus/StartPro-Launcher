@@ -3218,7 +3218,7 @@ body:has(.launch-power) .web-note{display:none}
       <div class="brand">
         <span class="brand-mark">SPL</span>
         <span class="brand-logo">StartPro</span>
-        <span class="brand-ver" id="brandVer">1.5.3</span><span class="web-tag">WEB</span>
+        <span class="brand-ver" id="brandVer">1.5.4</span><span class="web-tag">WEB</span>
       </div>
       <div class="vdtb" id="vdBar" hidden>
         <button class="vd-back" id="vdBack" title="返回">
@@ -5260,7 +5260,7 @@ window.Icons = (() => {
 
   const isFool = (id) => FOOL_IDS.has(id) || /craftmine|potato|oneblock|shareware|infinite|∞/i.test(String(id || ''));
 
-  /** 1.0 ~ 1.5.3 归入远古版，和 PCL2 的“不常用版本”观感一致 */
+  /** 1.0 ~ 1.5.4 归入远古版，和 PCL2 的“不常用版本”观感一致 */
   function isOldRelease(id) {
     const m = /^1\.(\d+)(?:\.|$)/.exec(String(id || ''));
     return !!m && Number(m[1]) <= 5;
