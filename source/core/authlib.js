@@ -7,7 +7,7 @@ const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
 const crypto = require('crypto');
-const { fetchJson, downloadFile } = require('./net');
+const { fetchJson, downloadFile, isCancelled } = require('./net');
 
 const META_OFFICIAL = 'https://authlib-injector.yushi.moe/artifact/latest.json';
 const META_BMCL = 'https://bmclapi2.bangbang93.com/mirrors/authlib-injector/artifact/latest.json';
@@ -22,15 +22,17 @@ function sha256File(file) {
   });
 }
 
-async function latestMeta(mirror = 'bmclapi') {
+async function latestMeta(mirror = 'bmclapi', opts = {}) {
+  const { signal = null } = opts;
   const urls = mirror === 'bmclapi' ? [META_BMCL, META_OFFICIAL] : [META_OFFICIAL, META_BMCL];
   const errors = [];
   for (const url of urls) {
     try {
-      const m = await fetchJson(url, { timeout: 15000, retries: 2 });
+      const m = await fetchJson(url, { timeout: 15000, retries: 2, signal });
       if (!m || !m.download_url) throw new Error('authlib-injector 元数据不完整');
       return m;
     } catch (e) {
+      if (e && e.code === 'TASK_CANCELLED') throw e;
       errors.push(e.message || e);
     }
   }
@@ -40,9 +42,11 @@ async function latestMeta(mirror = 'bmclapi') {
 /**
  * 确保注入器存在。返回 jar 绝对路径。
  */
-async function ensureInjector(rootDir, mirror = 'bmclapi', onProgress = () => {}) {
+async function ensureInjector(rootDir, mirror = 'bmclapi', onProgress = () => {}, opts = {}) {
+  const { signal = null } = opts;
   const dir = path.join(rootDir, 'authlib-injector');
-  const meta = await latestMeta(mirror);
+  if (isCancelled(signal)) throw Object.assign(new Error('已取消'), { name: 'AbortError', code: 'TASK_CANCELLED' });
+  const meta = await latestMeta(mirror, { signal });
   const file = path.join(dir, `authlib-injector-${meta.version || meta.build_number || 'latest'}.jar`);
   await fsp.mkdir(dir, { recursive: true });
   if (fs.existsSync(file)) {
@@ -58,7 +62,8 @@ async function ensureInjector(rootDir, mirror = 'bmclapi', onProgress = () => {}
   let lastErr = null;
   for (const url of urls) {
     try {
-      await downloadFile(url, file, { retries: 2 });
+      await downloadFile(url, file, { retries: 2, signal });
+      if (isCancelled(signal)) throw Object.assign(new Error('已取消'), { name: 'AbortError', code: 'TASK_CANCELLED' });
       const h = await sha256File(file);
       if (meta.checksums && meta.checksums.sha256 && h !== meta.checksums.sha256) throw new Error('authlib-injector SHA-256 校验失败');
       onProgress({ phase: 'authlib', title: '外置登录组件就绪', detail: path.basename(file), current: 1, total: 1 });
@@ -66,6 +71,7 @@ async function ensureInjector(rootDir, mirror = 'bmclapi', onProgress = () => {}
     } catch (e) {
       lastErr = e;
       await fsp.unlink(file).catch(() => {});
+      if (e && e.code === 'TASK_CANCELLED') throw e;
     }
   }
   throw new Error(`下载 authlib-injector 失败：${lastErr ? lastErr.message : '未知错误'}`);

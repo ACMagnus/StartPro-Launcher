@@ -106,6 +106,12 @@ async function main() {
         res.end(body);
         return;
       }
+      if (req.url === '/slow.zip') {
+        // 模拟下载到一半被启动取消：只发 100 字节并保持连接
+        res.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Length': zipBuf.length });
+        res.write(zipBuf.subarray(0, 100));
+        return;
+      }
       res.writeHead(404); res.end('not found');
     });
     server.card = 'good';
@@ -117,14 +123,17 @@ async function main() {
       const u = typeof url === 'string' ? url : (url && url.url) || String(url);
       if (u.startsWith('https://api.adoptium.net/v3/')) {
         apiCalls++;
-        const good = server.card !== 'bad';
+        const slow = server.card === 'slow';
+        const good = server.card === 'good';
         const body = good ? zipBuf : Buffer.from('not a real zip');
-        const pkg = {
-          name: good ? 'OpenJDK21U-jdk_x64_linux_hotspot_21.0.5_11.zip' : 'OpenJDK21U-jdk_x64_linux_hotspot_21.0.5_11_bad.zip',
-          link: `${base}/${good ? 'jdk' : 'bad'}.zip`,
-          size: body.length,
-          checksum: sha256(body),
-        };
+        const pkg = slow
+          ? { name: 'OpenJDK21U-slow.zip', link: `${base}/slow.zip`, size: zipBuf.length, checksum: sha256(zipBuf) }
+          : {
+              name: good ? 'OpenJDK21U-jdk_x64_linux_hotspot_21.0.5_11.zip' : 'OpenJDK21U-jdk_x64_linux_hotspot_21.0.5_11_bad.zip',
+              link: `${base}/${good ? 'jdk' : 'bad'}.zip`,
+              size: body.length,
+              checksum: sha256(body),
+            };
         return new Response(JSON.stringify([{ release_name: 'jdk-21.0.5+11', version: { semver: '21.0.5+11' }, binary: { package: pkg } }]), {
           status: 200, headers: { 'Content-Type': 'application/json' },
         });
@@ -155,6 +164,33 @@ async function main() {
       const badArchive = path.join(rootBad, 'java', 'downloads', 'OpenJDK21U-jdk_x64_linux_hotspot_21.0.5_11_bad.zip');
       ok('损坏压缩包解压失败时抛出可读错误并清理半成品目录，同时保留下载包供重试',
         !!err && /解压失败/.test(err.message) && !fs.existsSync(badDir) && fs.existsSync(badArchive));
+
+      // 6. 下载途中收到启动取消信号：立即中止下载、清理临时文件且不进入解压
+      server.card = 'slow';
+      const rootSlow = path.join(root, 'install-cancel');
+      const ac = new AbortController();
+      const tCancel = Date.now();
+      const pending = java.installJava(21, { rootDir: rootSlow, signal: ac.signal }).catch((e) => e);
+      setTimeout(() => ac.abort(), 150);
+      const cancelErr = await pending;
+      const cancelDt = Date.now() - tCancel;
+      const slowDir = path.join(rootSlow, 'java', 'temurin-21');
+      const slowDownloads = path.join(rootSlow, 'java', 'downloads');
+      const leftover = fs.existsSync(slowDownloads) ? fs.readdirSync(slowDownloads) : [];
+      ok('installJava 下载中收到取消信号立即中止并清理临时文件',
+        !!cancelErr && cancelErr.code === 'TASK_CANCELLED' && cancelDt < 1500 && !fs.existsSync(slowDir) && leftover.length === 0);
+
+      // 7. 已提前取消的信号在发起网络请求前就拒绝
+      const acPre = new AbortController();
+      acPre.abort();
+      const beforeCalls = apiCalls;
+      let preErr = null;
+      try {
+        await java.installJava(21, { rootDir: path.join(root, 'install-pre-cancel'), signal: acPre.signal });
+      } catch (e) {
+        preErr = e;
+      }
+      ok('已取消的信号在请求 Adoptium 前即返回 TASK_CANCELLED', !!preErr && preErr.code === 'TASK_CANCELLED' && apiCalls === beforeCalls);
     } finally {
       global.fetch = originalFetch;
       await new Promise((r) => server.close(r));

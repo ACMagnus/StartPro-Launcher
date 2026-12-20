@@ -2,7 +2,7 @@
 
 StartPro Launcher（简称 SPL）是以 Plain Craft Launcher 2（PCL2）界面为蓝本的开源 Minecraft 启动器：**布局与配色按 PCL2 实机截图逐页对齐**，底层是真实的 Mojang 下载与启动流程，而不是只有外壳的演示页。
 
-Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.13**。
+Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.14**。
 
 作者：**竹下一刀魂**。
 
@@ -42,6 +42,7 @@ npm run selftest     # 命令行跑真实下载链路自检（不启动界面）
 | 版本管理 | ✅ | 扫描 `versions/`，版本隔离、复制、重命名、删除、打开目录、查看主类 / Java 要求 / Mod 列表；重命名会自动同步版本目录、JSON、jar、独立设置与最近使用记录；导出单版本 ZIP 时排除存档、日志、natives、崩溃报告与符号链接，避免泄露个人数据或打进运行产物 |
 | 版本修复 | ✅ | 版本设置 → 概览 → 「检查并修复」：沿 `inheritsFrom` 回溯检查客户端 jar，0 字节或大小与官方清单不符的 jar 会重新补全（含 Fabric/Forge 底座 jar），逐个检查依赖库与 natives、资源索引与资源对象、旧版 `virtual` / `resources` 映射，只补缺失或大小不符的文件；依赖库与补全目标先去重，重复条目不会重复统计或重复排队；支持进度条与修复结果统计 |
 | 启动前完整性校验 | ✅ | 点击启动前先快速核对客户端 jar 与当前系统所需依赖库；缺失、0 字节客户端 jar 会直接提示并引导到「版本设置 → 概览 → 检查并修复」，避免启动后才崩溃；重复的官方依赖条目只统计一次 |
+| 启动并发与取消 | ✅ | 同一时间只允许一个启动流程处于准备阶段，并发重复启动会被直接拒绝；取消令牌按次隔离，取消只作用于当前那次启动、不会污染下一次启动；准备阶段取消会立即中止本次自动安装 Java / authlib-injector 的下载并清理临时文件，任务面板同步标记已取消，旧流程也不会误清新启动的进程状态；启动准备或运行期间禁止删除、重命名、修复该版本 |
 | 全局启动参数 | ✅ | 设置 → 游戏可填写全局 JVM 参数与游戏参数；版本设置里留空时自动继承全局，填写后优先使用该版本自己的参数 |
 | 配置与更新安全 | ✅ | 配置采用临时文件 + fsync + 原子替换写入，每次保存保留上一份 `config.json.bak`；主配置损坏时自动从备份恢复并在界面提示，损坏文件另存为 `config.json.corrupt`；更新包解压前拦截 `../`、绝对路径、盘符与符号链接条目 |
 | 崩溃分析 | ✅ | `crash-reports` 读取头部 Description；超过 2MB 的 `logs/latest.log` 改为读取尾部，不再漏掉日志末尾的异常堆栈与内存不足建议 |
@@ -86,6 +87,7 @@ StartPro/
 │   ├── version.js       本地版本扫描、inheritsFrom 合并
 │   ├── install.js       原版安装（客户端 / 依赖库 / natives / assets）
 │   ├── launch.js        启动参数构建、Java 探测、进程与日志
+│   ├── launch-session.js 启动并发门闩与单次启动取消令牌
 │   └── assistant.js     小助手：离线知识库 + 在线 AI + 上下文动作
 │   ├── java.js          Java 需求推断、Temurin 下载/解压/安装
 │   ├── fabric.js        Fabric 安装
@@ -112,6 +114,9 @@ StartPro/
     ├── version-test.js  版本重命名引用同步、版本名校验与回滚回归
     ├── servers-test.js  服务器列表版本隔离、NBT 读写与本地 Ping 回归
     ├── packexport-test.js 整合包导出隔离目录与加载器依赖识别回归
+    ├── launch-session-test.js 启动并发门闩与取消令牌回归
+    ├── main-launch-test.js 主进程启动 IPC 集成回归（Electron/Java/Launch 桩）
+    ├── verify-release.js 发行包解包依赖与核心模块加载校验
     └── preview-server.js 纯浏览器预览
 ```
 
@@ -171,9 +176,12 @@ node scripts/selftest.js          # 核心：真实下载 + 参数构建 + 启�
 node scripts/ui-smoke.js          # 界面：无头 Chromium 逐页点击，捕获 JS 异常
 node scripts/diagnostics-test.js   # 全面检查：完整版本应通过，缺库版本应报失败
 node scripts/updater-test.js       # 更新检查：重试、备用源与坏清单处理
-node scripts/net-test.js           # 下载看门狗、分段回退与断点续传（28 项）：断流/卡死中断、备用源切换、校验、超时参数透传、分块失败/卡死快速回退、单连接与分段前缀续传、跨进程分段恢复与块哈希校验、identity 编码、完整 .tmp 复用
+node scripts/net-test.js           # 下载看门狗、分段回退、断点续传与独立取消信号（33 项）：断流/卡死中断、备用源切换、校验、超时参数透传、分块失败/卡死快速回退、单连接与分段前缀续传、跨进程分段恢复与块哈希校验、identity 编码、完整 .tmp 复用、单连接/分段/fetchJson 独立取消与全局取消回归
 node scripts/launch-test.js        # 启动链路：重复依赖库去重、版本修复统计、Java 16/17/21 兼容、auth_session 与直连参数、参数行引号解析、UTF-8 拆块与日志行拼接
 node scripts/repair-test.js        # 版本修复：缺失/0 字节/截断客户端 jar 自动补全、继承版本回溯底座 jar、自建版本不按体积阈值误判（16 项）
+node scripts/launch-session-test.js # 启动并发门闩与取消令牌：并发启动拒绝、取消幂等、旧取消不污染新启动、运行进程归属（20 项）
+node scripts/main-launch-test.js    # 真实 main.js 启动 IPC 集成：并发拒绝、准备阶段取消、自动 Java 取消与任务面板、运行状态清理（18 项）
+NODE_PATH=/tmp/tools/node_modules node scripts/verify-release.js ../StartPro-Launcher-1.5.14  # 发行包完整性：asar 核心文件、生产依赖（adm-zip）与干净环境模块加载校验
 NODE_PATH=/tmp/tools/node_modules node scripts/content-test.js  # 内容管理：带版本号/点号的资源包与光影包文件夹启停删除、Mod 元数据与重复检测、重名与路径校验（23 项）
 node scripts/accounts-test.js      # 账号：Xbox Live/XSTS/Minecraft 请求体、设备码轮询、refresh 续期、外置登录（18 项）
 node scripts/version-test.js       # 版本目录：版本名校验、继承依赖查询、重命名同步 inheritsFrom/安装元数据与失败回滚（39 项）
@@ -183,7 +191,7 @@ NODE_PATH=/tmp/tools/node_modules node scripts/saves-test.js  # 存档导入：�
 node scripts/config-test.js        # 配置持久化：原子写入、备份自动恢复、损坏保留、默认值深拷贝、主配置/set/导入去原型污染键（21 项）
 node scripts/crash-test.js         # 崩溃分析：2MB+ latest.log 尾部异常、crash-report 头部 Description、全局日志回退
 node scripts/installer-test.js     # 加载器：自定义版本名规范化、Forge 独立临时目录与失败清理、跨块 UTF-8 日志
-NODE_PATH=/tmp/tools/node_modules node scripts/java-test.js  # Java 安装：选择优先级、Windows/Linux/macOS 解压命令、unzip 降级、macOS 深层目录探测、模拟完整安装与失败清理（15 项）
+NODE_PATH=/tmp/tools/node_modules node scripts/java-test.js  # Java 安装：选择优先级、Windows/Linux/macOS 解压命令、unzip 降级、macOS 深层目录探测、模拟完整安装与失败清理、下载中途取消（17 项）
 NODE_PATH=/tmp/tools/node_modules node scripts/install-test.js  # 基础版本安装：自定义命名落盘、部分资源失败返回警告
 NODE_PATH=/tmp/tools/node_modules node scripts/updater-test.js  # 更新检查与暂存解压安全（14 项）
 ```

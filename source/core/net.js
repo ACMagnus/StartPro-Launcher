@@ -9,7 +9,7 @@ const { Readable, Transform } = require('stream');
 const { pipeline } = require('stream/promises');
 const fsp = fs.promises;
 
-const UA = 'StartPro/1.5.13 (Electron)';
+const UA = 'StartPro/1.5.14 (Electron)';
 
 /* ---------- 任务取消：所有进行中的任务共用一组 AbortController ---------- */
 const cancelControllers = new Set();
@@ -30,32 +30,34 @@ function cancelError() {
   e.code = 'TASK_CANCELLED';
   return e;
 }
-function isCancelled() {
+function isCancelled(signal) {
+  if (signal && signal.aborted) return true;
   for (const c of cancelControllers) if (c.signal.aborted) return true;
   return false;
 }
-function throwIfCancelled() { if (isCancelled()) throw cancelError(); }
-function reqSignal(timeout) {
+function throwIfCancelled(signal) { if (isCancelled(signal)) throw cancelError(); }
+function reqSignal(timeout, extraSignal) {
   const list = [];
   if (timeout) list.push(AbortSignal.timeout(timeout));
   for (const c of cancelControllers) list.push(c.signal);
+  if (extraSignal) list.push(extraSignal);
   if (!list.length) return undefined;
   if (list.length === 1) return list[0];
   return AbortSignal.any ? AbortSignal.any(list) : list[0];
 }
 
-async function fetchJson(url, { timeout = 20000, retries = 3, fallbackUrls = [] } = {}) {
+async function fetchJson(url, { timeout = 20000, retries = 3, fallbackUrls = [], signal = null } = {}) {
   const candidates = [url, ...(fallbackUrls || [])].filter((u, i, a) => u && a.indexOf(u) === i);
   let lastErr;
   for (let round = 0; round < Math.max(1, retries); round++) {
     for (const cur of candidates) {
       try {
-        throwIfCancelled();
-        const res = await fetch(cur, { headers: { 'User-Agent': UA }, signal: reqSignal(timeout) });
+        throwIfCancelled(signal);
+        const res = await fetch(cur, { headers: { 'User-Agent': UA }, signal: reqSignal(timeout, signal) });
         if (!res.ok) throw new Error(`HTTP ${res.status} ${cur}`);
         return await res.json();
       } catch (e) {
-        if (isCancelled()) throw cancelError();
+        if (isCancelled(signal)) throw cancelError();
         lastErr = e;
       }
     }
@@ -64,16 +66,16 @@ async function fetchJson(url, { timeout = 20000, retries = 3, fallbackUrls = [] 
   throw new Error(`请求失败：${lastErr && lastErr.message ? lastErr.message : lastErr}`);
 }
 
-async function fetchText(url, { timeout = 20000, retries = 3 } = {}) {
+async function fetchText(url, { timeout = 20000, retries = 3, signal = null } = {}) {
   let lastErr;
   for (let i = 0; i < retries; i++) {
     try {
-      throwIfCancelled();
-      const res = await fetch(url, { headers: { 'User-Agent': UA }, signal: reqSignal(timeout) });
+      throwIfCancelled(signal);
+      const res = await fetch(url, { headers: { 'User-Agent': UA }, signal: reqSignal(timeout, signal) });
       if (!res.ok) throw new Error(`HTTP ${res.status} ${url}`);
       return await res.text();
     } catch (e) {
-      if (isCancelled()) throw cancelError();
+      if (isCancelled(signal)) throw cancelError();
       lastErr = e;
       if (i < retries - 1) await new Promise((r) => setTimeout(r, 500 * (i + 1)));
     }
@@ -203,12 +205,13 @@ function isProxyUrl(url) {
 }
 
 /** 不知道文件大小时，用 Range: bytes=0-0 探测总长度与是否支持分段（只传 1 字节，开销可忽略） */
-async function probeRemote(url, { timeout = 12000 } = {}) {
+async function probeRemote(url, { timeout = 12000, signal = null } = {}) {
   if (!url || isProxyUrl(url)) return { ok: false };
   try {
+    throwIfCancelled(signal);
     const res = await fetch(url, {
       headers: { 'User-Agent': UA, Range: 'bytes=0-0', 'Accept-Encoding': 'identity' },
-      signal: reqSignal(timeout),
+      signal: reqSignal(timeout, signal),
     });
     const cr = res.headers.get('content-range') || '';
     const m = /\/(\d+)\s*$/.exec(cr);
@@ -220,14 +223,14 @@ async function probeRemote(url, { timeout = 12000 } = {}) {
     // 记录 302 跳转后的最终 CDN 地址：所有分段直接打 CDN，省掉每块一次跳转往返
     return { ok: true, total, ranges: true, url: res.url || url };
   } catch {
-    if (isCancelled()) throw cancelError();
+    if (isCancelled(signal)) throw cancelError();
     return { ok: false };
   }
 }
 
-async function downloadSegmented(url, dest, size, { timeout = 30 * 60 * 1000, onProgress = null } = {}) {
-  throwIfCancelled();
-  if (!size || size < SEG_MIN) return downloadOnce(url, dest, { timeout, size, onProgress });
+async function downloadSegmented(url, dest, size, { timeout = 30 * 60 * 1000, onProgress = null, signal = null } = {}) {
+  throwIfCancelled(signal);
+  if (!size || size < SEG_MIN) return downloadOnce(url, dest, { timeout, size, onProgress, signal });
   const workers = segmentsFor(size);
   const block = blockSizeFor(size, workers);
   const totalBlocks = Math.ceil(size / block);
@@ -302,11 +305,12 @@ async function downloadSegmented(url, dest, size, { timeout = 30 * 60 * 1000, on
       const hard = setTimeout(() => controller.abort(new Error('BLOCK_TIMEOUT')), Math.min(timeout, SEG_TIMEOUT));
       const sigs = [controller.signal, rangeAbort.signal];
       for (const c of cancelControllers) sigs.push(c.signal);
-      const signal = AbortSignal.any ? AbortSignal.any(sigs) : controller.signal;
+      if (signal) sigs.push(signal);
+      const reqSig = AbortSignal.any ? AbortSignal.any(sigs) : controller.signal;
       try {
         const res = await fetch(url, {
           headers: { 'User-Agent': UA, Range: `bytes=${start}-${end}`, 'Accept-Encoding': 'identity' },
-          signal,
+          signal: reqSig,
         });
         if (res.status !== 206) {
           const status = res.status;
@@ -348,7 +352,7 @@ async function downloadSegmented(url, dest, size, { timeout = 30 * 60 * 1000, on
       } catch (e) {
         lastErr = e;
         segBytes[bi] = 0;
-        if (isCancelled()) {
+        if (isCancelled(signal)) {
           abortWorkers();
           throw cancelError();
         }
@@ -391,7 +395,7 @@ async function downloadSegmented(url, dest, size, { timeout = 30 * 60 * 1000, on
 
   const worker = async () => {
     while (!rangeUnsupported && !segmentFailed) {
-      if (isCancelled()) throw cancelError();
+      if (isCancelled(signal)) throw cancelError();
       const bi = takeBlock();
       if (bi < 0) return;
       await writeBlock(bi);
@@ -421,12 +425,13 @@ async function downloadSegmented(url, dest, size, { timeout = 30 * 60 * 1000, on
     } else {
       await fsp.unlink(tmp).catch(() => {});
     }
-    throwIfCancelled();
-    return downloadOnce(url, dest, { timeout, size, onProgress });
+    throwIfCancelled(signal);
+    return downloadOnce(url, dest, { timeout, size, onProgress, signal });
   }
   try {
     await metaChain;
     await removeSegmentMeta(tmp);
+    throwIfCancelled(signal);
     const st = await fsp.stat(tmp).catch(() => null);
     if (!st || st.size !== size) throw new Error('SEGMENT_TOTAL_SIZE_MISMATCH');
     await fsp.rename(tmp, dest);
@@ -438,8 +443,8 @@ async function downloadSegmented(url, dest, size, { timeout = 30 * 60 * 1000, on
   }
 }
 
-async function downloadOnce(url, dest, { timeout = 30 * 60 * 1000, size = 0, onProgress = null, idleTimeout = DL_IDLE } = {}) {
-  throwIfCancelled();
+async function downloadOnce(url, dest, { timeout = 30 * 60 * 1000, size = 0, onProgress = null, idleTimeout = DL_IDLE, signal: extraSignal = null } = {}) {
+  throwIfCancelled(extraSignal);
   await fsp.mkdir(path.dirname(dest), { recursive: true });
   const tmp = dest + '.tmp';
   let start = 0;
@@ -453,7 +458,7 @@ async function downloadOnce(url, dest, { timeout = 30 * 60 * 1000, size = 0, onP
   // 看门狗：连接建立、等响应头或流式读取阶段只要超过 idleTimeout 没有任何新字节，
   // 就主动中断这条连接，让 downloadFile 立刻切换备用源 / 重试，而不是死等 30 分钟总超时。
   const stallController = new AbortController();
-  const baseSignal = reqSignal(timeout);
+  const baseSignal = reqSignal(timeout, extraSignal);
   const signal = baseSignal && AbortSignal.any ? AbortSignal.any([baseSignal, stallController.signal]) : (baseSignal || stallController.signal);
   let idleTimer = null;
   const armIdle = () => {
@@ -472,7 +477,7 @@ async function downloadOnce(url, dest, { timeout = 30 * 60 * 1000, size = 0, onP
       try { if (res.body) await res.body.cancel(); } catch {}
       clearTimeout(idleTimer);
       await fsp.unlink(tmp).catch(() => {});
-      return downloadOnce(url, dest, { timeout, size, onProgress, idleTimeout });
+      return downloadOnce(url, dest, { timeout, size, onProgress, idleTimeout, signal: extraSignal });
     }
     // 服务器不支持 Range 时必须从头覆盖，不能接着旧 tmp 追加
     const append = start > 0 && res.status === 206;
@@ -514,11 +519,12 @@ async function downloadOnce(url, dest, { timeout = 30 * 60 * 1000, size = 0, onP
       else await fsp.writeFile(tmp, buf);
       received += buf.length;
     }
+    throwIfCancelled(extraSignal);
     await fsp.rename(tmp, dest);
     report(true);
     return (await fsp.stat(dest)).size;
   } catch (e) {
-    if (isCancelled()) throw cancelError();
+    if (isCancelled(extraSignal)) throw cancelError();
     if (stallController.signal.aborted) {
       throw new Error(`连接超时：${Math.round(idleTimeout / 100) / 10} 秒没有收到数据`);
     }
@@ -532,8 +538,8 @@ async function downloadOnce(url, dest, { timeout = 30 * 60 * 1000, size = 0, onP
  * 下载单个文件（带重试 + 可选的 sha1 校验）
  */
 async function downloadFileImpl(url, dest, opts = {}) {
-  const { sha1 = null, sha256 = null, size = 0, retries = 3, onProgress = null, fallbackUrls = [], timeout, idleTimeout } = opts;
-  throwIfCancelled();
+  const { sha1 = null, sha256 = null, size = 0, retries = 3, onProgress = null, fallbackUrls = [], timeout, idleTimeout, signal = null } = opts;
+  throwIfCancelled(signal);
   const tmpPath = dest + '.tmp';
   const dropStaleTmp = async () => {
     await fsp.unlink(tmpPath).catch(() => {});
@@ -581,12 +587,12 @@ async function downloadFileImpl(url, dest, opts = {}) {
       try {
         // 只有「不知道大小」或「大到要走分段」时才先探测：拿到跳转后的最终 CDN 地址并确认 Range。
         // 已知大小的小文件直接单连接下载，省掉每个文件一次多余的探测往返（资源文件尤其明显）。
-        throwIfCancelled();
+        throwIfCancelled(signal);
         let effectiveSize = size || 0;
         let targetUrl = curUrl;
         if (!isProxyUrl(curUrl) && (!size || size >= SEG_MIN)) {
-          const probe = await probeRemote(curUrl);
-          throwIfCancelled();
+          const probe = await probeRemote(curUrl, { signal });
+          throwIfCancelled(signal);
           if (probe.ok && probe.ranges) {
             targetUrl = probe.url || curUrl;
             if (!effectiveSize) effectiveSize = probe.total;
@@ -598,8 +604,8 @@ async function downloadFileImpl(url, dest, opts = {}) {
         const hasPartial = !!(stTmp && stTmp.size > 0 && (!effectiveSize || stTmp.size < effectiveSize));
         const canSegment = !hasPartial && effectiveSize >= SEG_MIN && !isProxyUrl(curUrl);
         const bytes = canSegment
-          ? await downloadSegmented(targetUrl, dest, effectiveSize, { timeout, onProgress })
-          : await downloadOnce(curUrl, dest, { timeout, idleTimeout, size: effectiveSize, onProgress });
+          ? await downloadSegmented(targetUrl, dest, effectiveSize, { timeout, onProgress, signal })
+          : await downloadOnce(curUrl, dest, { timeout, idleTimeout, size: effectiveSize, onProgress, signal });
         if (effectiveSize && bytes !== effectiveSize) throw new Error(`size mismatch ${bytes}/${effectiveSize}`);
         if (sha256) {
           const h = await sha256File(dest);
@@ -613,11 +619,11 @@ async function downloadFileImpl(url, dest, opts = {}) {
         return { cached: false, bytes };
       } catch (e) {
         // 只有用户取消才丢弃已下进度；普通 AbortError/超时保留可续传的 .tmp 和分段元数据。
-        if (isCancelled() || (e && e.code === 'TASK_CANCELLED')) {
+        if (isCancelled(signal) || (e && e.code === 'TASK_CANCELLED')) {
           await fsp.unlink(dest).catch(() => {});
           await fsp.unlink(tmpPath).catch(() => {});
           await removeSegmentMeta(tmpPath);
-          if (isCancelled()) throw cancelError();
+          if (isCancelled(signal)) throw cancelError();
         }
         lastErr = e;
         await fsp.unlink(dest).catch(() => {});
@@ -632,7 +638,10 @@ async function downloadFileImpl(url, dest, opts = {}) {
         }
       }
     }
-    if (round < retries - 1) await sleep(400 * (round + 1));
+    if (round < retries - 1) {
+      await sleep(400 * (round + 1));
+      throwIfCancelled(signal);
+    }
   }
   throw new Error(`下载失败: ${path.basename(dest)} (${lastErr && lastErr.message})`);
 }

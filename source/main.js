@@ -34,6 +34,7 @@ function getAdmZip() {
 }
 
 const { Config, MIRROR_HOSTS } = require('./core/config');
+const { LaunchGate } = require('./core/launch-session');
 const net = require('./core/net');
 const { fetchJson } = net;
 const versionMod = require('./core/version');
@@ -66,7 +67,7 @@ let win = null;
 let config = null;
 let runningGame = null;
 let runningVersionId = null;
-let launchCancel = false;
+const launchGate = new LaunchGate();
 let lanScanner = null;
 let taskSeq = 0;
 let manifestCache = null;
@@ -88,6 +89,11 @@ if (!gotSingleInstanceLock) {
 function versionConf(id) {
   const map = config.get('versionSettings') || {};
   return (id && map[id]) || {};
+}
+
+/** 版本正在启动准备或已经运行中时，禁止删除/重命名/修复，避免与启动流程互相踩文件 */
+function isVersionBusy(id) {
+  return runningVersionId === id || !!(launchGate.active && launchGate.active.versionId === id);
 }
 
 function versionModsDir(id) {
@@ -265,6 +271,15 @@ function makeTask(kind, title) {
     taskId,
     onProgress,
     log,
+    /** 只取消当前任务对应的 AbortController，用于启动取消时立刻中断自动安装 Java 的下载 */
+    cancel: () => {
+      if (taskFinished) return false;
+      const was = controller.signal.aborted;
+      try {
+        controller.abort();
+      } catch {}
+      return !was;
+    },
     done: (extra = {}) => {
       if (!taskFinished) {
         taskFinished = true;
@@ -468,7 +483,7 @@ function registerIpc() {
     return rows.sort((a, b) => new Date(b.lastUsed) - new Date(a.lastUsed));
   });
   ipcMain.handle('versions:delete', async (e, id) => {
-    if (runningVersionId === id) throw new Error('该版本正在运行，请先结束游戏');
+    if (isVersionBusy(id)) throw new Error('该版本正在启动或运行中，请先结束游戏');
     const gameDir = config.get('gameDir');
     const dir = versionMod.versionDir(gameDir, id);
     if (!fs.existsSync(dir)) return { ok: false, error: '版本不存在' };
@@ -522,7 +537,7 @@ function registerIpc() {
     return { ok: true, id: name };
   });
   ipcMain.handle('versions:rename', async (e, id, newName) => {
-    if (runningVersionId === id) throw new Error('该版本正在运行，请先结束游戏');
+    if (isVersionBusy(id)) throw new Error('该版本正在启动或运行中，请先结束游戏');
     const gameDir = config.get('gameDir');
     const name = String(newName || '').trim();
     const r = await versionMod.renameVersionOnDisk(gameDir, id, name);
@@ -539,7 +554,7 @@ function registerIpc() {
   ipcMain.handle('versions:repair', async (e, id) => {
     const versionId = id || config.get('version');
     if (!versionId) return { ok: false, error: '请先选择一个版本' };
-    if (runningVersionId === versionId) return { ok: false, error: '该版本正在运行，请先结束游戏再修复' };
+    if (isVersionBusy(versionId)) return { ok: false, error: '该版本正在启动或运行中，请先结束游戏再修复' };
     const task = makeTask('repair', `检查并修复 ${versionId}`);
     try {
       const repair = require('./core/repair');
@@ -685,7 +700,7 @@ function registerIpc() {
     if (!acc || acc.type !== 'msa' || !acc.accessToken) return { ok: false };
     try {
       const res = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.13' },
+        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.14' },
         signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) return { ok: false };
@@ -1207,19 +1222,14 @@ function registerIpc() {
   ipcMain.handle('launch:start', async (e, id) => {
     const versionId = id || config.get('version');
     if (!versionId) throw new Error('还没有选择版本');
-    if (runningGame) throw new Error('游戏已经在运行');
-    let acc = currentAccount();
-    if (!acc) throw new Error('请先添加账号');
-    const launchPhase = (phase, detail, progress) => send('launch:phase', { versionId, phase, detail, progress });
-    const checkCancel = () => {
-      if (launchCancel) {
-        const err = new Error('已取消启动');
-        err.code = 'LAUNCH_CANCELLED';
-        throw err;
-      }
-    };
-    launchCancel = false;
+    const session = launchGate.begin(versionId);
+    let started = false;
+    let spawnedProc = null;
     try {
+      let acc = currentAccount();
+      if (!acc) throw new Error('请先添加账号');
+      const launchPhase = (phase, detail, progress) => send('launch:phase', { versionId, phase, detail, progress });
+      const checkCancel = () => session.check();
       launchPhase('检查账号', '正在验证登录状态', 8);
       acc = await ensureAccountToken(acc);
       checkCancel();
@@ -1243,7 +1253,7 @@ function registerIpc() {
       let authlibJar = '';
       if (acc.type === 'authlib') {
         launchPhase('准备外置登录', '正在准备 authlib-injector', 16);
-        authlibJar = await authlib.ensureInjector(config.root, installMirror());
+        authlibJar = await authlib.ensureInjector(config.root, installMirror(), () => {}, { signal: session.signal });
         checkCancel();
       }
       launchPhase('检查 Java', '正在探测本机 Java', 30);
@@ -1265,11 +1275,12 @@ function registerIpc() {
         checkCancel();
         launchPhase('安装 Java', `正在下载 Temurin JDK ${major}`, 40);
         const task = makeTask('java', `安装 Java ${major}`);
-        let installed;
+        const untrack = session.onCancel(() => task.cancel());
         let javaPct = 40;
         try {
-          installed = await java.installJava(major, {
+          const installed = await java.installJava(major, {
             rootDir: config.root,
+            signal: session.signal,
             onLog: task.log,
             onProgress: (got, total) => {
               task.onProgress({
@@ -1287,13 +1298,23 @@ function registerIpc() {
               }
             },
           });
-        } catch (e) {
-          task.done({ success: false, error: String(e.message || e) });
-          throw e;
+          checkCancel();
+          task.done({ success: true, major, path: installed.path, cached: installed.cached });
+          javaPath = installed.path;
+          launchPhase('整理版本文件', 'Java 已就绪，正在检查游戏文件', 55);
+        } catch (err) {
+          const cancelled = !!(err && err.code === 'TASK_CANCELLED') || session.isCancelled();
+          if (cancelled) {
+            // 全局任务取消或本次启动取消都统一收敛为 LAUNCH_CANCELLED，避免旧流程继续启动
+            session.cancel();
+            task.done({ success: false, error: session.reason });
+            checkCancel();
+          }
+          task.done({ success: false, error: String((err && err.message) || err) });
+          throw err;
+        } finally {
+          untrack();
         }
-        task.done({ success: true, major, path: installed.path, cached: installed.cached });
-        javaPath = installed.path;
-        launchPhase('整理版本文件', 'Java 已就绪，正在检查游戏文件', 55);
       }
       checkCancel();
       if (javaPath && !(pick.java && pick.java.path === javaPath)) launchPhase('整理版本文件', '正在检查客户端与依赖库', 55);
@@ -1340,14 +1361,26 @@ function registerIpc() {
           onLog: pushGameLog,
           onExit: (code) => {
             flushGameLog();
-            runningGame = null;
-            runningVersionId = null;
+            if (spawnedProc) {
+              launchGate.clearRunning(session);
+              if (runningGame === spawnedProc) {
+                runningGame = null;
+                runningVersionId = null;
+              }
+            }
             send('launch:exit', { versionId, code });
           },
         }
       );
+      spawnedProc = result.proc;
+      if (!launchGate.markRunning(session, result.proc)) {
+        try { result.proc.kill(); } catch {}
+        checkCancel();
+        throw new Error('启动状态已变化，请重试');
+      }
       runningGame = result.proc;
       runningVersionId = versionId;
+      started = true;
       launchPhase('启动游戏进程', '正在等待游戏窗口', 92);
       config.set({ version: versionId, account: acc.id, versionList: touchVersion(versionId) });
       const priority = config.get('processPriority');
@@ -1361,22 +1394,38 @@ function registerIpc() {
       else if (visibility === 'close' && win) setTimeout(() => { try { win.close(); } catch {} }, 1200);
       return { ok: true, pid: result.proc.pid, logFile: result.logFile, command: result.built.full };
     } catch (err) {
-      runningGame = null;
-      runningVersionId = null;
-      // 启动前失败由 IPC reject 回到渲染层处理；不要再伪造一次 launch:exit，否则会弹两次提示
-      throw err;
+      // 启动前失败由 IPC reject 回到渲染层处理；只清理本次流程自己的状态，避免误伤已启动的游戏
+      let outErr = err;
+      if (err && err.code === 'TASK_CANCELLED') {
+        // 下载层取消（本次启动取消或全局任务取消）统一转成启动取消文案，渲染层据此显示“已取消启动”
+        session.cancel();
+        outErr = new Error(session.reason);
+        outErr.code = 'LAUNCH_CANCELLED';
+      }
+      if (!started && (!launchGate.running || launchGate.running.session === session)) {
+        runningGame = null;
+        runningVersionId = null;
+      }
+      throw outErr;
+    } finally {
+      session.finish();
     }
   });
 
   ipcMain.handle('launch:stop', () => {
-    launchCancel = true;
+    const session = launchGate.active;
+    if (session) session.cancel('已取消启动');
     if (!runningGame) return { ok: true, cancelled: true };
     try {
       runningGame.kill();
     } catch {}
     return { ok: true };
   });
-  ipcMain.handle('launch:status', () => ({ running: !!runningGame }));
+  ipcMain.handle('launch:status', () => ({
+    running: !!runningGame,
+    starting: !!launchGate.active,
+    versionId: runningVersionId || (launchGate.active && launchGate.active.versionId) || null,
+  }));
 
   // —— 账号 ——
   ipcMain.handle('accounts:list', () => config.get('accounts') || []);

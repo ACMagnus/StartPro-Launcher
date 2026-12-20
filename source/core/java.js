@@ -8,7 +8,7 @@ const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
-const { fetchJson, downloadFile } = require('./net');
+const { fetchJson, downloadFile, throwIfCancelled } = require('./net');
 const { probeJava, detectJavaList, invalidateJavaCache, javaFits } = require('./launch');
 
 const API_BASE = 'https://api.adoptium.net/v3';
@@ -33,10 +33,12 @@ async function javaCatalog() {
 }
 
 /** 查询某个 Java 大版本的最新 Temurin 包 */
-async function javaPackage(major) {
+async function javaPackage(major, opts = {}) {
+  const { signal = null } = opts;
+  throwIfCancelled(signal);
   const { os, arch } = platformSpec();
   const url = `${API_BASE}/assets/latest/${major}/hotspot?architecture=${arch}&image_type=jdk&os=${os}&vendor=eclipse`;
-  const list = await fetchJson(url);
+  const list = await fetchJson(url, { signal });
   if (!Array.isArray(list) || !list.length) throw new Error(`Adoptium 没有适用于本平台的 Java ${major}`);
   const pkg = list[0].binary.package;
   return {
@@ -181,7 +183,8 @@ function untar(file, target) {
  * @returns {path, major, version, dir, cached}
  */
 async function installJava(major, opts = {}) {
-  const { rootDir, onProgress, onLog } = opts;
+  const { rootDir, onProgress, onLog, signal = null } = opts;
+  throwIfCancelled(signal);
   const root = javaRoot(rootDir);
   const dir = path.join(root, `temurin-${major}`);
   const log = onLog || (() => {});
@@ -193,7 +196,8 @@ async function installJava(major, opts = {}) {
   }
 
   log(`解析 Java ${major} 下载地址…`);
-  const pkg = await javaPackage(major);
+  const pkg = await javaPackage(major, { signal });
+  throwIfCancelled(signal);
   log(`下载 ${pkg.name}（${(pkg.size / 1024 / 1024).toFixed(0)} MB）`);
   const archive = path.join(root, 'downloads', path.basename(pkg.name));
   // 走统一下载层：大文件自动分段并发 + sha256 校验，比单连接流式快数倍
@@ -202,7 +206,9 @@ async function installJava(major, opts = {}) {
     size: pkg.size || 0,
     retries: 3,
     onProgress,
+    signal,
   });
+  throwIfCancelled(signal);
 
   log('解压到 ' + dir);
   let info = null;
@@ -211,11 +217,13 @@ async function installJava(major, opts = {}) {
     await fsp.mkdir(dir, { recursive: true });
     if (/\.zip$/i.test(pkg.name)) await unzip(archive, dir);
     else await untar(archive, dir);
+    throwIfCancelled(signal);
 
     const exe = findJavaExe(dir);
     if (!exe) throw new Error('解压完成但未找到 java 可执行文件');
     if (process.platform !== 'win32') await fsp.chmod(exe, 0o755).catch(() => {});
     info = await probeJava(exe);
+    throwIfCancelled(signal);
     if (!info) throw new Error('安装的 Java 无法运行');
   } catch (e) {
     // 解压/探测失败时清掉半成品目录，但保留下载包：内容已通过 SHA-256 校验，下次重试可直接复用

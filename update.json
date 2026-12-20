@@ -1,7 +1,7 @@
 {
-  "version": "1.5.13",
-  "notes": "修复资源包/光影包带版本号或点号文件夹无法单独启停删除；版本修复与启动前检查识别 0 字节/大小不符的客户端 jar 并回溯底座补全；JVM/游戏参数支持单双引号与未闭合引号容错。关键修复：发行包 app.asar 内置 adm-zip 运行时依赖，解决完整包更新检查与整合包导出缺模块。新增内容管理 23 项与版本修复 16 项测试，16 组离线回归、桌面/网页 26 步界面冒烟与 6 个代表版本完整自检全部通过。",
-  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.13/StartPro-Launcher-1.5.13.zip",
-  "sha256": "1aded571c01d5df4ef643836e2271dfd901dea01915d6557a4682ff4e5177cc1",
+  "version": "1.5.14",
+  "notes": "修复启动准备阶段可被并发重复触发、取消自动安装不生效的问题：启动并发互斥、每次启动独立取消令牌，准备阶段取消会立即中止自动 Java/authlib 下载并标记任务已取消，旧流程不会误清新启动状态；启动或运行期间禁止删除/重命名/修复该版本。下载层新增独立 AbortSignal 支持；补入发行包完整性校验脚本（验证 asar 包含 adm-zip 且脱离 NODE_PATH 可加载全部 core 模块）。新增启动会话 20 项与主进程启动 IPC 集成 18 项测试，18 组离线回归、发行 asar 解包复跑、界面冒烟与真实网络自检全部通过。",
+  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.14/StartPro-Launcher-1.5.14.zip",
+  "sha256": "42a0a4bba9ac5b33c2737f95af26d05f3cb6bd0e0f029b6645596fb6fe563124",
   "publishedAt": "2026-12-21"
 }

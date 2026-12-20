@@ -13,6 +13,7 @@ const crypto = require('crypto');
 const assert = require('assert');
 const { spawn } = require('child_process');
 const net = require('../core/net');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const payload = Buffer.alloc(128 * 1024);
 for (let i = 0; i < payload.length; i++) payload[i] = i % 251;
@@ -593,6 +594,81 @@ async function main() {
         && validRanges.includes(`bytes=${MB}-${2 * MB - 1}`)
         && !fs.existsSync(p13b + '.tmp') && !fs.existsSync(p13b + '.tmp.json')
     );
+
+
+    // 14. 独立 AbortSignal 取消单连接下载：立即中止并清理临时文件，且不影响同时进行的其他下载
+    const ac14 = new AbortController();
+    const p14 = dest('signal-single.bin');
+    const p14ok = dest('signal-ok.bin');
+    let e14 = null;
+    const dl14 = net.downloadFile(`${base}/slow-stream`, p14, {
+      sha1, size: payload.length, retries: 3, timeout: 60000, idleTimeout: 5000, signal: ac14.signal,
+    }).catch((e) => { e14 = e; });
+    const otherDownload = net.downloadFile(`${base}/ok`, p14ok, {
+      sha1, size: payload.length, retries: 1, timeout: 60000, signal: new AbortController().signal,
+    });
+    await sleep(140);
+    const t14 = Date.now();
+    ac14.abort();
+    await dl14;
+    const dt14 = Date.now() - t14;
+    const r14ok = await otherDownload;
+    ok(
+      '独立取消信号立即中止单连接下载并清理 .tmp，不误伤其他下载',
+      !!e14 && e14.code === 'TASK_CANCELLED' && dt14 < 1500 && !fs.existsSync(p14) && !fs.existsSync(p14 + '.tmp')
+        && r14ok.bytes === payload.length && fs.readFileSync(p14ok).equals(payload) && !net.isCancelled()
+    );
+
+    // 15. 独立 AbortSignal 取消分段下载：中止所有分块、清理 .tmp 与分段元数据且不触发重试
+    const ac15 = new AbortController();
+    const p15 = dest('signal-seg.bin');
+    const slowHitsBefore = counts['/resume-proc?mode=slow'] || 0;
+    let e15 = null;
+    const t15 = Date.now();
+    const dl15 = net.downloadFile(`${base}/resume-proc?mode=slow`, p15, {
+      sha1: bigSha1, size: big.length, retries: 3, timeout: 60000, signal: ac15.signal,
+    }).catch((e) => { e15 = e; });
+    await sleep(180);
+    ac15.abort();
+    await dl15;
+    const dt15 = Date.now() - t15;
+    ok(
+      '独立取消信号立即中止分段下载并清理 .tmp/元数据',
+      !!e15 && e15.code === 'TASK_CANCELLED' && dt15 < 1800 && !fs.existsSync(p15) && !fs.existsSync(p15 + '.tmp')
+        && !fs.existsSync(p15 + '.tmp.json') && (counts['/resume-proc?mode=slow'] || 0) - slowHitsBefore <= 5 && !net.isCancelled()
+    );
+
+    // 16. fetchJson 支持独立取消信号（Java 元数据/清单请求可随启动取消立即结束）
+    const ac16 = new AbortController();
+    let e16 = null;
+    const t16 = Date.now();
+    const req16 = net.fetchJson(`${base}/never`, { timeout: 60000, retries: 3, signal: ac16.signal }).catch((e) => { e16 = e; });
+    await sleep(80);
+    ac16.abort();
+    await req16;
+    ok('fetchJson 收到独立取消信号立即返回 TASK_CANCELLED 且不重试', !!e16 && e16.code === 'TASK_CANCELLED' && Date.now() - t16 < 1500 && !net.isCancelled());
+
+    // 17. 原有全局任务取消仍然有效（makeTask/cancelAllActive 旧路径）
+    const gc17 = new AbortController();
+    net.addCancelController(gc17);
+    const p17 = dest('global-cancel.bin');
+    let e17 = null;
+    const dl17 = net.downloadFile(`${base}/slow-stream`, p17, {
+      sha1, size: payload.length, retries: 3, timeout: 60000, idleTimeout: 5000,
+    }).catch((e) => { e17 = e; });
+    await sleep(100);
+    const t17 = Date.now();
+    net.cancelAllActive();
+    await dl17;
+    net.removeCancelController(gc17);
+    ok(
+      '全局任务取消依然立即中止下载，移除控制器后新请求恢复正常',
+      !!e17 && e17.code === 'TASK_CANCELLED' && Date.now() - t17 < 1500 && !fs.existsSync(p17) && !fs.existsSync(p17 + '.tmp')
+        && !net.isCancelled()
+    );
+    const p17b = dest('after-global-cancel.bin');
+    const r17b = await net.downloadFile(`${base}/ok`, p17b, { sha1, size: payload.length, retries: 1 });
+    ok('全局取消清理后下一次下载正常完成', r17b.bytes === payload.length && fs.readFileSync(p17b).equals(payload));
 
     console.log(`\n下载看门狗与分段回退测试：${pass}/${pass} 通过`);
   } finally {

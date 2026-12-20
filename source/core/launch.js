@@ -754,7 +754,8 @@ function checkLaunchFiles(versionId, gameDir) {
   let clientJarOk = false;
   if (clientJar) {
     try {
-      clientJarOk = fs.statSync(clientJar).isFile() && fs.statSync(clientJar).size > 0;
+      const st = fs.statSync(clientJar);
+      clientJarOk = st.isFile() && st.size > 0;
     } catch {
       clientJarOk = false;
     }
