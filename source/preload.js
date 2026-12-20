@@ -28,6 +28,8 @@ contextBridge.exposeInMainWorld('pcl', {
     del: (id) => invoke('versions:delete', id),
     open: (id) => invoke('versions:open', id),
     copy: (id, name) => invoke('versions:copy', id, name),
+    rename: (id, name) => invoke('versions:rename', id, name),
+    repair: (id) => invoke('versions:repair', id),
     detail: (id) => invoke('versions:detail', id),
     getSettings: (id) => invoke('versions:settings:get', id),
     setSettings: (id, patch) => invoke('versions:settings:set', id, patch),
@@ -36,6 +38,7 @@ contextBridge.exposeInMainWorld('pcl', {
     installLoader: (payload) => invoke('versions:installLoader', payload),
   },
   diagnostics: { run: (logs) => invoke('diagnostics:run', logs) },
+  mirror: { test: () => invoke('mirror:test') },
   personal: {
     openDir: (sub) => invoke('personal:openDir', sub),
     pickBackground: () => invoke('personal:pickBackground'),

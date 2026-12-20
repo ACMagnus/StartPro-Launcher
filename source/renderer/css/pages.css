@@ -2026,3 +2026,21 @@
   .sm-size { padding-left: 62px; }
   .sm-btn { grid-column: 2; grid-row: 2; }
 }
+
+/* ==================== 版本设置：重命名 / 文件自检 ==================== */
+.vd-over-actions { margin-left: auto; display: flex; align-items: center; gap: 6px; flex: none; }
+.vd-over-head .vd-over-actions .btn { margin-left: 0; }
+.vd-repair { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; padding: 10px 11px; border: 1px solid #d9e7f6; border-radius: 7px; background: #f3f9ff; }
+.vd-repair-main { min-width: 0; }
+.vd-repair-title { font-size: 12px; font-weight: 700; color: var(--text); }
+.vd-repair-desc { margin-top: 2px; font-size: 10.5px; line-height: 1.55; color: var(--text-3); word-break: break-word; }
+.vd-repair .btn { flex: none; white-space: nowrap; }
+.vd-repair .btn svg { width: 13px; height: 13px; }
+@media (max-width: 760px) {
+  .vd-repair { flex-direction: column; align-items: flex-start; }
+  .vd-over-actions { flex-wrap: wrap; justify-content: flex-end; }
+}
+
+/* 下载源测速 */
+.mirror-test-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 2px 0 8px; }
+.mirror-test-row .btn svg { width: 13px; height: 13px; }

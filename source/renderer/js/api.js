@@ -233,6 +233,15 @@
         return { ok: true, switched, active: settings.gameDir, folders: mockFolders() };
       }
     },
+    mirror: {
+      test: async () => ({
+        results: [
+          { id: 'bmclapi', name: 'BMCLAPI 镜像', ok: true, ms: 38 },
+          { id: 'official', name: '官方源（Mojang）', ok: true, ms: 186 }
+        ],
+        fastest: 'bmclapi'
+      })
+    },
     diagnostics: {
       run: async (logs) => {
         const checks = [];
@@ -264,6 +273,29 @@
         map[id] = { ...(map[id] || {}), ...(patch || {}) };
         localStorage.setItem('pcl-vset', JSON.stringify(map));
         return map[id];
+      },
+      rename: async (id, newName) => {
+        const name = String(newName || '').trim();
+        if (!name) throw new Error('请输入新版本名称');
+        if (name === id) throw new Error('新名称和原版本相同');
+        if (VERSIONS.some((v) => v.id === name)) throw new Error('同名版本已存在');
+        const v = VERSIONS.find((x) => x.id === id);
+        if (!v) throw new Error('版本不存在');
+        v.id = name;
+        if (settings.version === id) saveMockSettings({ version: name });
+        return { ok: true, id: name, oldId: id };
+      },
+      repair: async (id) => {
+        const res = await simulateTask('repair', `检查并修复 ${id}`, [
+          { phase: 'libraries', title: '检查依赖库', detail: '24/24', total: 24, delay: 25 },
+          { phase: 'assets', title: '检查资源文件', detail: '120/120', total: 120, delay: 20 },
+          { phase: 'finish', title: '版本检查完成', detail: '文件完整，无需修复', total: 1 }
+        ]);
+        return {
+          ...res, ok: true, message: '文件完整，无需修复', totalFixed: 0,
+          fixed: { client: 0, libraries: 0, assets: 0, virtual: 0 },
+          checked: { libraries: 24, assets: 120 }, errors: []
+        };
       },
       export: async (id) => ({ ok: true, path: `${settings.gameDir}/exports/${id}.zip` }),
       exportPack: async (id) => ({ ok: true, path: `${settings.gameDir}/exports/${id}.mrpack` }),

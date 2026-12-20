@@ -9,7 +9,7 @@ const { Readable, Transform } = require('stream');
 const { pipeline } = require('stream/promises');
 const fsp = fs.promises;
 
-const UA = 'StartPro/1.2.9 (Electron)';
+const UA = 'StartPro/1.3.0 (Electron)';
 
 async function fetchJson(url, { timeout = 20000, retries = 3, fallbackUrls = [] } = {}) {
   const candidates = [url, ...(fallbackUrls || [])].filter((u, i, a) => u && a.indexOf(u) === i);
@@ -71,17 +71,17 @@ async function exists(p) {
   }
 }
 
-const SEG_MIN = 4 * 1024 * 1024;
+const SEG_MIN = 2 * 1024 * 1024;
 const SEG_TIMEOUT = 3 * 60 * 1000;
 const BLOCK_IDLE = Number(process.env.SPL_BLOCK_IDLE) || 15000; // 单块 15 秒没有收到任何字节就判定连接卡死并重连
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** 并发连接数随体积增长，上限 24，避免大文件被单连接限速 */
+/** 并发连接数随体积增长，上限 24，避免大文件被单连接限速（8MB 起就并发，模组包也能吃满带宽） */
 function segmentsFor(size) {
-  if (size >= 192 * 1024 * 1024) return 24;
-  if (size >= 96 * 1024 * 1024) return 16;
-  if (size >= 48 * 1024 * 1024) return 12;
-  if (size >= 16 * 1024 * 1024) return 8;
+  if (size >= 128 * 1024 * 1024) return 24;
+  if (size >= 64 * 1024 * 1024) return 16;
+  if (size >= 24 * 1024 * 1024) return 12;
+  if (size >= 8 * 1024 * 1024) return 8;
   return 4;
 }
 
@@ -321,11 +321,11 @@ async function downloadFile(url, dest, opts = {}) {
   for (let round = 0; round < Math.max(1, retries); round++) {
     for (const curUrl of candidates) {
       try {
-        // 先探测一次：拿到跳转后的最终 CDN 地址，并补全未知大小（更新包、整合包、JDK 等）。
-        // 这样每个分段请求直接命中 CDN，不用每块都重新走一遍 302 跳转。
+        // 只有「不知道大小」或「大到要走分段」时才先探测：拿到跳转后的最终 CDN 地址并确认 Range。
+        // 已知大小的小文件直接单连接下载，省掉每个文件一次多余的探测往返（资源文件尤其明显）。
         let effectiveSize = size || 0;
         let targetUrl = curUrl;
-        if (!isProxyUrl(curUrl)) {
+        if (!isProxyUrl(curUrl) && (!size || size >= SEG_MIN)) {
           const probe = await probeRemote(curUrl);
           if (probe.ok && probe.ranges) {
             targetUrl = probe.url || curUrl;

@@ -36,9 +36,9 @@ function getAdmZip() {
 const { Config, MIRROR_HOSTS } = require('./core/config');
 const { fetchJson } = require('./core/net');
 const versionMod = require('./core/version');
-const { installVersion } = require('./core/install');
-const { buildLaunch, launchGame, detectJavaList, probeJava, defaultMemory } = require('./core/launch');
-const java = require('./core/java');
+const installMod = lazyModule('./core/install');
+const launchMod = lazyModule('./core/launch');
+const java = lazyModule('./core/java');
 const fabric = lazyModule('./core/fabric');
 const forge = lazyModule('./core/forge');
 const modrinth = lazyModule('./core/modrinth');
@@ -149,12 +149,16 @@ function effectiveLaunch(id) {
   const windowHeight = vc.windowMode === 'custom' && Number(vc.windowHeight) ? Number(vc.windowHeight) : config.get('gameHeight');
   const javaPath = vc.javaPath || config.get('javaPath');
   const serverAddress = vc.serverAddress || '';
-  const fullscreen = !!vc.fullscreen || !!config.get('fullscreen');
-  const extraJvmArgs = String(vc.jvmArgs || '').trim() ? String(vc.jvmArgs).match(/(?:[^\s"]+|"[^"]*")+/g).map((a) => a.replace(/^"|"$/g, '')) : [];
-  const optimizeMem = vc.optimizeMem !== 'off';
+  const fullscreen = vc.fullscreen === 'on' ? true : vc.fullscreen === 'off' ? false : !!config.get('fullscreen');
+  const parseArgLine = (v) =>
+    String(v || '').trim() ? String(v).trim().match(/(?:[^\s"]+|"[^"]*")+/g).map((a) => a.replace(/^"|"$/g, '')) : [];
+  const extraJvmArgs = parseArgLine(vc.jvmArgs);
+  const extraGameArgs = parseArgLine(vc.gameArgs);
+  const optimizeMem = vc.optimizeMem === 'off' ? false : vc.optimizeMem === 'on' ? true : config.get('optimizeMem') !== false;
   const loginMode = vc.loginMode || '';
-  const gameTitle = config.get('gameTitle') || '';
-  return { vc, isolation, maxMemory, windowWidth, windowHeight, javaPath, serverAddress, extraJvmArgs, fullscreen, optimizeMem, loginMode, gameTitle };
+  const gameTitle = vc.gameTitle || config.get('gameTitle') || '';
+  const launcherBrand = vc.customInfo || config.get('customInfo') || 'StartPro';
+  return { vc, isolation, maxMemory, windowWidth, windowHeight, javaPath, serverAddress, extraJvmArgs, extraGameArgs, fullscreen, optimizeMem, loginMode, gameTitle, launcherBrand };
 }
 
 function createWindow() {
@@ -331,7 +335,7 @@ function registerIpc() {
     // 不要直接修改 config 内部对象，派生字段会污染并写回配置文件
     return {
       ...config.get(),
-      defaultMemory: defaultMemory(),
+      defaultMemory: launchMod.defaultMemory(),
       totalMem: Math.round(require('os').totalmem() / 1024 / 1024),
       mirrorHosts: MIRROR_HOSTS,
     };
@@ -365,7 +369,7 @@ function registerIpc() {
       gameDir,
       versionId,
       javaPath: eff.javaPath,
-      maxMemory: eff.maxMemory || defaultMemory(),
+      maxMemory: eff.maxMemory || launchMod.defaultMemory(),
       totalMem,
       freeMem: Math.round(os.freemem() / 1024 / 1024),
       mirror: installMirror(),
@@ -446,6 +450,77 @@ function registerIpc() {
     if (vs[id]) config.set({ versionSettings: { ...vs, [name]: { ...vs[id] } } });
     return { ok: true, id: name };
   });
+  ipcMain.handle('versions:rename', async (e, id, newName) => {
+    if (runningVersionId === id) throw new Error('该版本正在运行，请先结束游戏');
+    const gameDir = config.get('gameDir');
+    const name = String(newName || '').trim();
+    if (!name) throw new Error('请输入新版本名称');
+    if (name === id) throw new Error('新名称和原版本相同');
+    if (/[\\/:*?"<>|]/.test(name) || name === '.' || name === '..') throw new Error('版本名称不能包含 \\ / : * ? " < > |');
+    if (name.length > 80) throw new Error('版本名称太长（最多 80 个字符）');
+    const src = versionMod.versionDir(gameDir, id);
+    const dst = versionMod.versionDir(gameDir, name);
+    if (!fs.existsSync(src)) throw new Error('版本不存在');
+    if (fs.existsSync(dst)) throw new Error('同名版本已存在');
+    await fsp.rename(src, dst);
+    try {
+      for (const ext of ['json', 'jar']) {
+        const from = path.join(dst, `${id}.${ext}`);
+        const to = path.join(dst, `${name}.${ext}`);
+        if (fs.existsSync(from)) await fsp.rename(from, to);
+      }
+      const jsonPath = path.join(dst, `${name}.json`);
+      if (fs.existsSync(jsonPath)) {
+        const j = JSON.parse(await fsp.readFile(jsonPath, 'utf8'));
+        j.id = name;
+        await fsp.writeFile(jsonPath, JSON.stringify(j, null, 4), 'utf8');
+      }
+    } catch (err) {
+      // 回滚目录与文件名，避免版本半改状态
+      try {
+        for (const ext of ['json', 'jar']) {
+          const from = path.join(dst, `${name}.${ext}`);
+          const to = path.join(dst, `${id}.${ext}`);
+          if (fs.existsSync(from)) await fsp.rename(from, to);
+        }
+        await fsp.rename(dst, src);
+      } catch {}
+      throw err;
+    }
+    const vs = { ...(config.get('versionSettings') || {}) };
+    if (vs[id]) { vs[name] = { ...vs[id] }; delete vs[id]; }
+    const vl = (config.get('versionList') || []).map((v) => (v.id === id ? { ...v, id: name } : v));
+    const starred = (config.get('starredVersions') || []).map((v) => (v === id ? name : v));
+    const patch = { versionSettings: vs, versionList: vl, starredVersions: starred };
+    if (config.get('version') === id) patch.version = name;
+    config.set(patch);
+    return { ok: true, id: name, oldId: id };
+  });
+
+  ipcMain.handle('versions:repair', async (e, id) => {
+    const versionId = id || config.get('version');
+    if (!versionId) return { ok: false, error: '请先选择一个版本' };
+    if (runningVersionId === versionId) return { ok: false, error: '该版本正在运行，请先结束游戏再修复' };
+    const task = makeTask('repair', `检查并修复 ${versionId}`);
+    try {
+      const repair = require('./core/repair');
+      const r = await repair.repairVersion(versionId, {
+        gameDir: config.get('gameDir'),
+        mirror: installMirror(),
+        onProgress: task.onProgress,
+      });
+      const msg = r.totalFixed
+        ? `已补全客户端 ${r.fixed.client}、依赖库 ${r.fixed.libraries}、资源 ${r.fixed.assets}、旧版映射 ${r.fixed.virtual}`
+        : '文件完整，无需修复';
+      task.done({ success: true, detail: msg });
+      return { ...r, message: msg };
+    } catch (err) {
+      const msg = String((err && err.message) || err);
+      task.done({ success: false, error: msg });
+      return { ok: false, error: msg };
+    }
+  });
+
   ipcMain.handle('versions:export', async (e, id) => {
     const gameDir = config.get('gameDir');
     const src = versionMod.versionDir(gameDir, id);
@@ -574,7 +649,7 @@ function registerIpc() {
     if (!acc || acc.type !== 'msa' || !acc.accessToken) return { ok: false };
     try {
       const res = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.2.9' },
+        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.3.0' },
         signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) return { ok: false };
@@ -695,6 +770,32 @@ function registerIpc() {
     return manifestMirror || configured;
   }
 
+  ipcMain.handle('mirror:test', async () => {
+    const { MIRROR_HOSTS } = require('./core/config');
+    const targets = [
+      { id: 'bmclapi', name: 'BMCLAPI 镜像', url: MIRROR_HOSTS.bmclapi.versionManifest },
+      { id: 'official', name: '官方源（Mojang）', url: MIRROR_HOSTS.official.versionManifest },
+    ];
+    const results = await Promise.all(
+      targets.map(async (t) => {
+        const started = Date.now();
+        try {
+          const res = await fetch(`${t.url}${t.url.includes('?') ? '&' : '?'}_=${Date.now()}`, {
+            headers: { 'User-Agent': `StartPro/${app.getVersion()} (Electron)` },
+            signal: AbortSignal.timeout(8000),
+          });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          await res.arrayBuffer();
+          return { ...t, ok: true, ms: Date.now() - started };
+        } catch (err) {
+          return { ...t, ok: false, ms: null, error: String((err && err.message) || err) };
+        }
+      })
+    );
+    const ok = results.filter((r) => r.ok).sort((a, b) => a.ms - b.ms);
+    return { results, fastest: ok[0] ? ok[0].id : '' };
+  });
+
   ipcMain.handle('manifest:get', async () => {
     const data = await getVersionManifest();
     return { latest: data.latest, versions: data.versions };
@@ -706,7 +807,7 @@ function registerIpc() {
     const task = makeTask('install', `安装 ${targetName || id}`);
     const gameDir = config.get('gameDir');
     try {
-      const r = await installVersion(id, {
+      const r = await installMod.installVersion(id, {
         gameDir,
         mirror: installMirror(),
         manifest: await getVersionManifest(),
@@ -912,7 +1013,7 @@ function registerIpc() {
         }
       })
     );
-    const list = await detectJavaList(extra.concat(local.map((j) => j.path)));
+    const list = await launchMod.detectJavaList(extra.concat(local.map((j) => j.path)));
     const merged = new Map(list.map((j) => [j.path, j]));
     for (const j of local) if (!merged.has(j.path)) merged.set(j.path, j);
     return [...merged.values()]
@@ -960,7 +1061,7 @@ function registerIpc() {
       return { ok: false, error: String(err.message || err) };
     }
   });
-  ipcMain.handle('java:probe', async (e, p) => probeJava(p));
+  ipcMain.handle('java:probe', async (e, p) => launchMod.probeJava(p));
   ipcMain.handle('java:browse', async () => {
     const r = await dialog.showOpenDialog(win, { properties: ['openFile'] });
     return r.canceled ? '' : r.filePaths[0];
@@ -1040,7 +1141,7 @@ function registerIpc() {
       acc = await ensureAccountToken(acc);
       let authlibJar = '';
       if (acc && acc.type === 'authlib') authlibJar = await authlib.ensureInjector(config.root, installMirror());
-      const built = buildLaunch({
+      const built = launchMod.buildLaunch({
         versionId,
         gameDir: config.get('gameDir'),
         isolation: eff.isolation,
@@ -1050,8 +1151,13 @@ function registerIpc() {
         maxMemory: eff.maxMemory,
         windowWidth: eff.windowWidth,
         windowHeight: eff.windowHeight,
+        fullscreen: eff.fullscreen,
         serverAddress: eff.serverAddress,
         extraJvmArgs: eff.extraJvmArgs,
+        extraGameArgs: eff.extraGameArgs,
+        optimizeMem: eff.optimizeMem,
+        launcherBrand: eff.launcherBrand,
+        gameTitle: eff.gameTitle,
       });
       return { ok: true, command: built.full, memory: built.memory, requiresJava: built.requiresJava };
     } catch (err) {
@@ -1161,7 +1267,7 @@ function registerIpc() {
       };
       checkCancel();
       launchPhase('构建启动参数', '正在生成 JVM 参数与 classpath', 70);
-      const result = launchGame(
+      const result = launchMod.launchGame(
         {
           versionId,
           gameDir: config.get('gameDir'),
@@ -1174,9 +1280,10 @@ function registerIpc() {
           windowHeight: eff.windowHeight,
           fullscreen: eff.fullscreen,
           extraJvmArgs: eff.extraJvmArgs,
+          extraGameArgs: eff.extraGameArgs,
           serverAddress: eff.serverAddress,
           optimizeMem: eff.optimizeMem,
-          launcherBrand: config.get('customInfo') || 'StartPro',
+          launcherBrand: eff.launcherBrand,
           gameTitle: eff.gameTitle,
         },
         {
@@ -1781,10 +1888,10 @@ async function ensureJavaForVersion(versionId, task = null) {
 async function pickJava() {
   const set = config.get('javaPath');
   if (set) {
-    const info = await probeJava(set);
+    const info = await launchMod.probeJava(set);
     if (info) return set;
   }
-  const list = await detectJavaList([]);
+  const list = await launchMod.detectJavaList([]);
   if (list.length) return list[0].path; // 已按 major 降序，优先高版本
   return 'java';
 }

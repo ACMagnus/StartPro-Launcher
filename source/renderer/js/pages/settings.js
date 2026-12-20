@@ -148,6 +148,13 @@
           </select>
         </div>
         <div class="set-row">
+          <label>内存优化（G1GC）</label>
+          <select class="select" id="setOptimizeMem">
+            <option value="1" ${s.optimizeMem !== false ? 'selected' : ''}>开启（推荐）</option>
+            <option value="0" ${s.optimizeMem === false ? 'selected' : ''}>关闭</option>
+          </select>
+        </div>
+        <div class="set-row">
           <label>游戏窗口</label>
           <div class="set-window">
             <select class="select" id="setWindowMode">
@@ -222,6 +229,10 @@
     PCL.$('#setVisibility', root)?.addEventListener('change', (e) => PCL.saveSettings({ launcherVisibility: e.target.value }));
     PCL.$('#setPriority', root)?.addEventListener('change', (e) => PCL.saveSettings({ processPriority: e.target.value }));
     PCL.$('#setFullscreen', root)?.addEventListener('change', (e) => PCL.saveSettings({ fullscreen: e.target.value === '1' }));
+    PCL.$('#setOptimizeMem', root)?.addEventListener('change', (e) => {
+      PCL.saveSettings({ optimizeMem: e.target.value === '1' });
+      PCL.toast(e.target.value === '1' ? '已开启全局 G1GC 内存优化' : '已关闭全局内存优化', 'success', 1800);
+    });
     PCL.$('#setWindowMode', root)?.addEventListener('change', (e) => {
       PCL.saveSettings({ windowMode: e.target.value });
       PCL.render();
@@ -535,6 +546,10 @@
             </div>
           </div>
         </div>
+        <div class="mirror-test-row">
+          <button class="btn small" id="btnMirrorTest">${Icons.wifi}测速并自动选最快</button>
+          <span class="tiny muted" id="mirrorTestResult">实测官方源与 BMCLAPI 延迟，自动选更快的那个</span>
+        </div>
         <div class="tiny muted" style="line-height:1.8">
           镜像只替换资源地址，文件仍按 SHA-1 校验；切换到镜像后依赖库与资源文件都会走 bangbang93 的节点。
         </div>
@@ -726,6 +741,38 @@
         PCL.toast('下载源已切换', 'success', 1600);
       })
     );
+    PCL.$('#btnMirrorTest', root)?.addEventListener('click', async (ev) => {
+      const btn = ev.currentTarget;
+      const out = PCL.$('#mirrorTestResult', root);
+      btn.disabled = true;
+      const oldHtml = btn.innerHTML;
+      btn.innerHTML = `${Icons.refresh}<span>测速中…</span>`;
+      if (out) out.textContent = '正在实测官方源与 BMCLAPI 的响应延迟…';
+      try {
+        const r = await API.mirror.test();
+        if (!r || !Array.isArray(r.results)) throw new Error('测速返回格式异常');
+        const summary = r.results.map((x) => `${x.name}${x.ok ? ' ' + x.ms + ' ms' : ' 连接失败'}`).join(' · ');
+        if (!r.fastest) {
+          if (out) out.textContent = '两个源都没有响应：' + summary;
+          PCL.toast('测速失败：两个下载源都连不上', 'error', 4000);
+          return;
+        }
+        await PCL.saveSettings({ mirror: r.fastest });
+        PCL.$$('input[name="mirror"]', root).forEach((inp) => { inp.checked = inp.value === r.fastest; });
+        const fastestName = r.fastest === 'bmclapi' ? 'BMCLAPI 镜像' : '官方源（Mojang）';
+        if (out) out.textContent = `${summary} → 已自动切换到 ${fastestName}`;
+        PCL.toast(`已自动切换到最快的下载源：${fastestName}`, 'success', 2800);
+      } catch (e) {
+        const msg = String(e.message || e).replace(/^Error invoking remote method .*?: /, '');
+        if (out) out.textContent = '测速失败：' + msg;
+        PCL.toast('测速失败：' + msg, 'error', 4200);
+      } finally {
+        if (btn.isConnected) {
+          btn.disabled = false;
+          btn.innerHTML = oldHtml;
+        }
+      }
+    });
     PCL.$('#setLogLevel', root)?.addEventListener('change', (e) => PCL.saveSettings({ logLevel: e.target.value }));
     PCL.$('#setUpdateUrl', root)?.addEventListener('change', (e) => {
       PCL.saveSettings({ updateManifestUrl: e.target.value.trim() });

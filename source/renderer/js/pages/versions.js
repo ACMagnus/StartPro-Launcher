@@ -417,7 +417,10 @@
                 <div class="vd-over-name">${PCL.esc(id)} ${id === s.version ? '<span class="tag">当前使用</span>' : ''}</div>
                 <div class="vd-over-sub">${PCL.esc(v.loader || '原版')} · ${PCL.fmtSize(v.size)} · ${v.mods ? v.mods + ' 个 Mod' : '无 Mod'}</div>
               </div>
-              <button class="btn small" id="vdOpenDir2">${Icons.folder}打开版本目录</button>
+              <div class="vd-over-actions">
+                <button class="btn small" id="vdRename">${Icons.copy}重命名</button>
+                <button class="btn small" id="vdOpenDir2">${Icons.folder}打开版本目录</button>
+              </div>
             </div>
             <div class="kv vd-kv">
               <span class="k">基础版本</span><span class="v">${PCL.esc(v.inheritsFrom || '（无）')}</span>
@@ -426,6 +429,13 @@
               <span class="k">Java 要求</span><span class="v">${detail.javaVersion ? 'Java ' + detail.javaVersion.majorVersion : '未标注'}</span>
               <span class="k">资源索引</span><span class="v">${PCL.esc(detail.assets || '—')}</span>
               <span class="k">版本目录</span><span class="v ellipsis">${PCL.esc(detail.dir || '')}</span>
+            </div>
+            <div class="vd-repair">
+              <div class="vd-repair-main">
+                <div class="vd-repair-title">版本文件自检</div>
+                <div class="vd-repair-desc" id="vdRepairDesc">检查客户端 jar、依赖库、资源索引与资源文件，缺什么补什么。</div>
+              </div>
+              <button class="btn small" id="vdRepair">${Icons.wrench}检查并修复</button>
             </div>
           </div>`;
       } else if (tab === 'mods') {
@@ -566,6 +576,13 @@
                 ${javaOpts}
               </select>
             </div>
+            <div class="set-row vd-row"><label>全屏启动</label>
+              <select class="select" id="vdFullscreen">
+                <option value="" ${!vc.fullscreen ? 'selected' : ''}>跟随全局设置</option>
+                <option value="on" ${vc.fullscreen === 'on' ? 'selected' : ''}>全屏</option>
+                <option value="off" ${vc.fullscreen === 'off' ? 'selected' : ''}>窗口模式</option>
+              </select>
+            </div>
           </div>
 
           <div class="card vd-card mt-12">
@@ -581,7 +598,7 @@
             </div>
             <div class="set-row vd-row mt-8"><label>启动游戏前进行内存优化</label>
               <select class="select" id="vdOptimize">
-                <option value="" selected>跟随全局设置</option>
+                <option value="" ${!vc.optimizeMem ? 'selected' : ''}>跟随全局设置（${s.optimizeMem !== false ? '开启' : '关闭'}）</option>
                 <option value="on" ${vc.optimizeMem === 'on' ? 'selected' : ''}>开启</option>
                 <option value="off" ${vc.optimizeMem === 'off' ? 'selected' : ''}>关闭</option>
               </select>
@@ -612,6 +629,17 @@
             <div class="set-row vd-row"><label>服务器地址</label>
               <input class="input" id="vdServer" value="${PCL.esc(vc.serverAddress || '')}" placeholder="留空则直接进入游戏主菜单" />
             </div>
+          </div>
+
+          <div class="card vd-card mt-12">
+            <div class="card-title">高级启动参数</div>
+            <div class="set-row vd-row"><label>JVM 参数</label>
+              <input class="input" id="vdJvmArgs" value="${PCL.esc(vc.jvmArgs || '')}" placeholder="-XX:+UseG1GC（空格分隔）" />
+            </div>
+            <div class="set-row vd-row"><label>游戏参数</label>
+              <input class="input" id="vdGameArgs" value="${PCL.esc(vc.gameArgs || '')}" placeholder="例如 --width 1280 --height 720" />
+            </div>
+            <div class="tiny muted" style="line-height:1.7">参数按空格分隔，含空格的路径用英文双引号包住；保存后下次启动生效。</div>
           </div>`;
       }
 
@@ -639,6 +667,77 @@
         if (b) b.remove();
       });
       PCL.$('#vdOpenDir2', root)?.addEventListener('click', () => API.versions.open(id));
+      PCL.$('#vdRename', root)?.addEventListener('click', () => {
+        const body = `<div class="set-row"><label>新版本名称</label><input class="input" id="vdRenameInput" value="${PCL.esc(id)}" maxlength="80" /></div>
+          <div class="tiny muted mt-8">只修改版本文件夹、JSON 与 jar 的名称，Mod、存档和独立设置都会保留。</div>
+          <div class="tiny mt-8" id="vdRenameErr" style="color:var(--danger)"></div>`;
+        PCL.modal({
+          title: `重命名版本 · ${id}`,
+          width: 500,
+          body,
+          footer: '<button class="btn" data-close>取消</button><button class="btn primary" id="vdRenameSave">重命名</button>',
+          onMount: (wrap, close) => {
+            const input = PCL.$('#vdRenameInput', wrap);
+            const saveBtn = PCL.$('#vdRenameSave', wrap);
+            const err = PCL.$('#vdRenameErr', wrap);
+            input?.focus();
+            input?.select();
+            const submit = async () => {
+              const name = String(input?.value || '').trim();
+              if (!name) { if (err) err.textContent = '请输入新版本名称'; return; }
+              if (name === id) { if (err) err.textContent = '新名称和原版本相同'; return; }
+              saveBtn.disabled = true;
+              saveBtn.textContent = '重命名中…';
+              try {
+                const r = await API.versions.rename(id, name);
+                if (!r || r.ok === false) throw new Error((r && r.error) || '重命名失败');
+                close();
+                PCL.toast(`已重命名为 ${r.id}`, 'success', 2400);
+                PCL.state.pageData.versionDetail = null;
+                PCL.state.pageData.vSettings = null;
+                PCL.state.pageData.content = null;
+                PCL.state.versions = await API.versions.list();
+                if (state.settings.version === id) state.settings.version = r.id;
+                await PCL.go('version', { id: r.id });
+              } catch (e) {
+                if (err) err.textContent = String(e.message || e).replace(/^Error invoking remote method .*?: /, '');
+                saveBtn.disabled = false;
+                saveBtn.textContent = '重命名';
+              }
+            };
+            saveBtn?.addEventListener('click', submit);
+            input?.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
+          },
+        });
+      });
+      PCL.$('#vdRepair', root)?.addEventListener('click', async (ev) => {
+        const btn = ev.currentTarget;
+        const desc = PCL.$('#vdRepairDesc', root);
+        btn.disabled = true;
+        btn.innerHTML = `${Icons.refresh}<span>检查中…</span>`;
+        if (desc) desc.textContent = '正在逐个检查版本文件，缺失的会自动补全…';
+        try {
+          const r = await API.versions.repair(id);
+          if (!r || r.ok === false) throw new Error((r && r.error) || '修复失败');
+          const fixed = r.fixed || { client: 0, libraries: 0, assets: 0, virtual: 0 };
+          const baseText = r.totalFixed
+            ? `已补全 ${r.totalFixed} 个文件：客户端 ${fixed.client} · 依赖库 ${fixed.libraries} · 资源 ${fixed.assets}${fixed.virtual ? ` · 旧版映射 ${fixed.virtual}` : ''}`
+            : (r.message || '文件完整，无需修复');
+          const errCount = (r.errors || []).length;
+          const errText = errCount ? `；${errCount} 个文件未能下载（${(r.errors || []).slice(0, 2).join('；')}）` : '';
+          if (desc) desc.textContent = `已检查 ${(r.checked && r.checked.libraries) || 0} 个依赖库、${(r.checked && r.checked.assets) || 0} 个资源。${baseText}${errText}`;
+          PCL.toast(r.totalFixed ? `已补全 ${r.totalFixed} 个文件` : '版本文件完整', errCount ? 'error' : 'success', 3600);
+        } catch (e) {
+          const msg = String(e.message || e).replace(/^Error invoking remote method .*?: /, '');
+          if (desc) desc.textContent = '修复失败：' + msg;
+          PCL.toast('修复失败：' + msg, 'error', 5200);
+        } finally {
+          if (btn.isConnected) {
+            btn.disabled = false;
+            btn.innerHTML = `${Icons.wrench}检查并修复`;
+          }
+        }
+      });
       PCL.$('#vdOpenMods', root)?.addEventListener('click', () => API.mods.open(id));
       PCL.$('#vdInstallLoader', root)?.addEventListener('click', () => {
         const v = (state.versions || []).find((x) => x.id === id) || { id };
@@ -722,6 +821,9 @@
       PCL.$('#vdTitleInput', root)?.addEventListener('change', (e) => save({ gameTitle: e.target.value.trim() }));
       PCL.$('#vdCustomInfo', root)?.addEventListener('change', (e) => save({ customInfo: e.target.value.trim() }));
       PCL.$('#vdJava', root)?.addEventListener('change', (e) => save({ javaPath: e.target.value }));
+      PCL.$('#vdFullscreen', root)?.addEventListener('change', (e) => save({ fullscreen: e.target.value }));
+      PCL.$('#vdJvmArgs', root)?.addEventListener('change', (e) => save({ jvmArgs: e.target.value.trim() }));
+      PCL.$('#vdGameArgs', root)?.addEventListener('change', (e) => save({ gameArgs: e.target.value.trim() }));
       PCL.$('#vdOptimize', root)?.addEventListener('change', (e) => save({ optimizeMem: e.target.value }));
       PCL.$('#vdLoginMode', root)?.addEventListener('change', (e) => save({ loginMode: e.target.value }));
       PCL.$('#vdServer', root)?.addEventListener('change', (e) => save({ serverAddress: e.target.value.trim() }));

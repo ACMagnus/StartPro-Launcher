@@ -15,6 +15,7 @@ const DEFAULTS = {
   starredVersions: [], // 版本选择页收藏的版本 ID（对应 PCL2 的“收藏夹”卡片）
   javaPath: '',
   autoInstallJava: true, // 启动时缺少所需 Java 可自动下载
+  optimizeMem: true, // 全局默认启用 G1GC 内存优化参数（版本设置可单独覆盖）
   gameTitle: '',
   customInfo: 'StartPro',
   launcherVisibility: 'keep',

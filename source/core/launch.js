@@ -60,6 +60,7 @@ function buildLaunch(opts) {
     javaPath,
     maxMemory,
     extraJvmArgs = [],
+    extraGameArgs = [],
     authlibJar = '',
     windowWidth,
     windowHeight,
@@ -166,6 +167,8 @@ function buildLaunch(opts) {
   } else if (version.minecraftArguments) {
     gameArgs.push(...version.minecraftArguments.split(/\s+/).filter(Boolean).map((a) => fillPlaceholders(a, vars)));
   }
+  // 版本级自定义游戏参数（PCL 的「游戏参数」）：原样追加到游戏参数里
+  if (Array.isArray(extraGameArgs)) gameArgs.push(...extraGameArgs.filter(Boolean));
 
   if (fullscreen) gameArgs.push('--fullscreen');
   // 窗口标题：Minecraft 会读取 -Dminecraft.launcher... 但不支持自定义标题，保留参数入口避免静默忽略

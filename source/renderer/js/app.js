@@ -318,6 +318,13 @@
       const btn = e.target.closest('[data-page]');
       if (btn) PCL.go(btn.dataset.page);
     });
+    // 悬停/按下时就预加载对应页面脚本，点击时不再等脚本网络加载
+    const preloadFromEvent = (e) => {
+      const btn = e.target.closest && e.target.closest('[data-page]');
+      if (btn && btn.dataset.page) ensurePage(btn.dataset.page);
+    };
+    nav.addEventListener('pointerover', preloadFromEvent, { passive: true });
+    nav.addEventListener('pointerdown', preloadFromEvent, { passive: true });
   }
 
   function syncNav() {
