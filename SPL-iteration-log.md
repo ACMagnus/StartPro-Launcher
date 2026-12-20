@@ -82,3 +82,44 @@
   - `StartPro-Launcher-1.5.4.zip` SHA-256：104c53cd1e28845e5bb6385917c3cf981438fa1aab14cc2fec7117d7ba20c4e0
   - `StartPro-Launcher-1.5.4-source.zip` SHA-256：8c82c549d52a1737cdb158ba75f9daa05b45339c23806582558aaa456518739e
 - 遗留/边界：Windows 专属的替换文件自更新流程仍未在真实 Windows 上实机验证；回退单连接后仍从 0 重新下载，未复用已完成的分段；`scripts/selftest.js` 的 fake-java 在 `/bin/sh` 下仍有 `Bad substitution` 提示，属于测试脚本自身问题，不影响真实安装/启动链路判定。
+
+## 2026-12-21 00:05（整点任务 · 1.5.5 与 1.5.6 补丁）
+- 基线：1.5.4（commit ee7aacc）
+- 本轮开始：2026-12-21 00:05:12；按新约束持续迭代满 30 分钟后再收尾。
+
+### 1.5.5：断点续传与分段前缀复用
+- 改动：
+  - 修复 `core/net.js` 分块请求把任何非 206 状态都当成 `RANGE_UNSUPPORTED` 的 Bug：只有 200 视为不支持 Range，500/503/429 等临时状态抛 `HTTP ${status}` 走单块重试。
+  - `downloadSegmented` 新增 `blockDone`：分段失败回退单连接时只保留从文件头起连续完整写好的分块，`truncate(tmp, prefixBlocks * block)` 后让 `downloadOnce` 带 Range 续传，不再整包从 0 重下；无连续前缀时才删除 tmp。
+  - `downloadFile` 保留未完成的 `.tmp` 供单连接续传（已知总大小且残片更小、或更新包等总大小未知的下载），取消任务时仍清理；检测到已有残片时禁用分段，避免 `w+` 清空已有进度。
+  - `downloadOnce` 校验 `Content-Range` 起点，不一致抛 `续传起点不一致`；服务端忽略 Range 返回 200 时从头覆盖；断点失效返回 416 时丢弃残片从头重下。
+  - `scripts/net-test.js` 新增 6 项离线断言（总计 17 项）：500 分块重试、分段前缀复用、续传复用、忽略 Range 覆盖、Content-Range 错起点、未知大小续传、416 恢复。
+  - 修复 `scripts/selftest.js` 假 Java 在 `/bin/sh` 下 `${@: -1}` 报 `Bad substitution`，改 POSIX 遍历参数并断言假 Java 退出码为 0。
+  - 删除 `main.js` 未暴露给 preload/界面的死 IPC `modrinth:installPack`；`renderer/js/app.js` 任务浮窗新增字节进度 MB/GB 格式化、平滑速度与预计剩余时间，Java / Star Moon / Modrinth / CurseForge 单文件下载均带 `unit:'bytes'` 字节进度。
+  - 版本升至 1.5.5，更新 UA、README、`StartPro-Web.html`、下载站 `index.html`、`update.json`、`SHA256SUMS.txt`、根 `README.md`。
+- 验证：
+  - 全量 JS `node --check` 通过；`net-test.js` 17/17 连续多轮通过；`updater-test.js` 11/11；`diagnostics-test.js` 通过；`ui-smoke.js` 23 步通过。
+  - `selftest.js` 1.21.4（10.3 s）、1.20.1（32.2 s）、1.16.5（11.3 s）真实网络自检全部通过，假 Java 退出码 0。
+  - 真实 Forge 1.16.5 安装（BMCLAPI，86.1 s）成功生成 `1.16.5-Forge 36.2.42`，启动参数 mainClass=`cpw.mods.modlauncher.Launcher`、classpath 60、完整性检查 missing=0；Fabric 0.20.1 安装成功；Quilt 0.24.0 安装成功且启动参数 mainClass=`org.quiltmc.loader.impl.launch.knot.KnotClient`、完整性检查 missing=0。
+  - 真实网络下载：gh-proxy 1.5.5 完整包 9.4 s / 10.65 MB/s、SHA-256 匹配；GitHub 直链分段下载 5.0 s / 20.06 MB/s、SHA-256 匹配；慢速本地服务器跨进程中断真实续传测试：首进程留下 360448 B `.tmp`，次进程请求 `Range: bytes=360448-` 后完成 1572864 B 且 SHA-256 匹配。
+  - 离线模拟更新：`updater.stageUpdate` 下载解压 1.5.5 完整包成功（105197347 B，33 个请求，5.2 s）。
+  - 线上检查：Pages 与 raw 清单均为 1.5.5；1.5.4 客户端 `updater.check` 得到 1.5.5；Release `v1.5.5` 三个附件齐全，镜像直链 200、长度 105197347。
+- 发布：是。commit `e830e47`，Release `v1.5.5`：https://github.com/ACMagnus/StartPro-Launcher/releases/tag/v1.5.5
+  - `StartPro-Launcher-1.5.5.zip` SHA-256：8dbbe92a1c81bae3fc50c70cc5f88e69aae88e42ab87a1fbcc70c22d01f1bb62
+  - `StartPro-Launcher-1.5.5-source.zip` SHA-256：5a4f9491fc7ef5647c7d3ddf9139580c0da6274b80ad0fce2b097d049f8197d6
+
+### 1.5.6 补丁：网页版单文件图标缺失
+- 问题：用 1.5.5 的 `StartPro-Web.html` 跑同一套 23 步界面冒烟时，出现 `ERR_FILE_NOT_FOUND`。排查发现 `renderer/index.html` 的 favicon 已改为 `assets/icon-web.png`，而 `scripts/build-web.js` 仍只匹配 `assets/icon.png`，导致单文件网页版没有内嵌图标、引用了一个不存在的相对路径。
+- 改动：`scripts/build-web.js` 改为匹配任意 `<link rel="icon" href="assets/icon...">` 并内嵌 base64 的 `icon-web.png`；重新生成 `StartPro-Web.html`（594086 B，不再含 `href="assets/`）；版本升至 1.5.6 并同步 UA、README、下载站与清单；发行包根目录附带 `StartPro-Web.html`。
+- 验证：
+  - 全量 JS `node --check`、`net-test.js` 17/17、`updater-test.js` 11/11、`diagnostics-test.js`、`ui-smoke.js` 23 步桌面版、`selftest.js 1.21.4`（11.0 s）全部通过。
+  - 单文件网页版 `StartPro-Web.html` 23 步界面冒烟通过、零 JS 异常；下载 Release 源码包解压后的网页版再次跑 23 步通过。
+  - 其他离线回归：百宝箱清理扫描/按分类清理不影响存档与日志；配置备份不泄漏 token 且导入原型污染防护有效；服务器地址解析正常；整合包 `.mrpack` 导出含 mods/config/options 且识别 Fabric 依赖；`stageUpdate` 下载解压 1.5.6 完整包成功（5.5 s）。
+  - 线上：Pages `update.json` 与首页显示 1.5.6（`LATEST RELEASE · 1.5.6`、两个新 SHA-256），raw 清单 1.5.6；1.5.5 客户端实测更新到 1.5.6；Release `v1.5.6` 三个附件齐全；gh-proxy 镜像下载 1.5.6 完整包 10.4 s / 9.65 MB/s、SHA-256 匹配；下载解压 `resources/app.asar` 核对 `package.json` 与 brandVer 均为 1.5.6。
+- 发布：是。commit `ee56e34`，Release `v1.5.6`：https://github.com/ACMagnus/StartPro-Launcher/releases/tag/v1.5.6
+  - `StartPro-Launcher-1.5.6.zip` SHA-256：a4453f2f28d55e2bae96f2cfd35f02d8ba3445cc53c6178d1ce333709637d3b9
+  - `StartPro-Launcher-1.5.6-source.zip` SHA-256：b7d97a857e221a4f84ef6c815b7be32a5cee0a1ac709415982d5889f836261ee
+- 遗留/边界：
+  - Windows 专属的文件替换自更新流程仍未在真实 Windows Electron 实机验证。
+  - 分段失败回退当前只复用从文件头起连续的完整分块；进程被强杀时留下的分段 `.tmp` 是预分配大小，跨进程重新下载会被判为大小不符而删除重下（单连接 `.tmp` 已支持跨进程续传）。
+  - `downloadFile` 的 catch 仍把普通 `AbortError`（如 30 分钟总超时）和用户取消一起清理 `.tmp`，可考虑下一轮只对 `TASK_CANCELLED` 清理，保留超时残片继续续传。
