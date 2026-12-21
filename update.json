@@ -1,7 +1,7 @@
 {
-  "version": "1.5.14",
-  "notes": "修复启动准备阶段可被并发重复触发、取消自动安装不生效的问题：启动并发互斥、每次启动独立取消令牌，准备阶段取消会立即中止自动 Java/authlib 下载并标记任务已取消，旧流程不会误清新启动状态；启动或运行期间禁止删除/重命名/修复该版本。下载层新增独立 AbortSignal 支持；补入发行包完整性校验脚本（验证 asar 包含 adm-zip 且脱离 NODE_PATH 可加载全部 core 模块）。新增启动会话 20 项与主进程启动 IPC 集成 18 项测试，18 组离线回归、发行 asar 解包复跑、界面冒烟与真实网络自检全部通过。",
-  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.14/StartPro-Launcher-1.5.14.zip",
-  "sha256": "42a0a4bba9ac5b33c2737f95af26d05f3cb6bd0e0f029b6645596fb6fe563124",
+  "version": "1.5.15",
+  "notes": "修复启动取消后的接管与并发下载取消问题：已取消旧流程尚未收尾时可直接重新启动并安全接管门闩，旧流程不会清掉新启动的运行状态；微软账号续期、authlib-injector 下载、Java 解压与同目标并发下载都接入按调用方取消，取消后立即重试不会被旧清理误删或破坏。统一启动、启动前检查、诊断与修复的客户端 jar 解析：正确处理继承版本子目录的 0 字节/截断 jar、独立有效子 jar 直接复用。新增 authlib 4 项、主进程启动 23 项、启动会话 24 项、下载 37 项等回归，19 组离线回归、发行 asar 解包复跑、界面冒烟与真实网络自检全部通过。",
+  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.15/StartPro-Launcher-1.5.15.zip",
+  "sha256": "abd6faa85ba24be050539ef03a3857b87ad639c7928f3068755fc7ff3d86d33c",
   "publishedAt": "2026-12-21"
 }
