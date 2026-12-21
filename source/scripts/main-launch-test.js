@@ -130,8 +130,9 @@ const electronStub = {
     on() {},
   },
   shell: { openExternal() {}, openPath: async () => '' },
-  dialog: { showSaveDialog: async () => ({ canceled: true }), showOpenDialog: async () => ({ canceled: true, filePaths: [] }) },
+  dialog: { showSaveDialog: async () => (scenario.saveDialogPath ? { canceled: false, filePath: scenario.saveDialogPath } : { canceled: true }), showOpenDialog: async () => ({ canceled: true, filePaths: [] }) },
   nativeImage: {},
+  clipboard: { writeText: (text) => { scenario.clipboardText = text; } },
 };
 
 const launchStub = {
@@ -547,6 +548,49 @@ async function main() {
     '非法日志级别回退 info，logs:openDir 返回实际目录并记录',
     badLevel.logLevel === 'info' && openLogs && openLogs.ok === true && openLogs.dir === logDir
       && fs.readFileSync(logFile, 'utf8').includes('[logs] 打开启动器日志目录')
+  );
+
+  // 9b. 内置日志查看器 IPC：读取最近日志与统计、复制到剪贴板、按筛选条件导出脱敏报告
+  const logWinContents = scenario.windows[0].webContents;
+  for (const fn of logWinContents.listeners['console-message'] || []) fn({}, 2, '渲染层警告 WARN 1523');
+  for (const fn of logWinContents.listeners['console-message'] || []) fn({}, 3, '渲染层异常 ERROR token=SECRET_RENDERER_1523');
+  const logRead = await call('logs:read', { maxLines: 500 });
+  const logReadText = (logRead.lines || []).join('\n');
+  ok(
+    'logs:read 返回最近日志、统计与文件列表，渲染层警告/错误脱敏记录',
+    logRead && logRead.ok === true && Array.isArray(logRead.lines) && logRead.maxLines === 500
+      && logReadText.includes('[app] 启动器已启动') && logReadText.includes('WARN: 渲染层警告 WARN 1523')
+      && logReadText.includes('ERROR: 渲染层异常 ERROR token=***') && !logReadText.includes('SECRET_RENDERER_1523')
+      && logRead.summary && logRead.summary.error >= 1 && logRead.summary.warn >= 1 && logRead.summary.issues === logRead.summary.error + logRead.summary.warn
+      && Array.isArray(logRead.files) && logRead.files.length >= 1 && logRead.files[0].name === 'launcher.log' && logRead.files[0].current === true
+      && logRead.dir === logDir && logRead.file === logFile && logRead.logLevel === 'info'
+  );
+  const copyLogRes = await call('logs:copy', 'line-a\nline-b');
+  const tooBigCopy = await settle(Promise.resolve().then(() => call('logs:copy', 'x'.repeat(2 * 1024 * 1024 + 1))));
+  ok(
+    'logs:copy 将当前筛选结果写入剪贴板并拒绝超大文本',
+    copyLogRes && copyLogRes.ok === true && copyLogRes.chars === 13 && scenario.clipboardText === 'line-a\nline-b'
+      && tooBigCopy && tooBigCopy.error && /过大/.test(tooBigCopy.error.message)
+  );
+  scenario.saveDialogPath = path.join(tmp, 'launcher-export.log');
+  const exportIssues = await call('logs:export', { level: 'issues', query: '渲染层' });
+  const exportedText = fs.existsSync(scenario.saveDialogPath) ? fs.readFileSync(scenario.saveDialogPath, 'utf8') : '';
+  ok(
+    'logs:export 按筛选条件导出脱敏报告并记录导出审计日志',
+    exportIssues && exportIssues.ok === true && exportIssues.lines === 2 && exportIssues.path === scenario.saveDialogPath
+      && exportedText.includes('StartPro Launcher 启动器日志导出') && exportedText.includes('问题（警告与错误）') && exportedText.includes('搜索「渲染层」')
+      && exportedText.includes('导出日志行数: 2') && exportedText.includes('WARN: 渲染层警告 WARN 1523') && exportedText.includes('ERROR: 渲染层异常 ERROR token=***')
+      && !exportedText.includes('SECRET_RENDERER_1523') && !exportedText.includes('[app] 启动器已启动')
+      && fs.readFileSync(logFile, 'utf8').includes('[logs] 导出启动器日志')
+  );
+  scenario.saveDialogPath = path.join(tmp, 'launcher-export-empty.log');
+  const exportEmpty = await call('logs:export', { level: 'errors', query: 'nothing-match-xyz' });
+  delete scenario.saveDialogPath;
+  const exportCanceled = await call('logs:export', { level: 'all' });
+  ok(
+    '没有匹配日志时不弹出保存框，取消导出返回 canceled',
+    exportEmpty && exportEmpty.ok === false && exportEmpty.empty === true && !fs.existsSync(path.join(tmp, 'launcher-export-empty.log'))
+      && exportCanceled && exportCanceled.ok === false && exportCanceled.canceled === true
   );
 
   // 10. 主窗口尺寸持久化：防抖保存、最小尺寸、最大化忽略、关闭立即冲刷

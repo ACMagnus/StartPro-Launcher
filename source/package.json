@@ -1,6 +1,6 @@
 {
   "name": "startpro-launcher",
-  "version": "1.5.22",
+  "version": "1.5.23",
   "description": "StartPro Launcher (SPL) - an Electron Minecraft launcher",
   "main": "main.js",
   "scripts": {
@@ -33,6 +33,7 @@
     "test:main": "node scripts/main-launch-test.js",
     "test:lan": "node scripts/lan-test.js",
     "test:logger": "node scripts/logger-test.js",
+    "test:logviewer": "node scripts/log-viewer-test.js",
     "test:window": "node scripts/window-state-test.js",
     "verify:release": "node scripts/verify-release.js"
   },

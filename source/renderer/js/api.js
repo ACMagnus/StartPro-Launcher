@@ -191,6 +191,28 @@
     return settings;
   }
 
+  const MOCK_LAUNCHER_LOGS = [
+    '2026-12-21T07:30:00.000Z [INFO] [app] 启动器已启动 | {"version":"1.5.23","platform":"linux","logLevel":"info"}',
+    '2026-12-21T07:30:00.120Z [INFO] [window] 创建主窗口 | {"width":1024,"height":640}',
+    '2026-12-21T07:30:01.200Z [INFO] [settings] 保存设置 | {"keys":["logLevel"],"logLevel":"debug"}',
+    '2026-12-21T07:30:01.250Z [INFO] [settings] 日志级别已切换 | {"level":"debug","file":"浏览器预览不写入本地日志"}',
+    '2026-12-21T07:30:05.400Z [DEBUG] [window] 保存窗口尺寸 | {"width":1280,"height":720}',
+    '2026-12-21T07:30:09.800Z [INFO] [renderer] WARN: 截图缩略图读取失败 | {"file":"2026-12-21_01.20.00.png"}',
+    '2026-12-21T07:30:12.300Z [INFO] [launch] ERROR: 启动失败 | {"versionId":"1.21.4","error":"Java 21 不可用"}',
+    '2026-12-21T07:30:15.000Z [INFO] [settings] 保存设置 | {"keys":["aiApiKey"],"aiApiKey":"***"}',
+  ];
+  const mockLogSummary = (lines) => {
+    const out = { total: lines.length, error: 0, warn: 0, info: 0, debug: 0 };
+    for (const line of lines) {
+      if (/\[ERROR\]/i.test(line) || /(?:^|\s)ERROR:\s/.test(line)) out.error++;
+      else if (/\[WARN(?:ING)?\]/i.test(line) || /(?:^|\s)WARN(?:ING)?:\s/.test(line)) out.warn++;
+      else if (/\[DEBUG\]/i.test(line)) out.debug++;
+      else out.info++;
+    }
+    out.issues = out.error + out.warn;
+    return out;
+  };
+
   window.API = {
     isElectron: false,
     platform: 'linux',
@@ -200,7 +222,39 @@
       close: async () => toastPreview('浏览器预览中无法关闭窗口'),
       isMaximized: async () => false
     },
-    logs: { openDir: async () => ({ ok: true, dir: '浏览器预览不写入本地日志' }) },
+    logs: {
+      openDir: async () => ({ ok: true, dir: '浏览器预览不写入本地日志' }),
+      read: async (opts = {}) => {
+        const maxLines = Math.max(50, Math.min(5000, Math.round(Number(opts && opts.maxLines) || 1000)));
+        const lines = MOCK_LAUNCHER_LOGS.slice(-maxLines);
+        return {
+          ok: true,
+          lines,
+          summary: mockLogSummary(lines),
+          files: [{ name: 'launcher.log', bytes: 2048, mtime: new Date().toISOString(), current: true }],
+          maxLines,
+          dir: '浏览器预览不写入本地日志',
+          file: '浏览器预览不写入本地日志',
+          logLevel: settings.logLevel || 'info',
+          generatedAt: new Date().toISOString()
+        };
+      },
+      copy: async (text) => ({ ok: true, chars: String(text == null ? '' : text).length }),
+      export: async (opts = {}) => {
+        const level = opts && (opts.level === 'issues' || opts.level === 'errors') ? opts.level : 'all';
+        const query = String((opts && opts.query) || '').trim().toLowerCase();
+        const lines = MOCK_LAUNCHER_LOGS.filter((line) => {
+          if (level !== 'all') {
+            const cls = /\[ERROR\]/i.test(line) || /(?:^|\s)ERROR:\s/.test(line) ? 'error' : /\[WARN(?:ING)?\]/i.test(line) || /(?:^|\s)WARN(?:ING)?:\s/.test(line) ? 'warn' : 'info';
+            if (level === 'issues' && cls !== 'error' && cls !== 'warn') return false;
+            if (level === 'errors' && cls !== 'error') return false;
+          }
+          return !query || line.toLowerCase().includes(query);
+        });
+        if (!lines.length) return { ok: false, empty: true, error: '当前筛选条件下没有可导出的日志' };
+        return { ok: true, path: '浏览器预览不会写入本地文件', lines: lines.length, bytes: lines.join('\n').length };
+      }
+    },
     settings: {
       get: async () => ({ ...settings, accounts }),
       set: async (patch) => {

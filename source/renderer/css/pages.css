@@ -2088,3 +2088,24 @@
 .clean-title { display: flex; justify-content: space-between; align-items: center; font-size: 13px; font-weight: 600; }
 .clean-size { color: var(--theme); font-weight: 600; }
 .clean-total { margin-top: 10px; padding: 8px 10px; border-radius: 6px; background: var(--soft); font-size: 12px; }
+
+/* 百宝箱 · 启动器日志查看 */
+.ll-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; margin-bottom: 8px; }
+.ll-filter-group { display: flex; align-items: center; gap: 2px; padding: 3px; border-radius: 8px; background: var(--soft); }
+.ll-filter-group .ll-level { height: 26px; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; box-shadow: none; color: var(--text-2); font-weight: 500; }
+.ll-filter-group .ll-level:hover { color: var(--theme); background: rgba(255, 255, 255, .55); }
+.ll-filter-group .ll-level.on { color: var(--theme); background: #fff; font-weight: 700; box-shadow: 0 1px 3px rgba(31, 95, 168, .16); }
+.ll-search { flex: 1; min-width: 190px; display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 9px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.ll-search:focus-within { border-color: var(--theme); box-shadow: 0 0 0 2px rgba(30, 111, 217, .1); }
+.ll-search-ico { display: inline-flex; flex: none; color: var(--text-3); }
+.ll-search-ico svg { width: 14px; height: 14px; }
+.ll-search input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: transparent; font-size: 12px; color: var(--text); }
+#llRefresh { flex: none; width: 32px; height: 32px; padding: 0; }
+#llRefresh svg { width: 14px; height: 14px; }
+.ll-meta { margin-bottom: 6px; font-size: 11.5px; line-height: 1.6; color: var(--text-2); word-break: break-word; }
+.ll-view { margin: 0; height: 360px; overflow: auto; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: #f6f9fc; color: #26364a; font: 12px/1.65 'Cascadia Mono', Consolas, monospace; white-space: pre-wrap; word-break: break-all; user-select: text; }
+.ll-foot-note { margin-top: 7px; font-size: 11px; line-height: 1.65; color: var(--text-3); word-break: break-all; }
+@media (max-width: 720px) {
+  .ll-search { flex-basis: 100%; order: 3; }
+  .ll-view { height: 280px; }
+}

@@ -23,7 +23,7 @@ try {
   const dir = path.join(root, 'logs');
   const fixedTime = new Date('2026-12-21T07:30:00.000Z');
   const logger = createLogger({ dir, level: 'info', now: () => fixedTime, maxBytes: 1024 * 1024 });
-  ok('日志目录不存在时自动创建', !fs.existsSync(dir) && logger.info('app', '启动器已启动', { version: '1.5.22' }) === true && fs.existsSync(logger.file));
+  ok('日志目录不存在时自动创建', !fs.existsSync(dir) && logger.info('app', '启动器已启动', { version: '1.5.23' }) === true && fs.existsSync(logger.file));
   ok('默认 info 级别写入 info，debug 被过滤', logger.debug('window', '不应出现') === false && logger.info('settings', '保存设置', { keys: ['mirror'] }) === true);
   const first = fs.readFileSync(logger.file, 'utf8');
   const firstLines = first.trim().split('\n');
@@ -84,6 +84,28 @@ try {
   fs.writeFileSync(blocked, 'x');
   const broken = createLogger({ dir: path.join(blocked, 'logs'), level: 'info' });
   ok('日志目录不可写时写入返回 false 且不抛出异常', broken.info('app', '无法写入') === false && broken.debug('app', 'debug') === false && broken.tail(5).length === 0);
+  ok('不可写目录读取最近日志与文件列表安全返回空', broken.readRecent(50, true).length === 0 && broken.listFiles().length === 0);
+
+  // 日志查看器需要把轮转历史按时间顺序拼接；当前文件排在最前用于展示文件大小
+  const currentLines = rot.tail(100);
+  const combined = rot.readRecent(100, true);
+  const seqs = combined.map((line) => Number((line.match(/line-(\d+)/) || [])[1])).filter(Number.isFinite);
+  ok(
+    'readRecent 合并轮转历史与当前日志并按时间升序',
+    combined.length > currentLines.length && combined[combined.length - 1].includes('line-29')
+      && combined[0].includes('line-') && seqs.length === combined.length && seqs.every((v, i) => i === 0 || v > seqs[i - 1])
+  );
+  ok(
+    'readRecent 只取尾部行数，可关闭轮转历史',
+    rot.readRecent(3, true).length === 3 && rot.readRecent(3, true)[2].includes('line-29') && rot.readRecent(3, true)[0].includes('line-27')
+      && rot.readRecent(3, false).join('\n') === rot.tail(3).join('\n') && rot.readRecent(1, true).length === 1
+  );
+  const listed = rot.listFiles();
+  ok(
+    'listFiles 返回当前日志与历史轮转文件、当前日志置顶',
+    listed.length === 3 && listed[0].current === true && listed[0].name === 'launcher.log' && listed.map((f) => f.name).join(',') === 'launcher.log,launcher.1.log,launcher.2.log'
+      && listed.every((f) => f.current === (f.name === 'launcher.log') && f.bytes > 0 && f.bytes <= 512 && !isNaN(new Date(f.mtime)) && f.mtime.endsWith('Z'))
+  );
 
   console.log(`\n启动器日志回归：${pass}/${pass} 通过`);
   fs.rmSync(root, { recursive: true, force: true });

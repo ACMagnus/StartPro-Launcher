@@ -21,7 +21,7 @@ const MIRROR_API = 'https://mod.mcimirror.top/curseforge/v1';
 const GAME_ID = 432;
 const CLASS_ID = { mod: 6, modpack: 4471, resourcepack: 12 };
 const LOADER_ID = { forge: 1, fabric: 4, quilt: 5, neoforge: 6 };
-const UA = 'StartPro/1.5.22';
+const UA = 'StartPro/1.5.23';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function normalizeKey(key) {

@@ -129,6 +129,37 @@ function createLogger(opts = {}) {
     }
   };
 
+  const readLines = (target) => {
+    try {
+      return fs.readFileSync(target, 'utf8').split(/\r?\n/).filter(Boolean);
+    } catch {
+      return [];
+    }
+  };
+  const readRecent = (maxLines = 200, includeRotated = true) => {
+    const limit = Math.max(1, Math.min(5000, Math.round(Number(maxLines) || 200)));
+    const lines = [];
+    // 按时间从旧到新拼接历史轮转文件，再拼当前日志；最多只保留请求的尾部行数
+    if (includeRotated) {
+      for (let i = keep - 1; i >= 1; i--) lines.push(...readLines(backupPath(i)));
+    }
+    lines.push(...readLines(file));
+    return lines.slice(-limit);
+  };
+  const listFiles = () => {
+    const out = [];
+    const add = (target, current) => {
+      try {
+        const st = fs.statSync(target);
+        if (!st.isFile()) return;
+        out.push({ name: path.basename(target), bytes: st.size, mtime: st.mtime.toISOString(), current });
+      } catch {}
+    };
+    add(file, true);
+    for (let i = 1; i < keep; i++) add(backupPath(i), false);
+    return out;
+  };
+
   return {
     get dir() { return dir; },
     get file() { return file; },
@@ -142,13 +173,12 @@ function createLogger(opts = {}) {
     warn(scope, message, meta) { return write('info', scope, `WARN: ${message}`, meta); },
     error(scope, message, meta) { return write('info', scope, `ERROR: ${message}`, meta); },
     tail(maxLines = 200) {
-      try {
-        const lines = fs.readFileSync(file, 'utf8').split(/\r?\n/).filter(Boolean);
-        return lines.slice(-Math.max(1, Number(maxLines) || 200));
-      } catch {
-        return [];
-      }
+      return readRecent(maxLines, false);
     },
+    /** 读取最近日志行（含轮转历史，按时间升序），供内置日志查看器与导出使用 */
+    readRecent,
+    /** 列出当前日志与历史轮转文件的大小/修改时间（当前日志排在最前） */
+    listFiles,
   };
 }
 

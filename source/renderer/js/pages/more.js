@@ -160,7 +160,8 @@
             <div class="more-tile" data-act="openVersions"><div class="mt-icon">${Icons.box}</div><div><div class="mt-title">版本文件夹</div><div class="mt-desc">查看全部已安装版本</div></div></div>
             <div class="more-tile" data-act="cleaner"><div class="mt-icon">${Icons.trash}</div><div><div class="mt-title">空间清理</div><div class="mt-desc">清理游戏日志、崩溃报告与启动器回收站</div></div></div>
             <div class="more-tile" data-act="preview"><div class="mt-icon">${Icons.cpu}</div><div><div class="mt-title">启动参数预览</div><div class="mt-desc">检查 classpath 与 JVM 参数</div></div></div>
-            <div class="more-tile" data-act="log"><div class="mt-icon">${Icons.log}</div><div><div class="mt-title">运行日志</div><div class="mt-desc">最近 ${logs.length} 行输出</div></div></div>
+            <div class="more-tile" data-act="launcherLog"><div class="mt-icon">${Icons.log}</div><div><div class="mt-title">启动器日志</div><div class="mt-desc">查看最近日志、筛选异常并复制或导出</div></div></div>
+            <div class="more-tile" data-act="log"><div class="mt-icon">${Icons.log}</div><div><div class="mt-title">运行日志</div><div class="mt-desc">最近 ${logs.length} 行游戏输出</div></div></div>
             <div class="more-tile" data-act="config"><div class="mt-icon">${Icons.sliders}</div><div><div class="mt-title">当前配置</div><div class="mt-desc">以 JSON 查看全部设置</div></div></div>
             <div class="more-tile" data-act="links"><div class="mt-icon">${Icons.link}</div><div><div class="mt-title">相关链接</div><div class="mt-desc">PCL2 参考站、Modrinth、Minecraft</div></div></div>
           </div>`;
@@ -248,6 +249,7 @@
           else if (act === 'cleaner') openCleaner();
           else if (act === 'openDir' || act === 'openVersions') API.versions.open('');
           else if (act === 'preview') preview();
+          else if (act === 'launcherLog') showLauncherLog();
           else if (act === 'log') showLog(state);
           else if (act === 'config') showConfig(state);
           else if (act === 'links') showLinks();
@@ -1150,6 +1152,154 @@
            <pre style="font:12px/1.7 'Cascadia Mono',Consolas,monospace;white-space:pre-wrap;word-break:break-all;background:#f6f9fc;border:1px solid var(--line);border-radius:6px;padding:12px;max-height:360px;overflow:auto;user-select:text">${PCL.esc(r.command)}</pre>`
         : `<div class="empty">${PCL.esc(r.error || '')}</div>`,
       footer: `<button class="btn primary" data-close>关闭</button>`,
+    });
+  }
+
+  const launcherLogLevel = (line) => {
+    const s = String(line == null ? '' : line);
+    if (/\[ERROR\]/i.test(s) || /(?:^|\s)ERROR:\s/.test(s)) return 'error';
+    if (/\[WARN(?:ING)?\]/i.test(s) || /(?:^|\s)WARN(?:ING)?:\s/.test(s)) return 'warn';
+    if (/\[DEBUG\]/i.test(s)) return 'debug';
+    return 'info';
+  };
+
+  function showLauncherLog() {
+    PCL.modal({
+      title: '启动器日志',
+      width: 920,
+      body: `
+        <div class="ll-toolbar">
+          <div class="ll-filter-group" role="group" aria-label="日志级别筛选">
+            <button class="btn small ll-level on" data-ll-level="all">全部</button>
+            <button class="btn small ll-level" data-ll-level="issues">问题</button>
+            <button class="btn small ll-level" data-ll-level="errors">仅错误</button>
+          </div>
+          <div class="ll-search"><span class="ll-search-ico">${Icons.search}</span><input id="llSearch" maxlength="200" placeholder="搜索日志内容，例如版本号、错误或 Mod 名称" /></div>
+          <button class="btn small" id="llRefresh" title="重新读取日志">${Icons.refresh}</button>
+        </div>
+        <div class="ll-meta" id="llMeta">正在读取启动器日志…</div>
+        <pre class="ll-view" id="llView">正在读取最近日志…</pre>
+        <div class="ll-foot-note" id="llPath">日志在本机以只读方式展示，令牌、API Key、密码等已自动脱敏，不会上传。</div>`,
+      footer: `<button class="btn" id="llOpenDir">${Icons.folder}打开日志目录</button><button class="btn" id="llCopy" disabled>复制当前结果</button><button class="btn" id="llExport" disabled>导出…</button><button class="btn primary" data-close>关闭</button>`,
+      onMount: (wrap) => {
+        const view = wrap.querySelector('#llView');
+        const meta = wrap.querySelector('#llMeta');
+        const pathNote = wrap.querySelector('#llPath');
+        const search = wrap.querySelector('#llSearch');
+        const copyBtn = wrap.querySelector('#llCopy');
+        const exportBtn = wrap.querySelector('#llExport');
+        const refreshBtn = wrap.querySelector('#llRefresh');
+        const levelBtns = [...wrap.querySelectorAll('[data-ll-level]')];
+        let lines = [];
+        let info = {};
+        let level = 'all';
+        let query = '';
+        let reqSeq = 0;
+
+        const visibleLines = () => {
+          const q = query.trim().toLowerCase();
+          return lines.filter((line) => {
+            const cls = launcherLogLevel(line);
+            if (level === 'issues' && cls !== 'error' && cls !== 'warn') return false;
+            if (level === 'errors' && cls !== 'error') return false;
+            if (q && !String(line).toLowerCase().includes(q)) return false;
+            return true;
+          });
+        };
+
+        const draw = (scrollBottom = true) => {
+          const counts = { error: 0, warn: 0, info: 0, debug: 0 };
+          for (const line of lines) counts[launcherLogLevel(line)]++;
+          const visible = visibleLines();
+          meta.textContent = `显示 ${visible.length} / ${lines.length} 行 · 错误 ${counts.error} · 警告 ${counts.warn} · 日志文件 ${(info.files || []).length} 个 · 当前级别 ${info.logLevel || 'info'}`;
+          view.textContent = visible.length
+            ? visible.join('\n')
+            : lines.length
+            ? '当前筛选条件下没有匹配的日志。可以切换为「全部」或清空搜索关键词。'
+            : '还没有启动器日志。启动游戏、保存设置或检查更新后，这里会出现新的记录。';
+          copyBtn.disabled = !visible.length;
+          exportBtn.disabled = !visible.length;
+          if (scrollBottom) view.scrollTop = view.scrollHeight;
+        };
+
+        const load = async () => {
+          const seq = ++reqSeq;
+          copyBtn.disabled = true;
+          exportBtn.disabled = true;
+          refreshBtn.disabled = true;
+          meta.textContent = '正在读取启动器日志…';
+          view.textContent = '正在读取最近日志…';
+          try {
+            const r = await API.logs.read({ maxLines: 1000 });
+            if (seq !== reqSeq || !wrap.isConnected) return;
+            if (!r || r.ok === false) throw new Error((r && r.error) || '读取日志失败');
+            info = r;
+            lines = Array.isArray(r.lines) ? r.lines : [];
+            pathNote.textContent = `日志文件：${r.file || r.dir || '未知路径'} · 只读展示最近 ${lines.length} 行（含轮转历史）；敏感字段已自动脱敏，不会上传。`;
+            draw(true);
+          } catch (e) {
+            if (seq !== reqSeq || !wrap.isConnected) return;
+            lines = [];
+            info = {};
+            meta.textContent = '读取启动器日志失败';
+            view.textContent = safeErr(e, '无法读取启动器日志');
+            pathNote.textContent = '可以点击左下角「打开日志目录」手动查看 launcher.log。';
+            copyBtn.disabled = true;
+            exportBtn.disabled = true;
+          } finally {
+            if (seq === reqSeq && wrap.isConnected) refreshBtn.disabled = false;
+          }
+        };
+
+        levelBtns.forEach((btn) =>
+          btn.addEventListener('click', () => {
+            level = btn.dataset.llLevel;
+            levelBtns.forEach((b) => {
+              const on = b === btn;
+              b.classList.toggle('on', on);
+              b.setAttribute('aria-pressed', on ? 'true' : 'false');
+            });
+            draw(true);
+          })
+        );
+        search.addEventListener('input', () => {
+          query = search.value;
+          draw(true);
+        });
+        refreshBtn.addEventListener('click', load);
+        wrap.querySelector('#llOpenDir').addEventListener('click', () => {
+          API.logs.openDir().then((r) => {
+            if (r && r.ok === false) PCL.toast(r.error || '打开日志目录失败', 'error', 4200);
+          }).catch((e) => PCL.toast(safeErr(e, '打开日志目录失败'), 'error', 4200));
+        });
+        copyBtn.addEventListener('click', async () => {
+          const visible = visibleLines();
+          if (!visible.length) return;
+          try {
+            const r = await API.logs.copy(visible.join('\n'));
+            if (r && r.ok === false) throw new Error(r.error || '复制失败');
+            PCL.toast(`已复制 ${visible.length} 行日志到剪贴板`, 'success', 2800);
+          } catch (e) {
+            PCL.toast(safeErr(e, '复制日志失败'), 'error', 4500);
+          }
+        });
+        exportBtn.addEventListener('click', async () => {
+          const visible = visibleLines();
+          if (!visible.length) return;
+          exportBtn.disabled = true;
+          try {
+            const r = await API.logs.export({ level, query: query.trim() });
+            if (r && r.canceled) return;
+            if (!r || r.ok === false) throw new Error((r && r.error) || '导出失败');
+            PCL.toast(`已导出 ${r.lines} 行日志：${r.path || ''}`, 'success', 4800);
+          } catch (e) {
+            PCL.toast(safeErr(e, '导出日志失败'), 'error', 4800);
+          } finally {
+            if (wrap.isConnected) exportBtn.disabled = !visibleLines().length;
+          }
+        });
+        load();
+      },
     });
   }
 

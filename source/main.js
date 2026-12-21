@@ -3,7 +3,7 @@
  * StartPro Launcher (SPL) —— Electron 主进程
  * 无边框窗口 + 全部业务 IPC
  */
-const { app, BrowserWindow, ipcMain, shell, dialog, nativeImage } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, dialog, nativeImage, clipboard } = require('electron');
 const path = require('path');
 const os = require('os');
 const fs = require('fs');
@@ -35,6 +35,7 @@ function getAdmZip() {
 
 const { Config, MIRROR_HOSTS } = require('./core/config');
 const { createLogger, normalizeLogLevel, redactText } = require('./core/logger');
+const { normalizeFilter, filterLogLines, summarizeLines, buildLogReport } = require('./core/log-viewer');
 const { attachWindowState, clampLauncherSize } = require('./core/window-state');
 const { LaunchGate } = require('./core/launch-session');
 const net = require('./core/net');
@@ -481,6 +482,58 @@ function registerIpc() {
     if (err) throw new Error(err);
     return { ok: true, dir };
   });
+  handle('logs:read', (e, opts = {}) => {
+    const o = opts && typeof opts === 'object' ? opts : {};
+    const maxLines = Math.max(50, Math.min(5000, Math.round(Number(o.maxLines) || 1000)));
+    const lines = launcherLog ? launcherLog.readRecent(maxLines, true) : [];
+    const files = launcherLog ? launcherLog.listFiles() : [];
+    return {
+      ok: true,
+      lines,
+      summary: summarizeLines(lines),
+      files,
+      maxLines,
+      dir: launcherLog ? launcherLog.dir : path.join(config.root, 'logs'),
+      file: launcherLog ? launcherLog.file : path.join(config.root, 'logs', 'launcher.log'),
+      logLevel: launcherLog ? launcherLog.level : normalizeLogLevel(config.get('logLevel')),
+      generatedAt: new Date().toISOString(),
+    };
+  });
+  handle('logs:copy', (e, text) => {
+    const data = String(text == null ? '' : text);
+    if (data.length > 2 * 1024 * 1024) throw new Error('日志内容过大，请改用导出');
+    clipboard.writeText(data);
+    return { ok: true, chars: data.length };
+  });
+  handle('logs:export', async (e, opts = {}) => {
+    const o = opts && typeof opts === 'object' ? opts : {};
+    const level = normalizeFilter(o.level);
+    const query = typeof o.query === 'string' ? o.query.slice(0, 200) : '';
+    const lines = launcherLog ? launcherLog.readRecent(5000, true) : [];
+    const filtered = filterLogLines(lines, { level, query });
+    if (!filtered.length) return { ok: false, empty: true, error: lines.length ? '当前筛选条件下没有可导出的日志' : '还没有启动器日志' };
+    const now = new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}`;
+    const r = await dialog.showSaveDialog(win, {
+      title: '导出启动器日志',
+      defaultPath: `StartPro-启动器日志-${stamp}.log`,
+      filters: [{ name: '日志文件', extensions: ['log', 'txt'] }],
+    });
+    if (r.canceled || !r.filePath) return { ok: false, canceled: true };
+    const report = buildLogReport({
+      appVersion: app.getVersion ? app.getVersion() : APP_VERSION,
+      platform: `${process.platform} ${process.arch} · Electron ${process.versions.electron || ''}`.trim(),
+      generatedAt: now.toISOString(),
+      logLevel: launcherLog ? launcherLog.level : normalizeLogLevel(config.get('logLevel')),
+      level,
+      query,
+      lines,
+    });
+    await fsp.writeFile(r.filePath, report, 'utf8');
+    logInfo('logs', '导出启动器日志', { file: r.filePath, lines: filtered.length, level, hasQuery: !!query.trim() });
+    return { ok: true, path: r.filePath, lines: filtered.length, bytes: Buffer.byteLength(report, 'utf8') };
+  });
 
   handle('task:cancel', () => ({ ok: true, cancelled: net.cancelAllActive() }));
   handle('settings:export', async () => {
@@ -795,7 +848,7 @@ function registerIpc() {
     if (!acc || acc.type !== 'msa' || !acc.accessToken) return { ok: false };
     try {
       const res = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.22' },
+        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.23' },
         signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) return { ok: false };
