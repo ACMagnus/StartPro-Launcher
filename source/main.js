@@ -33,7 +33,7 @@ function getAdmZip() {
   return _AdmZip;
 }
 
-const { Config, MIRROR_HOSTS } = require('./core/config');
+const { Config, MIRROR_HOSTS, normalizeGameDimension } = require('./core/config');
 const { createLogger, normalizeLogLevel, redactText } = require('./core/logger');
 const { normalizeFilter, filterLogLines, summarizeLines, normalizeLogFile, describeLogFile, buildLogReport } = require('./core/log-viewer');
 const { normalizeDiagnosticsResult, buildDiagnosticsReport } = require('./core/diagnostics-report');
@@ -73,6 +73,15 @@ let launcherLog = null;
 let runningGame = null;
 let runningVersionId = null;
 const launchGate = new LaunchGate();
+// 已取消的微软设备码流程：内存中记录一段时间，避免关闭登录弹窗后才返回的轮询结果把账号写回配置
+const cancelledMsaFlows = new Map();
+const MSA_CANCEL_TTL = 30 * 60 * 1000;
+function pruneCancelledMsaFlows() {
+  const now = Date.now();
+  for (const [code, at] of cancelledMsaFlows) {
+    if (now - at > MSA_CANCEL_TTL) cancelledMsaFlows.delete(code);
+  }
+}
 let lanScanner = null;
 let taskSeq = 0;
 let manifestCache = null;
@@ -171,14 +180,17 @@ function effectiveLaunch(id) {
   // 全局窗口模式必须真正生效：默认大小固定 854×480，只有选择“自定义”才使用保存的宽高。
   // 版本设置可单独覆盖：custom 用版本宽高；显式 default 覆盖全局自定义回到 854×480；留空跟随全局。
   const globalCustomWindow = config.get('windowMode') === 'custom';
-  const globalWidth = globalCustomWindow && Number(config.get('gameWidth')) > 0 ? Number(config.get('gameWidth')) : 854;
-  const globalHeight = globalCustomWindow && Number(config.get('gameHeight')) > 0 ? Number(config.get('gameHeight')) : 480;
+  const globalWidth = globalCustomWindow ? normalizeGameDimension(config.get('gameWidth'), 854) : 854;
+  const globalHeight = globalCustomWindow ? normalizeGameDimension(config.get('gameHeight'), 480) : 480;
   let windowWidth = globalWidth;
   let windowHeight = globalHeight;
-  if (vc.windowMode === 'custom' && Number(vc.windowWidth) > 0) windowWidth = Number(vc.windowWidth);
-  else if (vc.windowMode === 'default') windowWidth = 854;
-  if (vc.windowMode === 'custom' && Number(vc.windowHeight) > 0) windowHeight = Number(vc.windowHeight);
-  else if (vc.windowMode === 'default') windowHeight = 480;
+  if (vc.windowMode === 'custom') {
+    if (Object.prototype.hasOwnProperty.call(vc, 'windowWidth')) windowWidth = normalizeGameDimension(vc.windowWidth, globalWidth);
+    if (Object.prototype.hasOwnProperty.call(vc, 'windowHeight')) windowHeight = normalizeGameDimension(vc.windowHeight, globalHeight);
+  } else if (vc.windowMode === 'default') {
+    windowWidth = 854;
+    windowHeight = 480;
+  }
   const javaPath = vc.javaPath || config.get('javaPath');
   const serverAddress = vc.serverAddress || '';
   const fullscreen = vc.fullscreen === 'on' ? true : vc.fullscreen === 'off' ? false : !!config.get('fullscreen');
@@ -487,6 +499,11 @@ function registerIpc() {
       const n = Math.round(Number(patch.lanPort));
       patch = { ...patch, lanPort: Number.isInteger(n) && n >= 1 && n <= 65535 ? n : 4445 };
     }
+    for (const [key, fallback] of [['gameWidth', 854], ['gameHeight', 480]]) {
+      if (patch && Object.prototype.hasOwnProperty.call(patch, key)) {
+        patch = { ...patch, [key]: normalizeGameDimension(patch[key], fallback) };
+      }
+    }
     const changedKeys = Object.keys(patch);
     config.set(patch);
     if (changedKeys.includes('logLevel') && launcherLog) {
@@ -644,6 +661,11 @@ function registerIpc() {
     if (Object.prototype.hasOwnProperty.call(patch, 'lanPort')) {
       const n = Math.round(Number(patch.lanPort));
       patch = { ...patch, lanPort: Number.isInteger(n) && n >= 1 && n <= 65535 ? n : 4445 };
+    }
+    for (const [key, fallback] of [['gameWidth', 854], ['gameHeight', 480]]) {
+      if (Object.prototype.hasOwnProperty.call(patch, key)) {
+        patch = { ...patch, [key]: normalizeGameDimension(patch[key], fallback) };
+      }
     }
     const applied = Object.keys(patch).length;
     if (!applied) {
@@ -1001,10 +1023,17 @@ function registerIpc() {
   handle('versions:settings:get', (e, id) => versionConf(id));
 
   handle('versions:settings:set', (e, id, patch) => {
-    const map = config.get('versionSettings') || {};
-    map[id] = { ...(map[id] || {}), ...(patch || {}) };
+    const clean = patch && typeof patch === 'object' && !Array.isArray(patch) ? { ...patch } : {};
+    if (Object.prototype.hasOwnProperty.call(clean, 'windowWidth')) {
+      clean.windowWidth = normalizeGameDimension(clean.windowWidth, 854);
+    }
+    if (Object.prototype.hasOwnProperty.call(clean, 'windowHeight')) {
+      clean.windowHeight = normalizeGameDimension(clean.windowHeight, 480);
+    }
+    const map = { ...(config.get('versionSettings') || {}) };
+    map[id] = { ...(map[id] || {}), ...clean };
     config.set({ versionSettings: map });
-    return map[id];
+    return versionConf(id);
   });
 
   handle('versions:detail', (e, id) => {
@@ -1109,7 +1138,7 @@ function registerIpc() {
     if (!acc || acc.type !== 'msa' || !acc.accessToken) return { ok: false };
     try {
       const res = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.32' },
+        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.33' },
         signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) return { ok: false };
@@ -1877,10 +1906,36 @@ function registerIpc() {
     config.set({ accounts: list, account: still });
     return publicAccounts();
   });
-  handle('accounts:msaStart', async () => accounts.startMicrosoft(config.get('msClientId')));
+  handle('accounts:msaStart', async () => {
+    pruneCancelledMsaFlows();
+    return accounts.startMicrosoft(config.get('msClientId'));
+  });
+  handle('accounts:msaCancel', (e, deviceCode) => {
+    const code = String(deviceCode || '').trim();
+    if (!code) return { ok: false };
+    pruneCancelledMsaFlows();
+    cancelledMsaFlows.set(code, Date.now());
+    return { ok: true };
+  });
   handle('accounts:msaPoll', async (e, deviceCode) => {
+    const code = String(deviceCode || '').trim();
+    if (code && cancelledMsaFlows.has(code)) {
+      cancelledMsaFlows.delete(code);
+      return { cancelled: true };
+    }
     const acc = await accounts.pollMicrosoft(config.get('msClientId'), deviceCode);
-    if (acc.pending) return acc;
+    if (acc.pending) {
+      if (code && cancelledMsaFlows.has(code)) {
+        cancelledMsaFlows.delete(code);
+        return { cancelled: true };
+      }
+      return acc;
+    }
+    if (code && cancelledMsaFlows.has(code)) {
+      cancelledMsaFlows.delete(code);
+      return { cancelled: true };
+    }
+    if (code) cancelledMsaFlows.delete(code);
     const list = config.get('accounts').filter((a) => a.id !== acc.id);
     list.push(acc);
     config.set({ accounts: list, account: acc.id });

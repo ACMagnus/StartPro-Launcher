@@ -531,6 +531,21 @@ async function main() {
   await call('versions:settings:set', '1.0', { windowMode: '', windowWidth: 0, windowHeight: 0 });
   await call('settings:set', { windowMode: 'default', gameWidth: 854, gameHeight: 480 });
 
+  // 4.7 窗口尺寸 IPC 防线：负数/空白/超大值不会进入配置，版本设置返回规范化后的实际保存值
+  const clampGlobal = await call('settings:set', { gameWidth: -200, gameHeight: 999999 });
+  ok('settings:set 将负数/超大游戏窗口宽高规范为 1–16384 整数或默认值',
+    clampGlobal.gameWidth === 854 && clampGlobal.gameHeight === 16384);
+  const clampGlobal2 = await call('settings:set', { gameWidth: ' 800.6 ', gameHeight: '' });
+  ok('settings:set 对字符串宽高去空格并四舍五入，空白高度回退 480',
+    clampGlobal2.gameWidth === 801 && clampGlobal2.gameHeight === 480);
+  const clampVersion = await call('versions:settings:set', '1.0', { windowMode: 'custom', windowWidth: -5, windowHeight: 999999 });
+  const clampVersionSaved = await call('versions:settings:get', '1.0');
+  ok('versions:settings:set 规范化版本窗口宽高、持久化并返回实际保存值',
+    clampVersion.windowWidth === 854 && clampVersion.windowHeight === 16384
+      && clampVersionSaved.windowWidth === 854 && clampVersionSaved.windowHeight === 16384);
+  await call('versions:settings:set', '1.0', { windowMode: '', windowWidth: 0, windowHeight: 0 });
+  await call('settings:set', { gameWidth: 854, gameHeight: 480 });
+
   // 5. 空闲状态停止返回 cancelled=true 且不报错
   const stopIdle = await call('launch:stop');
   ok('空闲状态停止返回 cancelled=true 且状态保持干净', stopIdle.ok && stopIdle.cancelled === true && (await call('launch:status')).running === false);
@@ -577,6 +592,45 @@ async function main() {
       && addAccountRes.name === 'PrivacyOffline' && listAfterAdd.some((a) => a.id === addAccountRes.id)
       && !removeAccountRes.some((a) => a.id === 'privacy-msa')
   );
+
+  // 7.1 微软设备码登录取消：关闭弹窗后晚到的轮询结果不得写回账号；未取消的流程仍正常保存
+  const origPollMicrosoft = accountsMod.pollMicrosoft;
+  try {
+    let releaseMsa = null;
+    accountsMod.pollMicrosoft = () => new Promise((resolve) => { releaseMsa = resolve; });
+    const pendingPoll = call('accounts:msaPoll', 'dev-cancel-1');
+    const waitRelease = Date.now() + 1000;
+    while (!releaseMsa && Date.now() < waitRelease) await sleep(5);
+    const cancelRes = await call('accounts:msaCancel', 'dev-cancel-1');
+    if (releaseMsa) releaseMsa({ id: 'msa-cancelled-1', name: 'Cancelled', type: 'msa', accessToken: 'SECRET_CANCEL', msRefreshToken: 'SECRET_REFRESH', expiresAt: Date.now() + 3600000 });
+    const cancelPollRes = await pendingPoll;
+    const listAfterCancel = await call('accounts:list');
+    const settingsAfterCancel = await call('settings:get');
+    ok('取消微软登录后在途轮询成功结果不会写入账号或切换当前账号',
+      cancelRes.ok === true && !!cancelPollRes && cancelPollRes.cancelled === true
+        && !listAfterCancel.some((a) => a.id === 'msa-cancelled-1') && settingsAfterCancel.account !== 'msa-cancelled-1');
+
+    let preCancelPollCalls = 0;
+    accountsMod.pollMicrosoft = async () => { preCancelPollCalls++; return { id: 'msa-should-skip', name: 'Skip', type: 'msa' }; };
+    const preCancel = await call('accounts:msaCancel', 'dev-cancel-before');
+    const preCancelPoll = await call('accounts:msaPoll', 'dev-cancel-before');
+    ok('已取消的设备码再次轮询直接返回 cancelled 且不发起网络请求',
+      preCancel.ok === true && preCancelPoll && preCancelPoll.cancelled === true && preCancelPollCalls === 0);
+
+    accountsMod.pollMicrosoft = async () => ({
+      id: 'msa-ok-1', name: 'GoodUser', type: 'msa',
+      accessToken: 'SECRET_OK_TOKEN', msRefreshToken: 'SECRET_OK_REFRESH', expiresAt: Date.now() + 3600000,
+    });
+    const okPoll = await call('accounts:msaPoll', 'dev-ok-1');
+    const listAfterOk = await call('accounts:list');
+    ok('未取消的微软轮询仍正常保存账号并只向渲染层返回公开字段',
+      okPoll && okPoll.id === 'msa-ok-1' && okPoll.name === 'GoodUser'
+        && listAfterOk.some((a) => a.id === 'msa-ok-1')
+        && !/SECRET_OK_TOKEN|SECRET_OK_REFRESH|accessToken|msRefreshToken/.test(JSON.stringify(okPoll)));
+    await call('accounts:remove', 'msa-ok-1');
+  } finally {
+    accountsMod.pollMicrosoft = origPollMicrosoft;
+  }
 
   // 8. 局域网发现开关与端口设置真正驱动后端：默认开启 4445，关闭后禁止启动监听，端口校验并保存
   const lanDefaults = await call('settings:get');
@@ -719,7 +773,7 @@ async function main() {
     checks: [
       {
         group: 'runtime', id: 'runtime', title: '运行环境', status: 'pass',
-        detail: `StartPro 1.5.32 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
+        detail: `StartPro 1.5.33 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
       },
       {
         group: 'java', id: 'match', title: 'Java 版本匹配', status: 'warn', detail: '当前版本需要 Java 21',
@@ -734,7 +788,7 @@ async function main() {
     'diagnostics:copyReport 重算评分并把脱敏诊断与全部启动器日志写入剪贴板',
     diagCopy && diagCopy.ok === true && diagCopy.score === 92 && diagCopy.lines >= 3 && diagCopy.selectedFile === 'all'
       && diagCopy.scopeLabel === '全部日志（含轮转历史）' && diagCopy.bytes === Buffer.byteLength(diagClip, 'utf8')
-      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.32')
+      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.33')
       && diagClip.includes('综合评分: 92 / 100（通过 1 · 警告 1 · 失败 0 · 提示 0）')
       && diagClip.includes('检查结论: 发现 1 个建议优化项')
       && diagClip.includes('日志范围: 全部日志（含轮转历史）') && diagClip.includes('附带日志行数: ')

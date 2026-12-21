@@ -66,6 +66,39 @@ const DEFAULTS = {
   aiTemperature: 0.35,
 };
 
+const GAME_WINDOW_SIZE_MAX = 16384;
+
+/** 游戏窗口宽高只接受正数的有限整数并限制在 1–16384；空值/负数/非法值回退默认。 */
+function normalizeGameDimension(value, fallback) {
+  if (typeof value !== 'number' && typeof value !== 'string') return fallback;
+  if (typeof value === 'string' && !value.trim()) return fallback;
+  const n = Math.round(Number(value));
+  if (!Number.isFinite(n) || n <= 0) return fallback;
+  return Math.max(1, Math.min(GAME_WINDOW_SIZE_MAX, n));
+}
+
+/** 版本级窗口设置与全局共用同一套范围校验。 */
+function normalizeVersionSettingsMap(map) {
+  if (!isPlainConfigObject(map)) return {};
+  const out = {};
+  for (const id of Object.keys(map)) {
+    const cfg = map[id];
+    if (!isPlainConfigObject(cfg)) {
+      out[id] = cfg;
+      continue;
+    }
+    const copy = { ...cfg };
+    if (Object.prototype.hasOwnProperty.call(copy, 'windowWidth')) {
+      copy.windowWidth = normalizeGameDimension(copy.windowWidth, DEFAULTS.gameWidth);
+    }
+    if (Object.prototype.hasOwnProperty.call(copy, 'windowHeight')) {
+      copy.windowHeight = normalizeGameDimension(copy.windowHeight, DEFAULTS.gameHeight);
+    }
+    out[id] = copy;
+  }
+  return out;
+}
+
 const MIRROR_HOSTS = {
   official: {
     versionManifest: 'https://launchermeta.mojang.com/mc/game/version_manifest_v2.json',
@@ -134,6 +167,9 @@ class Config {
     if (!Array.isArray(out.gameFolders)) out.gameFolders = [];
     if (!Array.isArray(out.starredVersions)) out.starredVersions = [];
     if (!isPlainConfigObject(out.versionSettings)) out.versionSettings = {};
+    out.versionSettings = normalizeVersionSettingsMap(out.versionSettings);
+    out.gameWidth = normalizeGameDimension(out.gameWidth, DEFAULTS.gameWidth);
+    out.gameHeight = normalizeGameDimension(out.gameHeight, DEFAULTS.gameHeight);
     const validDir = (v) => typeof v === 'string' && !!v.trim() && !v.includes('\0');
     // 修复历史版本可能写入的空/非法 gameDir（清空设置页输入框遗留）：优先沿用文件夹列表中的首个有效目录，
     // 否则回退默认 .minecraft，避免启动后版本列表为空、存档与下载落到相对路径。
@@ -277,6 +313,15 @@ class Config {
   set(patch) {
     const clean = sanitizeConfigValue(patch);
     if (isPlainConfigObject(clean)) {
+      if (Object.prototype.hasOwnProperty.call(clean, 'gameWidth')) {
+        clean.gameWidth = normalizeGameDimension(clean.gameWidth, DEFAULTS.gameWidth);
+      }
+      if (Object.prototype.hasOwnProperty.call(clean, 'gameHeight')) {
+        clean.gameHeight = normalizeGameDimension(clean.gameHeight, DEFAULTS.gameHeight);
+      }
+      if (Object.prototype.hasOwnProperty.call(clean, 'versionSettings')) {
+        clean.versionSettings = normalizeVersionSettingsMap(clean.versionSettings);
+      }
       Object.assign(this.data, clean);
       // 保持「当前游戏目录一定在文件夹列表中」的不变量，避免切换目录后左侧列表缺少当前目录
       if (this.data.gameDir && Array.isArray(this.data.gameFolders) && !this.data.gameFolders.includes(this.data.gameDir)) {
@@ -296,4 +341,4 @@ class Config {
   }
 }
 
-module.exports = { Config, DEFAULTS, MIRROR_HOSTS, sanitizeConfigValue };
+module.exports = { Config, DEFAULTS, MIRROR_HOSTS, sanitizeConfigValue, normalizeGameDimension };

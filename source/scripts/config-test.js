@@ -8,7 +8,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const assert = require('assert');
-const { Config, DEFAULTS } = require('../core/config');
+const { Config, DEFAULTS, normalizeGameDimension } = require('../core/config');
 const { buildBackup, sanitizeImported } = require('../core/configbackup');
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'spl-config-test-'));
@@ -197,6 +197,31 @@ try {
   ok('没有可用目录时 gameDir 回退默认 .minecraft 并补回文件夹列表',
     fallback.get('gameDir') === DEFAULTS.gameDir && fallback.get('gameFolders').length === 1
       && fallback.get('gameFolders')[0] === DEFAULTS.gameDir);
+
+  // 10. 旧配置/写入的游戏窗口宽高统一规范到 1–16384 整数，空白与负数回退默认值
+  const d11 = dir('repair-window-size');
+  fs.writeFileSync(path.join(d11, 'config.json'), JSON.stringify({
+    gameWidth: -200,
+    gameHeight: 999999,
+    versionSettings: { v1: { windowWidth: -5, windowHeight: 123456.7 } },
+  }), 'utf8');
+  const winClean = new Config(d11);
+  const winV1 = winClean.get('versionSettings').v1;
+  ok('加载旧配置时将负数/超大的全局与版本游戏窗口宽高规范为 1–16384 整数',
+    winClean.get('gameWidth') === 854 && winClean.get('gameHeight') === 16384
+      && winV1.windowWidth === 854 && winV1.windowHeight === 16384);
+  const d12 = dir('set-window-size');
+  const winSet = new Config(d12);
+  winSet.set({ gameWidth: 0, gameHeight: ' 720.6 ', versionSettings: { v2: { windowWidth: 800.4, windowHeight: -1 } } });
+  const setV2 = winSet.get('versionSettings').v2;
+  ok('Config.set 同样规范化全局与版本窗口宽高（含字符串去空格、四舍五入与非法值回退）',
+    winSet.get('gameWidth') === 854 && winSet.get('gameHeight') === 721
+      && setV2.windowWidth === 800 && setV2.windowHeight === 480);
+  ok('normalizeGameDimension 边界：最小 1、最大 16384、空白/布尔/非正数回退',
+    normalizeGameDimension(1, 854) === 1 && normalizeGameDimension(99999, 854) === 16384
+      && normalizeGameDimension(' 640.4 ', 480) === 640
+      && normalizeGameDimension('', 854) === 854 && normalizeGameDimension(-1, 854) === 854
+      && normalizeGameDimension(true, 854) === 854 && normalizeGameDimension(NaN, 480) === 480);
 
   console.log(`\n配置持久化与备份测试：${pass}/${pass} 通过`);
 } finally {

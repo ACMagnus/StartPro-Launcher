@@ -270,8 +270,14 @@
     const globals = PCL.state.settings || {};
     const v = PCL.state.versions.find((x) => x.id === id) || { id };
     let iso = stored.isolation === 'on' || (stored.isolation !== 'off' && globals.versionIsolation);
-    const winW = stored.windowMode === 'custom' && Number(stored.windowWidth) ? Number(stored.windowWidth) : globals.gameWidth;
-    const winH = stored.windowMode === 'custom' && Number(stored.windowHeight) ? Number(stored.windowHeight) : globals.gameHeight;
+    const globalW = PCL.normalizeGameDimension(globals.gameWidth, 854);
+    const globalH = PCL.normalizeGameDimension(globals.gameHeight, 480);
+    const winW = stored.windowMode === 'custom' && Object.prototype.hasOwnProperty.call(stored, 'windowWidth')
+      ? PCL.normalizeGameDimension(stored.windowWidth, globalW)
+      : globalW;
+    const winH = stored.windowMode === 'custom' && Object.prototype.hasOwnProperty.call(stored, 'windowHeight')
+      ? PCL.normalizeGameDimension(stored.windowHeight, globalH)
+      : globalH;
     const mem = stored.memoryMode === 'custom' && Number(stored.maxMemory) > 0 ? Number(stored.maxMemory) : 0;
 
     const tabHtml = (tab) => {
@@ -302,8 +308,8 @@
               .join('')}</div>`
           : `<div class="empty">该版本 mods 目录为空<br/><span class="tiny">可以在「下载 → Mod」里搜索安装</span></div>`;
       }
-      return `<div class="field"><label>窗口宽度</label><div class="control"><input class="input" id="vW" type="number" value="${winW}" /></div></div>
-        <div class="field"><label>窗口高度</label><div class="control"><input class="input" id="vH" type="number" value="${winH}" /></div></div>
+      return `<div class="field"><label>窗口宽度</label><div class="control"><input class="input" id="vW" type="number" min="1" max="16384" step="1" value="${winW}" /></div></div>
+        <div class="field"><label>窗口高度</label><div class="control"><input class="input" id="vH" type="number" min="1" max="16384" step="1" value="${winH}" /></div></div>
         <div class="field"><label>最大内存</label><div class="control"><input class="input" id="vMem" type="number" value="${mem}" placeholder="0 = 自动" /><span class="hint">MB</span></div></div>
         <div class="field"><label>JVM 参数</label><div class="control"><input class="input" id="vJvm" value="${PCL.esc(stored.jvmArgs || '')}" placeholder="-XX:+UseG1GC" /></div></div>
         <div class="field"><label>版本隔离</label><div class="control"><div class="switch ${iso ? 'on' : ''}" id="vIso"></div><span class="hint">开启后该版本的 Mod、存档独立存放</span></div></div>
@@ -343,10 +349,19 @@
             close();
             return;
           }
+          const wInput = wrap.querySelector('#vW');
+          const hInput = wrap.querySelector('#vH');
+          const rawW = wInput ? wInput.value : '';
+          const rawH = hInput ? hInput.value : '';
+          const width = PCL.normalizeGameDimension(rawW, 854);
+          const height = PCL.normalizeGameDimension(rawH, 480);
+          if (wInput) wInput.value = String(width);
+          if (hInput) hInput.value = String(height);
+          const adjusted = String(rawW).trim() !== String(width) || String(rawH).trim() !== String(height);
           const patch = {
             windowMode: 'custom',
-            windowWidth: Number(wrap.querySelector('#vW').value) || 854,
-            windowHeight: Number(wrap.querySelector('#vH').value) || 480,
+            windowWidth: width,
+            windowHeight: height,
             memoryMode: Number(wrap.querySelector('#vMem').value) > 0 ? 'custom' : 'auto',
             maxMemory: Number(wrap.querySelector('#vMem').value) || 0,
             jvmArgs: wrap.querySelector('#vJvm').value.trim(),
@@ -355,7 +370,7 @@
           try {
             await API.versions.setSettings(id, patch);
             PCL.state.versions = await API.versions.list();
-            PCL.toast('版本设置已保存', 'success');
+            PCL.toast(adjusted ? `窗口宽高需为 1–16384，已调整为 ${width} × ${height}` : '版本设置已保存', adjusted ? 'info' : 'success', adjusted ? 3000 : 2600);
             close();
             PCL.render();
           } catch (e) {

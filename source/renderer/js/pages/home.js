@@ -275,6 +275,16 @@
     }
     let stopped = false;
     let timer = null;
+    let watcher = null;
+    const stopPolling = (cancelRemote) => {
+      if (stopped) return;
+      stopped = true;
+      clearTimeout(timer);
+      if (watcher) clearInterval(watcher);
+      if (cancelRemote && flow && flow.device_code && API.accounts.msaCancel) {
+        API.accounts.msaCancel(flow.device_code).catch(() => {});
+      }
+    };
     PCL.modal({
       title: '微软正版登录',
       width: 480,
@@ -286,40 +296,51 @@
         </div>
         <div class="tiny muted" id="msStatus" style="line-height:1.8">等待浏览器完成验证…</div>`,
       footer: '<button class="btn" data-close>取消</button>',
+      onClose: () => stopPolling(true),
       onMount: (wrap, close) => {
         PCL.$('#msOpen', wrap)?.addEventListener('click', () => API.openExternal(flow.verification_uri));
         const status = PCL.$('#msStatus', wrap);
         const tick = async () => {
-          if (stopped || !document.body.contains(wrap)) return;
+          if (stopped || !document.body.contains(wrap)) {
+            stopPolling(true);
+            return;
+          }
           try {
             const r = await API.accounts.msaPoll(flow.device_code);
+            // 弹窗关闭时主进程可能仍在请求设备码；结果回来后再确认一次，晚到的登录成功不能写回界面或账号
+            if (stopped || !document.body.contains(wrap) || (r && r.cancelled)) {
+              stopPolling(true);
+              return;
+            }
             if (r && r.pending) {
               if (status) status.textContent = '等待浏览器完成验证…';
               timer = setTimeout(tick, (r.slow ? 10 : flow.interval || 5) * 1000);
               return;
             }
-            stopped = true;
-            PCL.state.accounts = await API.accounts.list();
+            const accounts = await API.accounts.list();
+            if (stopped || !document.body.contains(wrap)) {
+              stopPolling(true);
+              return;
+            }
+            stopPolling(false);
+            PCL.state.accounts = accounts;
             PCL.state.settings.account = r.id;
             PCL.toast(`已登录微软账号 ${r.name}`, 'success', 3000);
             close();
             PCL.render();
           } catch (e) {
-            stopped = true;
+            if (stopped || !document.body.contains(wrap)) return;
+            stopPolling(false);
             if (status) status.style.color = 'var(--danger)';
             if (status) status.textContent = '登录失败：' + String(e.message || e).replace(/^Error invoking remote method .*?: /, '');
             PCL.toast(String(e.message || e).replace(/^Error invoking remote method .*?: /, ''), 'error', 6000);
           }
         };
         timer = setTimeout(tick, (flow.interval || 5) * 1000);
-        // 弹窗关闭后停止轮询
-        const watcher = setInterval(() => {
-          if (!document.body.contains(wrap)) {
-            stopped = true;
-            clearTimeout(timer);
-            clearInterval(watcher);
-          }
-        }, 1000);
+        // 兜底：若弹窗节点被外部移除，同样停止轮询并通知主进程撤销在途登录
+        watcher = setInterval(() => {
+          if (!document.body.contains(wrap)) stopPolling(true);
+        }, 500);
       },
     });
   }

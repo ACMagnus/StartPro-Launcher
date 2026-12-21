@@ -66,6 +66,15 @@
     return Math.max(cap, Math.ceil(current / step) * step);
   };
 
+  // 游戏窗口宽高：只接受 1–16384 之间的整数，空值/负数/非法值回退该字段默认值
+  PCL.normalizeGameDimension = (value, fallback) => {
+    if (typeof value !== 'number' && typeof value !== 'string') return fallback;
+    if (typeof value === 'string' && !value.trim()) return fallback;
+    const n = Math.round(Number(value));
+    if (!Number.isFinite(n) || n <= 0) return fallback;
+    return Math.max(1, Math.min(16384, n));
+  };
+
   PCL.fmtTime = (iso) => {
     if (!iso) return '—';
     const d = new Date(iso);
@@ -95,7 +104,7 @@
   };
 
   /* ------------------------------ Modal ------------------------------ */
-  PCL.modal = ({ title, body, footer, width = 520, onMount }) => {
+  PCL.modal = ({ title, body, footer, width = 520, onMount, onClose }) => {
     const host = PCL.$('#modals');
     const wrap = document.createElement('div');
     wrap.className = 'overlay';
@@ -110,8 +119,12 @@
       </div>`;
     host.appendChild(wrap);
     const close = () => {
+      if (!wrap.isConnected) return;
       wrap.remove();
       document.removeEventListener('keydown', onKey);
+      if (onClose) {
+        try { onClose(); } catch (e) { console.error('[StartPro] modal onClose', e); }
+      }
     };
     const onKey = (e) => {
       if (e.key === 'Escape') close();

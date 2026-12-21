@@ -174,9 +174,9 @@
               <option value="default" ${s.windowMode !== 'custom' ? 'selected' : ''}>默认大小</option>
               <option value="custom" ${s.windowMode === 'custom' ? 'selected' : ''}>自定义</option>
             </select>
-            <input class="input" id="setW" type="number" value="${s.gameWidth || 854}" style="width:78px" ${winCustom ? '' : 'disabled title="选择“自定义”后可编辑"'} />
+            <input class="input" id="setW" type="number" min="1" max="16384" step="1" value="${PCL.normalizeGameDimension(s.gameWidth, 854)}" style="width:78px" ${winCustom ? '' : 'disabled title="选择“自定义”后可编辑"'} />
             <span class="hint">×</span>
-            <input class="input" id="setH" type="number" value="${s.gameHeight || 480}" style="width:78px" ${winCustom ? '' : 'disabled title="选择“自定义”后可编辑"'} />
+            <input class="input" id="setH" type="number" min="1" max="16384" step="1" value="${PCL.normalizeGameDimension(s.gameHeight, 480)}" style="width:78px" ${winCustom ? '' : 'disabled title="选择“自定义”后可编辑"'} />
           </div>
         </div>
         <div class="tiny muted mt-6">默认大小为 854 × 480；选择“自定义”后可填写窗口宽高。版本设置里可以单独覆盖。</div>
@@ -259,8 +259,22 @@
       await PCL.saveSettings({ windowMode: e.target.value });
       PCL.render();
     });
-    PCL.$('#setW', root)?.addEventListener('change', (e) => PCL.saveSettings({ gameWidth: Number(e.target.value) || 854 }));
-    PCL.$('#setH', root)?.addEventListener('change', (e) => PCL.saveSettings({ gameHeight: Number(e.target.value) || 480 }));
+    const saveGameDimension = async (input, key, label, fallback) => {
+      if (!input) return;
+      const raw = input.value;
+      const value = PCL.normalizeGameDimension(raw, fallback);
+      input.value = String(value);
+      try {
+        await PCL.saveSettings({ [key]: value });
+        if (String(raw).trim() !== String(value)) {
+          PCL.toast(`${label}需为 1–16384，已调整为 ${value}`, 'info', 2600);
+        }
+      } catch (e) {
+        input.value = String(PCL.normalizeGameDimension(PCL.state.settings[key], fallback));
+      }
+    };
+    PCL.$('#setW', root)?.addEventListener('change', (e) => saveGameDimension(e.target, 'gameWidth', '窗口宽度', 854));
+    PCL.$('#setH', root)?.addEventListener('change', (e) => saveGameDimension(e.target, 'gameHeight', '窗口高度', 480));
 
     const range = PCL.$('#setMemRange', root);
     const memAutoBox = PCL.$('#setMemAuto', root);
