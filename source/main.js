@@ -615,17 +615,60 @@ function registerIpc() {
       return { ok: false, error: (e && e.message) || '配置文件格式不正确' };
     }
     if (!parsed.applied) return { ok: false, error: '备份里没有可用的启动器配置' };
-    config.set(parsed.patch);
-    if (parsed.patch.windowOpacity != null && win && !win.isDestroyed()) {
+    let patch = parsed.patch;
+    let skipped = parsed.skipped || 0;
+    let ignoredVersion = '';
+    // 备份可能来自另一台电脑：记录里的当前版本在本机不存在时保留本机当前选择，避免导入后启动悬空版本
+    if (Object.prototype.hasOwnProperty.call(patch, 'version')) {
+      const wanted = String(patch.version || '').trim();
+      const localVersions = await versionMod.listLocalVersionsAsync(config.get('gameDir')).catch(() => []);
+      if (!wanted || !localVersions.some((v) => v.id === wanted)) {
+        ignoredVersion = wanted;
+        skipped++;
+        const { version: _ignored, ...rest } = patch;
+        patch = rest;
+      }
+    }
+    // 与 settings:set 保持同一套校验，避免绕过界面直接导入非法值
+    if (Object.prototype.hasOwnProperty.call(patch, 'logLevel')) {
+      patch = { ...patch, logLevel: normalizeLogLevel(patch.logLevel) };
+    }
+    if (Object.prototype.hasOwnProperty.call(patch, 'lanPort')) {
+      const n = Math.round(Number(patch.lanPort));
+      patch = { ...patch, lanPort: Number.isInteger(n) && n >= 1 && n <= 65535 ? n : 4445 };
+    }
+    const applied = Object.keys(patch).length;
+    if (!applied) {
+      return { ok: false, error: '备份里的设置都已跳过，没有可导入的内容', skipped, ignoredVersion };
+    }
+    config.set(patch);
+    if (Object.prototype.hasOwnProperty.call(patch, 'logLevel') && launcherLog) {
+      launcherLog.setLevel(config.get('logLevel'));
+      logInfo('settings', '日志级别已切换', { level: launcherLog.level, file: launcherLog.file, source: 'import' });
+    }
+    if (patch.windowOpacity != null && win && !win.isDestroyed()) {
       try {
-        win.setOpacity(Math.max(0.5, Math.min(1, Number(parsed.patch.windowOpacity || 100) / 100)));
+        win.setOpacity(Math.max(0.5, Math.min(1, Number(patch.windowOpacity || 100) / 100)));
       } catch {}
     }
-    if (parsed.patch.mirror) {
+    if (patch.mirror) {
       manifestCache = null;
       manifestMirror = null;
     }
-    return { ok: true, applied: parsed.applied, skipped: parsed.skipped, path: r.filePaths[0] };
+    if (lanScanner && (patch.lanEnabled === false || Object.prototype.hasOwnProperty.call(patch, 'lanPort'))) {
+      // 导入关闭联机发现或改变端口后立即释放旧监听，下次开始扫描使用新配置
+      try { lanScanner.close(); } catch {}
+      lanScanner = null;
+    }
+    logInfo('settings', '导入启动器配置备份', { applied, skipped, ignoredVersion: ignoredVersion || undefined });
+    return {
+      ok: true,
+      applied,
+      skipped,
+      ignoredVersion,
+      versionKept: String(config.get('version') || ''),
+      path: r.filePaths[0],
+    };
   });
 
   handle('cleaner:scan', () => cleanerMod.scan(config.get('gameDir')));
@@ -1058,7 +1101,7 @@ function registerIpc() {
     if (!acc || acc.type !== 'msa' || !acc.accessToken) return { ok: false };
     try {
       const res = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.30' },
+        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.31' },
         signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) return { ok: false };
@@ -1869,9 +1912,29 @@ function registerIpc() {
     const task = makeTask('mod', `下载彗星端 Star Moon ${payload.mcVersion || ''}`.trim());
     try {
       if (!targetVersion) throw new Error('请先选择一个游戏版本，再下载彗星端');
+      const gameDir = config.get('gameDir');
+      // 主进程兜底校验：即使渲染层状态过期或被绕过，也只允许把当前 Fabric 版本对应的官方包放进它的 mods
+      let merged;
+      try {
+        merged = versionMod.mergeVersionJson(targetVersion, gameDir);
+      } catch (err) {
+        throw new Error(`无法读取版本「${targetVersion}」：${(err && err.message) || err}`);
+      }
+      const loader = versionMod.detectLoader(merged, targetVersion) || (merged.inheritsFrom ? versionMod.detectLoader(null, merged.inheritsFrom) : '');
+      if (!/fabric/i.test(loader || '')) {
+        throw new Error(`当前版本「${targetVersion}」不是 Fabric 版本，彗星端需要 Fabric 加载器`);
+      }
+      const mcVersion = String(payload.mcVersion || '').trim();
+      const baseGame = versionMod.baseVersionId(targetVersion, gameDir);
+      if (!mcVersion || mcVersion !== baseGame) {
+        throw new Error(`彗星端版本不匹配：当前版本是 Minecraft ${baseGame}，不能下载 Minecraft ${mcVersion || '（未指定）'} 的包`);
+      }
+      if (!starmoon.resolve(mcVersion)) {
+        throw new Error(`没有找到 Minecraft ${mcVersion} 对应的彗星端`);
+      }
       const r = await starmoon.install({
-        mcVersion: payload.mcVersion,
-        gameDir: config.get('gameDir'),
+        mcVersion,
+        gameDir,
         versionId: targetVersion,
         isolation: effectiveLaunch(targetVersion).isolation,
         onProgress: task.onProgress,

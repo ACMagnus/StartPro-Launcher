@@ -154,6 +154,58 @@ function holdKnownSpacedDirs(text) {
   return out;
 }
 
+// 未加引号、含自定义空格目录名的 Windows/UNC 路径：按空格分段后，只把明确属于路径的后续分段并入，
+// 避免把后面的中文/英文说明文字一起吞掉。带分隔符的分段必然属于路径；无分隔符的目录名仅在能衔接后续
+// 分隔符分段，或本身是首字母/数字开头的短名称（如 John Doe、My Custom Folder）时才并入。
+const PATH_WORD_RE = /^[A-Za-z0-9._@+~()$'-]+$/;
+const PATH_LOWER_STOP_WORDS = new Set([
+  'the', 'and', 'for', 'from', 'with', 'into', 'not', 'this', 'that', 'is', 'was', 'were', 'are', 'be',
+  'to', 'of', 'in', 'on', 'at', 'by', 'or', 'if', 'then', 'else', 'when', 'while', 'has', 'have', 'had',
+  'failed', 'fail', 'error', 'errors', 'warn', 'warning', 'info', 'debug', 'true', 'false', 'null',
+  'open', 'closed', 'read', 'write', 'start', 'stop', 'exit', 'code', 'missing', 'exists', 'found',
+  'file', 'files', 'path', 'paths', 'version', 'directory', 'folder', 'cannot', 'can', 'will',
+]);
+
+function isPathWord(tok) {
+  return PATH_WORD_RE.test(tok) && !PATH_LOWER_STOP_WORDS.has(tok);
+}
+
+/** 取按空格分段的路径前缀；无法确认属于路径的尾部文字原样保留 */
+function trimSpacedPathTail(parts) {
+  let end = 1;
+  let i = 1;
+  while (i < parts.length) {
+    const tok = parts[i];
+    if (/[\\/]/.test(tok)) {
+      i++;
+      end = i;
+      continue;
+    }
+    if (!isPathWord(tok)) break;
+    // 向后最多看 8 个分段：若中间都是合法路径词且后面出现带分隔符的分段，则整段并入
+    let j = i;
+    let sep = -1;
+    while (j < parts.length && j < i + 8) {
+      if (/[\\/]/.test(parts[j])) { sep = j; break; }
+      if (!isPathWord(parts[j])) break;
+      j++;
+    }
+    if (sep >= 0) {
+      i = sep + 1;
+      end = i;
+      continue;
+    }
+    // 末尾独立分段（例如 D:\\Users\\John Doe）：仅接受大写/数字/符号开头的短路径词，挡住小写英文说明
+    if (/^[A-Z0-9_.$@+~-]/.test(tok) && tok.length <= 64) {
+      i++;
+      end = i;
+      continue;
+    }
+    break;
+  }
+  return { used: parts.slice(0, end).join(' '), rest: parts.slice(end).join(' ') };
+}
+
 function redactGenericPaths(text) {
   let out = String(text == null ? '' : text);
   const urls = [];
@@ -178,10 +230,24 @@ function redactGenericPaths(text) {
     const replaced = keepTail(p);
     return replaced === p ? m : q + replaced + q;
   });
+  const WIN_PATH_RE = /(?<![A-Za-z0-9])[A-Za-z]:(?:\\{1,2}|\/)[^\s"'<>|?*，。；、（）【】\r\n\u0000]+(?:[ \t]+[^\s"'<>|?*，。；、（）【】\r\n\u0000]+)*/g;
+  const UNC_PATH_RE = /(?<![A-Za-z0-9\\])\\\\[A-Za-z0-9._$-]+(?:\\{1,2}[^\s"'<>|?*，。；、（）【】\r\n\u0000]+)+(?:[ \t]+[^\s"'<>|?*，。；、（）【】\r\n\u0000]+)*/g;
+  // 正则会把同一行后面的另一个路径也吞进候选；rest 中可能还有待处理的路径，需要递归还原
+  const redactSpacedUnquoted = (s) => s.replace(WIN_PATH_RE, spacedTail).replace(UNC_PATH_RE, spacedTail);
+  const spacedTail = (m) => {
+    const tm = m.match(/[.,;:!?]+$/);
+    const tail = tm ? tm[0] : '';
+    const body = tail ? m.slice(0, -tail.length) : m;
+    const parts = body.split(/[ \t]+/).filter(Boolean);
+    if (!parts.length) return m;
+    const { used, rest } = trimSpacedPathTail(parts);
+    const replaced = keepTail(used);
+    if (replaced === used) return m;
+    return replaced + (rest ? ' ' + redactSpacedUnquoted(rest) : '') + tail;
+  };
   // Windows 盘符路径：兼容正/反斜杠、JSON 双反斜杠，以及未加引号但用空格分段的路径（如 C:\\Program Files\\Java\\bin）
-  out = out.replace(/(?<![A-Za-z0-9])[A-Za-z]:(?:\\{1,2}|\/)[^\s"'<>|?*，。；、（）【】\r\n]+(?:\s(?:[^\s"'<>|?*，。；、（）【】\r\n]*[\\/][^\s"'<>|?*，。；、（）【】\r\n]*)+)*/g, keepTail);
   // UNC 共享路径（\\server\share\...）
-  out = out.replace(/(?<![A-Za-z0-9\\])\\\\[A-Za-z0-9._$-]+(?:\\{1,2}[^\s"'<>|?*，。；、（）【】\r\n]+)+(?:\s(?:[^\s"'<>|?*，。；、（）【】\r\n]*\\[^\s"'<>|?*，。；、（）【】\r\n]*)+)*/g, keepTail);
+  out = redactSpacedUnquoted(out);
   // POSIX 绝对路径：各段均允许中文，且首段需包含字母/中文/下划线，避免把 "版本 /12/34/56" 这类数字斜杠误判为路径；
   // 前置字符排除中英文路径字符、冒号与尖括号，避免截断已完成替换的占位符或相对路径。
   out = out.replace(/(?<![A-Za-z0-9_:\/<>])(?<![\u3400-\u4dbf\u4e00-\u9fff])\/(?=[^\s\/"'<>|?*，。；、（）【】\r\n]*[A-Za-z_\u3400-\u4dbf\u4e00-\u9fff])[A-Za-z0-9._@+%~\-\u3400-\u4dbf\u4e00-\u9fff\u0001]+(?:\/[A-Za-z0-9._@+%~\-\u3400-\u4dbf\u4e00-\u9fff\u0001]+)*\/?/g, keepTail);

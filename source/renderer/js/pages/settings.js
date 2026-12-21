@@ -699,7 +699,7 @@
         <div class="pers-btns mt-8">
           <button class="btn small" id="btnExportConfig">导出配置</button>
           <button class="btn small" id="btnImportConfig">导入配置</button>
-          <span class="tiny muted ellipsis" id="configBackupResult"></span>
+          <span class="tiny muted ellipsis" id="configBackupResult">${PCL.esc((state.pageData && state.pageData.configBackupMsg) || '')}</span>
         </div>
       </div>
 
@@ -734,7 +734,8 @@
           if (!(r && r.cancelled)) PCL.toast((r && r.error) || '导出失败', 'error');
           return;
         }
-        if (out) out.textContent = `已导出 ${r.keys || ''} 项 → ${r.path}`;
+        PCL.state.pageData.configBackupMsg = `已导出 ${r.keys || ''} 项 → ${r.path}`;
+        if (out) out.textContent = PCL.state.pageData.configBackupMsg;
         PCL.toast('启动器配置已导出', 'success', 2400);
       } catch (e) {
         PCL.toast(safeErr(e, '导出失败'), 'error');
@@ -750,9 +751,14 @@
         }
         PCL.state.settings = await API.settings.get();
         if (PCL.applyPersonal) await PCL.applyPersonal();
-        if (out) out.textContent = `已恢复 ${r.applied} 项设置`;
-        PCL.toast(`已导入 ${r.applied} 项启动器配置`, 'success', 2600);
+        const ignored = r.ignoredVersion ? `；已忽略本机不存在的版本「${r.ignoredVersion}」` : '';
+        const msg = `已恢复 ${r.applied} 项设置${ignored}`;
+        // 结果保存在页面状态中，PCL.render() 与异步个性化刷新重绘后仍能保留提示
+        PCL.state.pageData.configBackupMsg = msg;
+        PCL.toast(`已导入 ${r.applied} 项启动器配置${ignored}`, 'success', r.ignoredVersion ? 3400 : 2600);
         PCL.render();
+        const freshOut = PCL.$('#configBackupResult');
+        if (freshOut) freshOut.textContent = msg;
       } catch (e) {
         PCL.toast(safeErr(e, '导入失败'), 'error');
       }

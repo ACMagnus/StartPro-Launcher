@@ -42,6 +42,9 @@ const scenario = {
   javaTaskMode: false,
   javaTaskCalls: 0,
   detectedJavaPaths: [],
+  openDialogPath: '',
+  lanInstances: [],
+  starmoonCalls: [],
   windows: [],
   displays: [{ id: 1, workArea: { x: 0, y: 0, width: 1920, height: 1080 } }],
   appListeners: {},
@@ -149,7 +152,10 @@ const electronStub = {
     on() {},
   },
   shell: { openExternal() {}, openPath: async () => '' },
-  dialog: { showSaveDialog: async () => (scenario.saveDialogPath ? { canceled: false, filePath: scenario.saveDialogPath } : { canceled: true }), showOpenDialog: async () => ({ canceled: true, filePaths: [] }) },
+  dialog: {
+    showSaveDialog: async () => (scenario.saveDialogPath ? { canceled: false, filePath: scenario.saveDialogPath } : { canceled: true }),
+    showOpenDialog: async () => (scenario.openDialogPath ? { canceled: false, filePaths: [scenario.openDialogPath] } : { canceled: true, filePaths: [] }),
+  },
   nativeImage: {},
   clipboard: { writeText: (text) => { scenario.clipboardText = text; } },
   screen: {
@@ -231,9 +237,39 @@ const javaStub = {
 };
 const origLoad = Module._load;
 const mainFile = path.resolve(__dirname, '..', 'main.js');
+const lanscanStub = {
+  startLanScan(onServer, opts = {}) {
+    const inst = {
+      ports: [opts.port],
+      closed: false,
+      close() { this.closed = true; },
+    };
+    scenario.lanInstances.push(inst);
+    return inst;
+  },
+};
+const starmoonStub = {
+  list: () => [],
+  resolve: (mcVersion) => {
+    const supported = new Set(['1.21.4', '1.20.1']);
+    return supported.has(String(mcVersion || '')) ? { mc: String(mcVersion), pkg: String(mcVersion), build: `${mcVersion}-stub` } : null;
+  },
+  install: async (opts = {}) => {
+    scenario.starmoonCalls.push({ ...opts });
+    return {
+      ok: true,
+      fileName: `star-moon-${opts.mcVersion}.jar`,
+      file: path.join(opts.gameDir || '', 'mods', `star-moon-${opts.mcVersion}.jar`),
+      mcVersion: String(opts.mcVersion), pkg: String(opts.mcVersion), build: `${opts.mcVersion}-stub`,
+      size: 4320227, cached: false, removed: [], url: 'https://example.invalid/star-moon.jar',
+    };
+  },
+};
 const stubFiles = {
   [path.resolve(__dirname, '../core/launch.js')]: launchStub,
   [path.resolve(__dirname, '../core/java.js')]: javaStub,
+  [path.resolve(__dirname, '../core/lanscan.js')]: lanscanStub,
+  [path.resolve(__dirname, '../core/starmoon.js')]: starmoonStub,
 };
 Module._load = function (request, parent, isMain) {
   if (request === 'electron') return electronStub;
@@ -666,7 +702,7 @@ async function main() {
     checks: [
       {
         group: 'runtime', id: 'runtime', title: '运行环境', status: 'pass',
-        detail: `StartPro 1.5.30 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
+        detail: `StartPro 1.5.31 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
       },
       {
         group: 'java', id: 'match', title: 'Java 版本匹配', status: 'warn', detail: '当前版本需要 Java 21',
@@ -681,7 +717,7 @@ async function main() {
     'diagnostics:copyReport 重算评分并把脱敏诊断与全部启动器日志写入剪贴板',
     diagCopy && diagCopy.ok === true && diagCopy.score === 92 && diagCopy.lines >= 3 && diagCopy.selectedFile === 'all'
       && diagCopy.scopeLabel === '全部日志（含轮转历史）' && diagCopy.bytes === Buffer.byteLength(diagClip, 'utf8')
-      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.30')
+      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.31')
       && diagClip.includes('综合评分: 92 / 100（通过 1 · 警告 1 · 失败 0 · 提示 0）')
       && diagClip.includes('检查结论: 发现 1 个建议优化项')
       && diagClip.includes('日志范围: 全部日志（含轮转历史）') && diagClip.includes('附带日志行数: ')
@@ -858,6 +894,102 @@ async function main() {
       ? settingsBeforeRedaction.gameFolders
       : [gameDir],
   });
+
+  // 9e. 配置备份导入：无效日志级别/端口规范化并立即生效、跨机不存在的当前版本保留本机选择、重新绑定联机监听
+  const versionsRoot = path.join(gameDir, 'versions');
+  const ensureVersionFixture = (id, json) => {
+    const dir = path.join(versionsRoot, id);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, `${id}.json`), JSON.stringify(json), 'utf8');
+  };
+  ensureVersionFixture('1.21.4', { id: '1.21.4', type: 'release', mainClass: 'net.minecraft.client.main.Main' });
+  ensureVersionFixture('1.21.4-Fabric', { id: '1.21.4-Fabric', type: 'fabric', inheritsFrom: '1.21.4', mainClass: 'net.fabricmc.loader.impl.launch.knot.KnotClient' });
+  ensureVersionFixture('1.20.1', { id: '1.20.1', type: 'release', mainClass: 'net.minecraft.client.main.Main' });
+  ensureVersionFixture('1.20.1-Fabric', { id: '1.20.1-Fabric', type: 'fabric', inheritsFrom: '1.20.1', mainClass: 'net.fabricmc.loader.impl.launch.knot.KnotClient' });
+  await call('settings:set', { version: '1.21.4', logLevel: 'info', lanEnabled: true, lanPort: 25591, mirror: 'bmclapi' });
+  const lanFirst = await call('lan:start');
+  const importA = path.join(tmp, 'backup-a.json');
+  fs.writeFileSync(importA, JSON.stringify({
+    app: 'StartPro Launcher', kind: 'config-backup', version: 1,
+    data: {
+      version: 'Not-Installed-999', logLevel: 'debug', lanEnabled: false, lanPort: 70000,
+      mirror: 'official', windowOpacity: 88, starredVersions: ['1.21.4', 'ghost'],
+    },
+  }), 'utf8');
+  scenario.openDialogPath = importA;
+  const importResA = await call('settings:import');
+  const afterImportA = await call('settings:get');
+  const importLogA = fs.readFileSync(logFile, 'utf8');
+  const importedLogState = await call('logs:read', { maxLines: 200 });
+  ok(
+    '配置导入忽略本机不存在的当前版本，规范化日志级别与联机端口并立即生效',
+    lanFirst.ok === true && scenario.lanInstances.length === 1
+      && importResA.ok === true && importResA.applied === 6 && importResA.skipped === 1
+      && importResA.ignoredVersion === 'Not-Installed-999' && importResA.versionKept === '1.21.4'
+      && afterImportA.version === '1.21.4' && afterImportA.logLevel === 'debug'
+      && afterImportA.lanEnabled === false && afterImportA.lanPort === 4445
+      && afterImportA.mirror === 'official' && afterImportA.windowOpacity === 88
+      && afterImportA.starredVersions.join(',') === '1.21.4,ghost'
+      && importedLogState.logLevel === 'debug'
+      && importLogA.includes('"source":"import"')
+      && importLogA.includes('"applied":6') && importLogA.includes('"ignoredVersion":"Not-Installed-999"')
+      && scenario.lanInstances[0].closed === true
+  );
+  const lanAfterImport = await call('lan:start');
+  ok(
+    '配置导入关闭联机发现后 lan:start 被拒绝，不会沿用旧监听',
+    lanAfterImport.ok === false && /关闭/.test(lanAfterImport.error || '') && scenario.lanInstances.length === 1
+  );
+  const importB = path.join(tmp, 'backup-b.json');
+  fs.writeFileSync(importB, JSON.stringify({
+    data: { version: '1.21.4', logLevel: 'verbose', lanEnabled: true, lanPort: 26000 },
+  }), 'utf8');
+  scenario.openDialogPath = importB;
+  const importResB = await call('settings:import');
+  const afterImportB = await call('settings:get');
+  const lanRestart = await call('lan:start');
+  ok(
+    '配置导入合法版本生效、非法日志级别回退 info，并按新端口重新建立联机监听',
+    importResB.ok === true && importResB.applied === 4 && importResB.ignoredVersion === ''
+      && afterImportB.version === '1.21.4' && afterImportB.logLevel === 'info'
+      && afterImportB.lanEnabled === true && afterImportB.lanPort === 26000
+      && lanRestart.ok === true && scenario.lanInstances.length === 2
+      && scenario.lanInstances[1].ports[0] === 26000
+      && fs.readFileSync(logFile, 'utf8').includes('"level":"info"')
+  );
+  await call('lan:stop');
+  scenario.openDialogPath = path.join(tmp, 'no-such-backup.json');
+  const importMissing = await call('settings:import');
+  ok('配置导入读取不存在的备份文件时返回可读错误而不改设置',
+    importMissing.ok === false && /JSON|读取|配置/.test(importMissing.error || ''));
+  delete scenario.openDialogPath;
+
+  // 9f. 彗星端安装主进程兜底：只接受当前 Fabric 版本对应的受支持游戏版本，不能绕过渲染层门禁
+  const smVanilla = await call('starmoon:install', { mcVersion: '1.21.4', versionId: '1.21.4' });
+  ok(
+    '彗星端安装拒绝原版/非 Fabric 版本且不触发下载',
+    smVanilla.ok === false && /不是 Fabric/.test(smVanilla.error || '') && scenario.starmoonCalls.length === 0
+  );
+  const smMismatch = await call('starmoon:install', { mcVersion: '1.20.1', versionId: '1.21.4-Fabric' });
+  ok(
+    '彗星端安装拒绝游戏版本与当前 Fabric 版本不匹配的包',
+    smMismatch.ok === false && /不匹配/.test(smMismatch.error || '') && /1\.21\.4/.test(smMismatch.error || '') && scenario.starmoonCalls.length === 0
+  );
+  ensureVersionFixture('1.19.2', { id: '1.19.2', type: 'release', mainClass: 'net.minecraft.client.main.Main' });
+  ensureVersionFixture('1.19.2-Fabric', { id: '1.19.2-Fabric', type: 'fabric', inheritsFrom: '1.19.2', mainClass: 'net.fabricmc.loader.impl.launch.knot.KnotClient' });
+  const smUnsupported = await call('starmoon:install', { mcVersion: '1.19.2', versionId: '1.19.2-Fabric' });
+  ok(
+    '彗星端安装拒绝没有对应官方包的 Minecraft 版本',
+    smUnsupported.ok === false && /没有找到/.test(smUnsupported.error || '') && /1\.19\.2/.test(smUnsupported.error || '') && scenario.starmoonCalls.length === 0
+  );
+  const smOk = await call('starmoon:install', { mcVersion: '1.21.4', versionId: '1.21.4-Fabric' });
+  const smCall = scenario.starmoonCalls[0] || {};
+  ok(
+    '彗星端安装对匹配的当前 Fabric 版本放行并把包放进该版本 mods',
+    smOk.ok === true && smOk.fileName === 'star-moon-1.21.4.jar' && smOk.versionId === '1.21.4-Fabric'
+      && scenario.starmoonCalls.length === 1 && smCall.mcVersion === '1.21.4'
+      && smCall.versionId === '1.21.4-Fabric' && smCall.gameDir === gameDir && smCall.isolation === true
+  );
 
   // 10. 主窗口位置与尺寸持久化：主屏居中、防抖保存、最小尺寸、最大化忽略、关闭冲刷、恢复与离屏回退
   const mainWin = scenario.windows[0];
