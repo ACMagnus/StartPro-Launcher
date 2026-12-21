@@ -467,3 +467,41 @@
   - 历史未完成验证项保持不变：NeoForge 1.21.4（21.4.161）实机安装受 JDK 21 默认信任库 PKIX 与 `maven.neoforged.net` 503/超时阻塞，仅离线 mock；Windows 文件替换式自更新未在真实 Windows Electron 实机验证；macOS 自动安装仅路径/命令模拟与离线测试；分段 `.tmp` 跨进程恢复在源文件内容变化时仍依赖最终 SHA-256 兜底重下。
   - GitHub Pages 偶发 503/超时，raw 回退稳定；属托管侧网络抖动。
 - 本轮结束：2026-12-21 09:27（自 2026-12-21 08:56:45 起实际迭代约 30–31 分钟，满足不少于 30 分钟约束）。
+
+### 1.5.17：启动前旧版 natives 自愈、更新包续传与服务器索引修复
+
+- 改动：
+  - `core/install.js` / `core/launch.js` / `core/diagnostics.js`（旧版 natives 启动兼容）：抽出共享的 `nativeArtifact(lib)` 统一按当前系统/架构选择 natives 分类器 jar，安装、修复、启动前检查、全面检查与启动准备共用同一判定；`launchGame` 在构建启动参数前调用 `prepareNatives(versionId, gameDir)`，当版本存在旧版 `natives` 分类器时自动从分类器 jar 解压缺失的本地库（`.dll` / `.so` / `.dylib` / `.jnilib`），并写入 `.spl-natives.json` 标记记录来源 jar 大小/修改时间与解压文件清单，来源未变且文件完整时二次启动直接复用、不重复解压；只有新临时目录解压成功后才清理旧本地库，避免解压失败破坏原本可用的 natives；准备结果或失败原因写入启动日志，便于排查。
+  - `core/launch.js`（启动前检查）：`checkLaunchFiles` 除客户端 jar 与普通依赖库外，同步核对当前系统所需的 natives 分类器 jar，缺失时在启动前直接列入 `missingLibraries` 并提示修复，不再等到游戏启动后抛 `UnsatisfiedLinkError`。
+  - `core/diagnostics.js`（全面检查）：依赖库检查同步纳入 natives 分类器 jar，重复条目按唯一文件路径去重，统计分母改为实际检查文件数。
+  - `core/updater.js`（更新包下载加速与续传）：`check` 解析并保留清单中的更新包 `size`（缺省或非法回退 0）；`downloadUpdate` 把清单大小与 SHA-256 直接传给 `downloadFile`，已知大小时跳过 1 字节探测，完整 `.tmp` 在大小与 SHA-256 校验通过后直接复用，未完成残片从断点续传，损坏残片丢弃重下；下载层已完成 SHA-256 校验后不再二次整包哈希。
+  - `core/servers.js`（服务器列表数据完整性）：新增 `readServersRaw` 读取 `servers.dat` 原始数组，`isValidServer` 过滤空/异常地址但保留原始索引；增删改均基于原始数组定位并原样保留中间异常条目，修复过滤异常条目后索引前移、界面修改/删除误改其他服务器的问题。
+  - `core/clientjar.js`（ZIP 校验补全）：`readExact` 改为循环读取避免短读；`validateZipStructure` 从只核对首尾本地文件头扩展为逐项核对所有中央目录条目的本地文件头签名、固定头长度及文件名/扩展区边界。
+  - 测试更新：
+    - `scripts/launch-test.js` 新增 6 项（共 40 项）：启动前检查识别缺失的 natives 分类器 jar、补齐后通过；`prepareNatives` 首次解压、完整时标记缓存复用、本地库被删后自动恢复；真实 `launchGame` 启动旧版时自动补齐缺失 natives 并写日志。
+    - `scripts/updater-test.js` 14 → 17 项：清单 `size` 解析与缺省回退；完整更新包 `.tmp` 校验后 0 次网络请求直接复用；同大小但 SHA-256 不符的残片丢弃并重新下载。
+    - `scripts/repair-test.js` 27 → 28 项：三条目 ZIP 中间条目本地文件头签名损坏或文件名长度越界被拒绝。
+    - `scripts/servers-test.js` 23 → 25 项：异常条目被过滤但保留原始索引；按原始索引删除只移除目标服务器并保留第一台与中间条目位置。
+    - `scripts/diagnostics-test.js` 新增旧版 natives 分类器 jar 缺失识别断言。
+    - README（源码与站点根）、`运行说明.txt` 同步 1.5.17 版本号、功能说明、测试数量与命令。
+  - 版本与下载站：升级 **1.5.17**（`package.json`、`package-lock.json`、各 UA 版本、`main.js`、`renderer/index.html`、`README.md`、`运行说明.txt`）；重建 `StartPro-Web.html`（599,710 B，SHA-256 `9459e8b3c916081a81e3eee7ad691dc80c72bc37c0b3d08d47e79b6409f3ec8c`）；下载站 `index.html`、`update.json`（新增 `size` 字段）、`SHA256SUMS.txt` 同步 1.5.17，新增当前版本日志卡并将 1.5.16 改为版本回顾，旧 v1.5.16 下载链接与哈希残留清零。
+- 验证：
+  - 语法检查通过：源码 main.js / preload.js / core / scripts / renderer 全部 JS `node --check` 通过。
+  - 19 组离线回归全部通过：config 21、crash 7、launch 40、installer 13、install 4、net 40、updater 17、saves 6、java 19、diagnostics、accounts 21、version 39、servers 25、packexport 18、content 23、repair 28、launch-session 24、main-launch 25、authlib 4；源码目录与发行 asar 解包副本（`env -u NODE_PATH`）各完整复跑一轮全部通过；源码包解压后复跑 net / main-launch / repair / authlib / launch-session / launch 全部通过。
+  - 界面回归：`ui-smoke.js` 26 步在桌面源码与 `StartPro-Web.html` 均通过且无 JS 异常（页面状态 select、versions 5、toasts 0）。
+  - 发行包与校验：`resources/app.asar` 1,533,952 B、87 条目（31 个 core 模块 + `node_modules/adm-zip@0.5.18` 23 条目），SHA-256 `e3dcbe14381ac1e654b1e55aba8f5fe88835ba69041d1d10d8271adab6bc6625`；`verify-release.js` 14/14 通过（发行目录与完整包解压目录各一次）；完整包/源码包 `unzip -t` 无错误，源码包不含 `node_modules`，版本为 1.5.17，`build-web.js` 重建产物与仓库逐字节一致。
+  - 真实网络自检（发行 asar 解包副本，`env -u NODE_PATH`，全新目录）：1.21.4 `--full` 首次运行在 4041 个资源已下载完成后因 `com.nimbusds:lang-tag:1.7` `fetch failed` 中断（当时复核 BMCLAPI 跳转镜像超时、官方源 200，属网络瞬断），全新目录重跑通过，用时 63.6 s；1.20.1 `--full` 用时 56.2 s；1.7.10（跳过资源）用时 49.6 s，日志出现 `[StartPro] 已准备 6 个本地库（natives）`，客户端 jar SHA-1 与官方清单一致、classpath 缺失 0、Fabric / Modrinth / 启动链路均通过。
+  - 更新链路实测：1.5.17 发行 asar 解包副本 `check` 首次 5,950 ms 发现 1.5.17（`size=105,377,638`、`hasUpdate=true`、清单 SHA-256 一致），再次检查 7,530 ms；`stageUpdate` 从再次检查算起约 5.9 s 完成下载/校验/解压，暂存 `resources/app.asar`、`StartPro-Web.html`、`README.md`、`运行说明.txt` 与 1.5.17 发行目录逐字节一致。另用 1.5.16 发行 asar 解包副本实测旧版更新链路：`check` 4,623 ms 识别 1.5.17（忽略新增 `size` 字段），`stageUpdate` 累计 9,213 ms 完成，暂存 asar 与 Web 均与 1.5.17 发行目录逐字节一致。
+  - 线上核对：Release `v1.5.17` 非 draft / 非 prerelease（published_at `2026-12-21T02:08:56Z`），三个附件均 `uploaded`，GitHub 服务端 SHA-256 digest 与本地一致（完整包 `fa495a...`、源码包 `93cff2...`、校验文件 `ab40b0...`），tag 指向功能 commit `d15fde34fbb9e6e7d2b0be737548ac4f72800f87`；Pages 构建状态 `built`；线上 `index.html`、`update.json`、`SHA256SUMS.txt` 与仓库逐字节一致（校验文件首次偶发 503，重试后 200 一致），raw 清单一致，旧 v1.5.16 下载链接与哈希残留 0；无头 Chromium 抓取线上页标题「StartPro Launcher · 官方下载站」，含 `LATEST RELEASE · 1.5.17`、`下载 1.5.17`、当前版本 1.5.17 日志卡；Release 源码包与校验文件下载后与本地逐字节一致，完整包由新旧两代更新链路按清单校验通过，附件范围请求返回 206。
+  - 发布后线上巡检：10:13:49–10:22:58 共 11 轮：首页 9/11 次 200（1 次 503、1 次超时 000）；`update.json` 7/11 次 200（1 次 503、3 次超时 000）；`SHA256SUMS.txt` 8/11 次 200（2 次 503、1 次超时 000）；raw 清单 10/11 次 200（1 次超时 000）；Release 附件范围请求 10/11 次 206（1 次超时 000）；10:24:38–10:25:33 带重试最终复核：首页（第 2 次）与 `SHA256SUMS.txt`（第 4 次，前 3 次 503）返回 200 且与仓库逐字节一致，`update.json`、raw 清单与附件范围请求均首次通过（200 / 206），Pages 构建 `built`，工作区干净且 `main` 与 `origin/main` 同步
+- 发布：是。功能 commit `d15fde3`、下载站同步 commit `817b7cf` 均已推送 `origin/main`；Release `v1.5.17`：https://github.com/ACMagnus/StartPro-Launcher/releases/tag/v1.5.17
+  - `StartPro-Launcher-1.5.17.zip`（105,377,638 B）SHA-256：fa495aa3e36c2c71b256ad4d6cbf43ca44d48cddd30697b3fdd6ac813958719d
+  - `StartPro-Launcher-1.5.17-source.zip`（941,689 B）SHA-256：93cff2247713d6abaeb39dc04d3a2ed38aafeb58cf35d379ca534791c07f79ad
+  - `StartPro-Launcher-1.5.17-SHA256SUMS.txt`（197 B）SHA-256：ab40b0fc2acf85a22a0bf8da0ba995e72523dc192a08de210d666fa55f5b7626
+- 遗留/下轮优先：
+  - 1.5.16 两项遗留已解决：`isZipFile` 已扩展为逐项核对全部本地文件头签名与边界；官方客户端的标准 ZIP 校验保持通过。ZIP64、分卷、中央目录与 EOCD 之间带额外记录的特殊 ZIP 仍保守判无效并回退底座 jar，后续遇到特殊独立修改 jar 再扩展。
+  - 新装旧版首次启动时 `prepareNatives` 会再解压一次并写入标记（安装阶段已解压但未写标记），二次启动起直接复用；1.7.10 实测日志确认了这一次补齐。下轮低优先可让安装流程共用标记写入逻辑，省掉首次启动的一次重复解压。
+  - 更新清单新增的 `size` 需与实际附件保持一致；若未来清单写错大小，下载层会按大小不符报错，下轮可增加大小失配时自动重新探测的兜底。
+  - 历史未完成验证项保持不变：NeoForge 1.21.4（21.4.161）实机安装受 JDK 21 默认信任库 PKIX 与 `maven.neoforged.net` 503/超时阻塞，仅离线 mock；Windows 文件替换式自更新未在真实 Windows Electron 实机验证；macOS 自动安装仅路径/命令模拟与离线测试；分段 `.tmp` 跨进程恢复在源文件内容变化时仍依赖最终 SHA-256 兜底重下。
+  - GitHub Pages 偶发 503/超时（本轮巡检出现首页/校验文件/附件请求超时，随后恢复；新装 1.21.4 自检也遇到一次官方依赖库网络瞬断），raw 回退稳定；属托管/网络侧抖动。
+- 本轮结束：2026-12-21 10:26（自 2026-12-21 09:54:10 起实际迭代约 31–32 分钟，满足不少于 30 分钟约束）。
