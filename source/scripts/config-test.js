@@ -27,6 +27,9 @@ function dir(name) {
 function leftoverTemps(d) {
   return fs.readdirSync(d).filter((n) => n.endsWith('.tmp'));
 }
+function gameDirWithNul() {
+  return 'bad' + String.fromCharCode(0) + 'dir';
+}
 
 try {
   // 1. 默认值深拷贝：不同 Config 实例之间不能共享数组/对象，也不能污染 DEFAULTS
@@ -180,6 +183,20 @@ try {
       && vsAfter.v2.ok === true && Object.getPrototypeOf(vsAfter.v2) === Object.prototype
       && ({}).pollutedPatch === undefined && ({}).nestedPolluted === undefined
       && JSON.parse(fs.readFileSync(path.join(d8, 'config.json'), 'utf8')).customInfo === 'Patched');
+
+  // 9. 旧版本清空输入框遗留的空 gameDir：启动时自动修复，避免版本列表与路径全部失效
+  const d9 = dir('repair-empty-dir');
+  const gamesA = path.join(root, 'games-a');
+  fs.writeFileSync(path.join(d9, 'config.json'), JSON.stringify({ gameDir: '   ', gameFolders: ['', 123, gamesA] }), 'utf8');
+  const repaired = new Config(d9);
+  ok('空白 gameDir 启动时回退到文件夹列表中首个有效目录并去除非法项',
+    repaired.get('gameDir') === gamesA && repaired.get('gameFolders').length === 1 && repaired.get('gameFolders')[0] === gamesA);
+  const d10 = dir('repair-no-dir');
+  fs.writeFileSync(path.join(d10, 'config.json'), JSON.stringify({ gameDir: 123, gameFolders: ['  ', gameDirWithNul()] }), 'utf8');
+  const fallback = new Config(d10);
+  ok('没有可用目录时 gameDir 回退默认 .minecraft 并补回文件夹列表',
+    fallback.get('gameDir') === DEFAULTS.gameDir && fallback.get('gameFolders').length === 1
+      && fallback.get('gameFolders')[0] === DEFAULTS.gameDir);
 
   console.log(`\n配置持久化与备份测试：${pass}/${pass} 通过`);
 } finally {

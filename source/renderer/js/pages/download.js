@@ -1244,6 +1244,7 @@
     const token = (pd[key + 'Token'] || 0) + 1;
     pd[key + 'Token'] = token;
     pd[key + 'Loading'] = true;
+    pd[key + 'LoadingMore'] = false;
     pd[key + 'Error'] = '';
     try {
       if (source === 'curseforge') {
@@ -1288,13 +1289,13 @@
       const q = input.value.trim();
       pd[meta.queryKey] = q;
       const btn = PCL.$('#btnSearch', root);
-      if (btn) {
-        btn.disabled = true;
-        btn.textContent = '搜索中…';
-      }
+      // 不禁用按钮：搜索进行中仍可修改关键词再次搜索，由 token 让旧请求结果自动失效
+      if (btn) btn.textContent = '搜索中…';
       const token = (pd[meta.key + 'Token'] || 0) + 1;
       pd[meta.key + 'Token'] = token;
       pd[meta.key + 'Loading'] = true;
+      // 新搜索会丢弃上一轮“加载更多”请求；不清掉标记会让新结果的“加载更多”永久停在“正在加载…”
+      pd[meta.key + 'LoadingMore'] = false;
       pd[meta.key + 'Error'] = '';
       try {
         const gameVersion = gameVersionOfCurrent(state);
@@ -1339,10 +1340,14 @@
 
     PCL.$$('[data-cfsrc]', root).forEach((el) =>
       el.addEventListener('click', () => {
+        // 先递增 token 让在途的旧内容源请求作废，再清空列表与分页状态，避免旧源结果在切换间隙或之后回写
+        pd.modSearchToken = (pd.modSearchToken || 0) + 1;
         pd.modSource = el.dataset.cfsrc;
         pd.modSearch = null;
         pd.modSearchLoading = false;
+        pd.modSearchLoadingMore = false;
         pd.modSearchError = '';
+        pd.modSearchKeyless = false;
         pd.modSearchAuto = !!String(pd[meta.queryKey] || '').trim();
         PCL.render();
       })
@@ -1550,10 +1555,8 @@
       pd.packQuery = q;
       pd.packError = '';
       const btn = PCL.$('#btnPackSearch', root);
-      if (btn) {
-        btn.disabled = true;
-        btn.textContent = '搜索中…';
-      }
+      // 不禁用按钮，允许在旧搜索未返回时直接发起新搜索；旧结果由 token 拦截
+      if (btn) btn.textContent = '搜索中…';
       const token = (pd.packToken || 0) + 1;
       pd.packToken = token;
       pd.packLoading = true;
@@ -1564,8 +1567,10 @@
           if (pd.packToken !== token) return;
           pd.packSearch = { hits: r.hits || [], total: r.total || 0 };
         } else {
-          pd.packSearch = await API.modrinth.search({ query: q, type: 'modpack', limit: 12, sort: q ? 'relevance' : 'downloads' });
+          const r = await API.modrinth.search({ query: q, type: 'modpack', limit: 12, sort: q ? 'relevance' : 'downloads' });
+          // 必须先校验 token 再写状态：旧请求乱序返回时不能覆盖较新搜索的结果，否则下次重绘会显示过期列表
           if (pd.packToken !== token) return;
+          pd.packSearch = r && typeof r === 'object' ? r : { hits: [], total: 0 };
         }
         pd.packError = '';
       } catch (e) {
@@ -1585,6 +1590,8 @@
     };
     PCL.$$('[data-pksrc]', root).forEach((el) =>
       el.addEventListener('click', () => {
+        // 切换内容源时立即作废在途搜索/热门请求，避免旧源结果覆盖新源列表
+        pd.packToken = (pd.packToken || 0) + 1;
         pd.packSource = el.dataset.pksrc;
         pd.packSearch = null;
         pd.packLoading = false;

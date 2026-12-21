@@ -2,7 +2,7 @@
 
 StartPro Launcher（简称 SPL）是以 Plain Craft Launcher 2（PCL2）界面为蓝本的开源 Minecraft 启动器：**布局与配色按 PCL2 实机截图逐页对齐**，底层是真实的 Mojang 下载与启动流程，而不是只有外壳的演示页。
 
-Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.31**。
+Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.32**。
 
 作者：**竹下一刀魂**。
 
@@ -44,7 +44,7 @@ npm run selftest     # 命令行跑真实下载链路自检（不启动界面）
 | 启动前完整性校验 | ✅ | 点击启动前先快速核对客户端 jar、当前系统所需依赖库与旧版 natives 分类器 jar；缺失、0 字节或损坏（非有效 ZIP 且大小与官方不符）的客户端 jar 会直接提示并引导到「版本设置 → 概览 → 检查并修复」，避免启动后才崩溃；重复的官方依赖条目只统计一次 |
 | 启动并发与取消 | ✅ | 同一时间只允许一个启动流程处于准备阶段，并发重复启动会被直接拒绝；取消令牌按次隔离，取消只作用于当前那次启动、不会污染下一次启动；每次 IPC 调用拥有独立取消作用域，全局取消旧任务时立即从活动集合移除已中止控制器，旧任务在自身作用域内继续收尾清理，紧接着开始的新任务不会被误取消或加入正在取消的旧共享下载；准备阶段取消会立即中止本次自动安装 Java / authlib-injector 的下载与账号续期请求，旧流程尚未收尾时也能直接重新启动并安全接管门闩，旧流程不会误清新启动的进程状态或释放新门闩；启动准备或运行期间禁止删除、重命名、修复该版本 |
 | 全局启动参数 | ✅ | 设置 → 游戏可填写全局 JVM 参数与游戏参数；版本设置里留空时自动继承全局，填写后优先使用该版本自己的参数 |
-| 配置与更新安全 | ✅ | 配置采用临时文件 + fsync + 原子替换写入，每次保存保留上一份 `config.json.bak`；主配置损坏时自动从备份恢复并在界面提示，损坏文件另存为 `config.json.corrupt`；更新包解压前拦截 `../`、绝对路径、盘符与符号链接条目 |
+| 配置与更新安全 | ✅ | 配置采用临时文件 + fsync + 原子替换写入，每次保存保留上一份 `config.json.bak`；主配置损坏时自动从备份恢复并在界面提示，损坏文件另存为 `config.json.corrupt`；清空游戏文件夹不会写入空路径，旧配置遗留的空/非法 `gameDir` 启动时自动回退到文件夹列表首个有效目录或默认 `.minecraft`；搜索按钮在请求进行中仍可再次点击，旧请求不会覆盖新搜索；更新包解压前拦截 `../`、绝对路径、盘符与符号链接条目 |
 | 崩溃分析 | ✅ | `crash-reports` 读取头部 Description；超过 2MB 的 `logs/latest.log` 改为读取尾部，不再漏掉日志末尾的异常堆栈与内存不足建议 |
 | 空间清理 | ✅ | 更多 → 百宝箱 → 空间清理：统计并清理游戏日志、崩溃报告、启动器回收站，可勾选项目，不触碰存档、Mod 与资源文件 |
 | 配置备份 | ✅ | 设置 → 启动器 → 配置备份：将主题、游戏与下载偏好导出为 JSON 并支持一键恢复；自动排除账号令牌、API Key、Client ID 与本机路径；导入时如果备份里的当前版本在本机不存在会忽略该字段并保留本机选择，日志级别与联机端口走同一套校验（非法值回退 info / 4445）并立即生效，导入改变联机开关或端口会关闭旧监听并按新配置重新绑定，导入结果与忽略的版本名会在设置页和 toast 中保留提示 |
@@ -182,6 +182,14 @@ npm run dist          # 当前系统出安装包；--win / --mac / --linux 可�
 
 `package.json` 里已写好 `build` 配置（Windows NSIS、macOS dmg、Linux AppImage）。
 
+## v1.5.32 修复
+
+- 下载搜索请求竞态：`renderer/js/pages/download.js` 修复「加载更多」返回前发起新搜索时分页标记未清理、新结果的「加载更多」按钮一直停在“正在加载…”的问题；旧请求晚到不会再覆盖较新的 Mod 或整合包结果；切换 Modrinth / CurseForge 内容源时立即递增请求 token 并清空分页状态，避免旧源结果在切换间隙回写或闪现；搜索进行中不再禁用搜索按钮，可直接修改关键词再次搜索并由 token 让旧请求自动失效。
+- 整合包搜索乱序：Modrinth 整合包搜索改为先校验 token 再写入 `packSearch`，较早发出的请求晚返回也不会覆盖较新搜索，重绘时不再显示过期整合包列表。
+- 版本设置安装加载器弹窗：`renderer/js/pages/versions.js` 为加载器版本列表增加请求序号，快速切换 Fabric / Forge / NeoForge / Quilt 时旧列表晚到会被丢弃，不再出现下拉框显示 Forge、选中值却是 Fabric 版本并拿错版本号安装的问题；提交安装前再次校验所选版本属于当前加载器列表。
+- 游戏目录空值防护：设置页清空「游戏文件夹」不再保存空路径，而是提示“游戏目录不能为空，已保留原目录”并恢复输入框；主进程 `settings:set` 忽略空白、非字符串或含 NUL 的 `gameDir`，保留原目录与文件夹列表，合法路径先去首尾空白；网页预览 Mock 同步同样校验；`core/config.js` 在加载旧配置时自动修复历史遗留的空/非法 `gameDir`（优先沿用文件夹列表中首个有效目录，否则回退默认 `.minecraft`）并清理无效文件夹条目，避免升级后仍停在“版本全丢了”的状态。
+- 测试与文档：`scripts/config-test.js` 23→25 项（空白/非法 `gameDir` 自动修复与默认回退）；`scripts/main-launch-test.js` 71→73 项（空白/非字符串/含 NUL 目录忽略并保留文件夹列表、合法目录去空白）；`scripts/ui-smoke.js` 43→48 步（清空游戏目录保留原目录、旧「加载更多」不阻塞新搜索、切换 Mod 内容源作废旧请求、整合包搜索乱序不覆盖新结果、切换加载器不被旧列表覆盖）；两份 README 与 `运行说明.txt` 升到 1.5.32，重建 `StartPro-Web.html`。
+
 ## v1.5.31 修复
 
 - 配置备份导入修正：`main.js` 的 `settings:import` 不再把备份中来自另一台电脑、在本机不存在的 `version` 直接写入配置，而是忽略该字段并保留本机当前版本，避免导入后当前版本悬空；导入的 `logLevel` 和 `lanPort` 现在与 `settings:set` 使用同一套校验（非法日志级别回退 `info`、非法端口回退 `4445`），日志级别立即切换到 `launcherLog` 并记录 `source: "import"` 审计事件；导入关闭联机发现或改变端口时立即 `close()` 旧扫描器，下次 `lan:start` 按新配置建立监听；返回值补充 `ignoredVersion` 与 `versionKept`。
@@ -273,7 +281,7 @@ npm run dist          # 当前系统出安装包；--win / --mac / --linux 可�
 
 ```bash
 node scripts/selftest.js          # 核心：真实下载 + 参数构建 + 启动链路
-node scripts/ui-smoke.js          # 界面：无头 Chromium 逐页点击（43 步，含配置导入提示），捕获 JS 异常
+node scripts/ui-smoke.js          # 界面：无头 Chromium 逐页点击（48 步，含配置导入提示、搜索竞态与加载器切换回归），捕获 JS 异常
 node scripts/diagnostics-test.js   # 全面检查：完整版本应通过，缺库版本应报失败
 node scripts/diagnostics-report-test.js # 诊断与反馈报告：结果规整与评分重算、合并报告结构、日志筛选与二次脱敏、用户/游戏/配置/Java 路径替换、Windows 大小写不敏感、未知 POSIX（中文首段）/Windows（带空格目录与自定义空格目录）/UNC 路径匿名化（18 项）
 node scripts/updater-test.js       # 更新检查：重试、备用源、坏清单处理、更新包 .tmp 校验复用/损坏重下与清单 size 写错自动重探（19 项）
@@ -281,12 +289,12 @@ node scripts/net-test.js           # 下载看门狗、分段回退、断点续�
 node scripts/launch-test.js        # 启动链路：重复依赖库去重、旧版 natives 分类器检查与安装/修复/启动共用标记及自动解压/修复/缓存、Java 16/17/21 兼容、auth_session 与直连参数、参数行引号解析、UTF-8 拆块与日志行拼接
 node scripts/repair-test.js        # 版本修复：缺失/0 字节/截断客户端 jar 自动补全、继承版本回溯底座 jar、独立有效子 jar 复用、损坏子 jar 不遮蔽底座、自建版本不按体积阈值误判、ZIP 中央目录结构与全量本地文件头校验、natives 共享标记与本地库补回（31 项）
 node scripts/launch-session-test.js # 启动并发门闩与取消令牌：并发启动拒绝、取消幂等、已取消旧流程可安全接管、旧取消不污染新启动、运行进程归属（24 项）
-node scripts/main-launch-test.js    # 真实 main.js 启动 IPC 集成：并发拒绝、准备阶段取消、自动 Java 取消与立即接管、微软续期取消失效、任务全局取消后立即新开任务、运行状态清理、全局/版本窗口模式、设置返回运行时字段、联机发现开关与端口、配置备份导入校验与生效、彗星端安装兜底校验、账号 IPC 不返回令牌、启动器日志、诊断报告与主窗口位置/尺寸持久化（71 项，含 IPC 通道唯一注册、日志查看按文件读取/非法回退/单文件导出与审计、诊断报告复制/预览/导出/取消/自动重查、预览快照一致、自定义游戏文件夹/Java/未知绝对路径脱敏、多显示器恢复与离屏回退）
+node scripts/main-launch-test.js    # 真实 main.js 启动 IPC 集成：并发拒绝、准备阶段取消、自动 Java 取消与立即接管、微软续期取消失效、任务全局取消后立即新开任务、运行状态清理、全局/版本窗口模式、设置返回运行时字段、联机发现开关与端口、配置备份导入校验与生效、彗星端安装兜底校验、账号 IPC 不返回令牌、启动器日志、诊断报告与主窗口位置/尺寸持久化（73 项，含 IPC 通道唯一注册、日志查看按文件读取/非法回退/单文件导出与审计、诊断报告复制/预览/导出/取消/自动重查、预览快照一致、自定义游戏文件夹/Java/未知绝对路径脱敏、空白/非法游戏目录防护、多显示器恢复与离屏回退）
 node scripts/lan-test.js           # 局域网发现：默认/自定义监听端口、非法端口回退、MOTD 解析与颜色清洗、自定义端口实际 UDP 监听收包（10 项）
 node scripts/logger-test.js         # 启动器日志：info/debug 过滤、1 MB 轮转保留 3 份、令牌/API Key/密码/Bearer/JSON 敏感键脱敏、换行压平、不可写目录不抛出、按白名单文件名单独读取轮转文件（21 项）
 node scripts/log-viewer-test.js     # 启动器日志查看辅助：级别识别、问题/仅错误筛选、关键词搜索、统计、日志文件选择与范围、导出头部与二次脱敏（17 项）
 node scripts/window-state-test.js   # 主窗口位置/尺寸持久化：880×560 最小限制、多显示器恢复与夹紧、离屏回退、move/resize 防抖、最大化/全屏/最小化忽略、关闭立即冲刷与释放（19 项）
-NODE_PATH=/tmp/tools/node_modules node scripts/verify-release.js ../StartPro-Launcher-1.5.31  # 发行包完整性：asar 核心文件、生产依赖（adm-zip）与干净环境模块加载校验
+NODE_PATH=/tmp/tools/node_modules node scripts/verify-release.js ../StartPro-Launcher-1.5.32  # 发行包完整性：asar 核心文件、生产依赖（adm-zip）与干净环境模块加载校验
 node scripts/starmoon-test.js      # 游玩辅助·彗星端：版本表与别名解析、下载落盘隔离/共享目录、旧包与禁用包替换、下载失败保护（6 项）
 NODE_PATH=/tmp/tools/node_modules node scripts/content-test.js  # 内容管理：带版本号/点号的资源包与光影包文件夹启停删除、Mod 元数据与重复检测、重名与路径校验（23 项）
 node scripts/modrinth-test.js      # Modrinth 安装：资源包/数据包忽略 Mod 加载器筛选、Mod 仍严格按加载器校验（3 项）
@@ -297,7 +305,7 @@ node scripts/version-test.js       # 版本目录：版本名校验、继承依�
 node scripts/servers-test.js       # 服务器列表：版本隔离路径、servers.dat 读写、异常条目原始索引与增删改、地址校验、MOTD 与本地 Server List Ping（25 项）
 NODE_PATH=/tmp/tools/node_modules node scripts/packexport-test.js  # 整合包与版本 ZIP 导出：隔离开关内容目录、加载器依赖识别、排除存档/日志/natives 与符号链接跳过（18 项）
 NODE_PATH=/tmp/tools/node_modules node scripts/saves-test.js  # 存档导入：正常导入 / 同名自动改名 / 拒绝路径穿越、绝对路径与符号链接
-node scripts/config-test.js        # 配置持久化：原子写入、备份自动恢复、损坏保留、默认值深拷贝、主配置/set/导入去原型污染键、版本级 javaPath 不进入备份（23 项）
+node scripts/config-test.js        # 配置持久化：原子写入、备份自动恢复、损坏保留、默认值深拷贝、主配置/set/导入去原型污染键、版本级 javaPath 不进入备份、历史空 gameDir 自动修复（25 项）
 node scripts/crash-test.js         # 崩溃分析：2MB+ latest.log 尾部异常、crash-report 头部 Description、全局日志回退
 node scripts/installer-test.js     # 加载器：自定义版本名规范化、Forge 独立临时目录与失败清理、跨块 UTF-8 日志
 NODE_PATH=/tmp/tools/node_modules node scripts/java-test.js  # Java 安装：选择优先级、Windows/Linux/macOS 解压命令、unzip 降级、macOS 深层目录探测、模拟完整安装与失败清理、下载/解压取消、同目录取消后立即重试（19 项）

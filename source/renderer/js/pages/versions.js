@@ -179,13 +179,19 @@
         const hint = PCL.$('#liHint', wrap);
         const installBtn = PCL.$('#liInstall', wrap);
         let versions = [];
+        let reqSeq = 0;
 
         const refresh = async (loader) => {
+          // 切换加载器时旧请求必须作废：否则 Fabric 列表晚到会覆盖 Forge 下拉框，
+          // 按钮却按 Forge 提交 Fabric 版本号，安装必然失败或装错加载器
+          const seq = ++reqSeq;
           versions = [];
           installBtn.disabled = true;
           box.innerHTML = '<div class="tiny muted mt-8">正在读取加载器版本…</div>';
           try {
-            versions = await loaderVersionsFor(loader, base);
+            const list = await loaderVersionsFor(loader, base);
+            if (seq !== reqSeq) return;
+            versions = Array.isArray(list) ? list : [];
             if (!versions.length) throw new Error(`没有找到适用于 ${base} 的 ${LOADER_LABEL[loader]} 版本`);
             const opts = versions
               .map((x) => `<option value="${PCL.esc(x.version)}">${PCL.esc(x.version)}${x.stable ? '（推荐）' : ''}</option>`)
@@ -202,6 +208,7 @@
               : '安装会新建一个带加载器的版本，原版保留；不会改动原来的版本。';
             installBtn.disabled = false;
           } catch (e) {
+            if (seq !== reqSeq) return;
             box.innerHTML = `<div class="tiny" style="color:var(--danger);line-height:1.7">${PCL.esc(String(e.message || e))}</div>`;
             hint.textContent = '读取版本失败，可以重新选择加载器或稍后再试。';
             installBtn.disabled = true;
@@ -215,6 +222,9 @@
           const loader = loaderSel.value;
           const verSel = PCL.$('#liVer', wrap);
           if (!verSel || !verSel.value) return PCL.toast('请先选择加载器版本', 'error');
+          if (!versions.some((x) => x.version === verSel.value)) {
+            return PCL.toast('加载器版本列表已更新，请重新选择加载器', 'error');
+          }
           installBtn.disabled = true;
           installBtn.textContent = '安装中…';
           try {

@@ -1,8 +1,8 @@
 {
-  "version": "1.5.31",
-  "notes": "配置备份导入与彗星端安装更稳妥：导入备份时忽略本机不存在的当前版本并保留本机选择，非法日志级别/联机端口回退 info / 4445 并立即生效，联机开关或端口变化会重建监听；彗星端安装 IPC 在下载前再次校验当前版本为 Fabric、游戏版本一致且存在对应官方包；未加引号的自定义带空格 Windows/UNC 路径整体替换为 <本地路径>，保留后续说明文字与同一行其他路径。诊断报告 18 项、主进程集成 71 项、界面冒烟 43 步，27 组离线回归、1.21.4 真实网络全量自检、发行完整性校验 14/14 通过。",
-  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.31/StartPro-Launcher-1.5.31.zip",
-  "sha256": "144f697a635ea7881e238859c69bfdf39420ae5e50311e51cd75a84f9f6cf2ec",
-  "size": 105443094,
+  "version": "1.5.32",
+  "notes": "搜索与设置更稳：下载页 Mod / 整合包搜索的旧请求不再覆盖新结果，「加载更多」不会卡在加载中，切换内容源立即作废旧请求；版本设置快速切换加载器时旧列表晚到不会再错拿版本号；清空游戏文件夹不再写入空路径并恢复原目录，主进程忽略空白/非法目录，配置加载自动修复旧版本遗留的空 gameDir。配置持久化 25 项、主进程集成 73 项、界面冒烟 48 步，27 组离线回归、1.21.4 真实网络全量自检、发行完整性校验 14/14 通过。",
+  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.32/StartPro-Launcher-1.5.32.zip",
+  "sha256": "f63ad47c8ee5aeb396d6f20be05b4c1b44bf43b1e59ec599da3e5cb28fb181be",
+  "size": 105446174,
   "publishedAt": "2026-12-22"
 }

@@ -467,19 +467,27 @@ function registerIpc() {
     if (Object.prototype.hasOwnProperty.call(patch, 'logLevel')) {
       patch = { ...patch, logLevel: normalizeLogLevel(patch.logLevel) };
     }
-    const changedKeys = Object.keys(patch);
-    if (typeof patch.gameDir === 'string' && patch.gameDir.trim()) {
-      const prevDir = path.resolve(String(config.get('gameDir') || ''));
-      const abs = path.resolve(patch.gameDir);
-      const folders = Array.isArray(patch.gameFolders) ? patch.gameFolders : config.get('gameFolders') || [];
-      patch = { ...patch, gameDir: abs, gameFolders: [...new Set([abs, ...folders])] };
-      // 手动换到另一个游戏目录时，旧版本的名称在新目录通常无效；未显式指定版本就清空，避免诊断/启动读到悬空版本
-      if (abs !== prevDir && !Object.prototype.hasOwnProperty.call(patch, 'version')) patch.version = '';
+    if (Object.prototype.hasOwnProperty.call(patch, 'gameDir')) {
+      const rawDir = patch.gameDir;
+      // 空字符串/纯空白/非字符串/含 NUL 的目录不能写入配置：此前清空输入框会把 gameDir 写成空串，
+      // 之后版本扫描、文件夹列表和启动都落到相对路径或空目录，启动器看起来像“版本全丢了”。
+      if (typeof rawDir !== 'string' || !rawDir.trim() || rawDir.includes('\0')) {
+        patch = { ...patch };
+        delete patch.gameDir;
+      } else {
+        const prevDir = path.resolve(String(config.get('gameDir') || ''));
+        const abs = path.resolve(rawDir.trim());
+        const folders = Array.isArray(patch.gameFolders) ? patch.gameFolders : config.get('gameFolders') || [];
+        patch = { ...patch, gameDir: abs, gameFolders: [...new Set([abs, ...folders])] };
+        // 手动换到另一个游戏目录时，旧版本的名称在新目录通常无效；未显式指定版本就清空，避免诊断/启动读到悬空版本
+        if (abs !== prevDir && !Object.prototype.hasOwnProperty.call(patch, 'version')) patch.version = '';
+      }
     }
     if (patch && Object.prototype.hasOwnProperty.call(patch, 'lanPort')) {
       const n = Math.round(Number(patch.lanPort));
       patch = { ...patch, lanPort: Number.isInteger(n) && n >= 1 && n <= 65535 ? n : 4445 };
     }
+    const changedKeys = Object.keys(patch);
     config.set(patch);
     if (changedKeys.includes('logLevel') && launcherLog) {
       launcherLog.setLevel(config.get('logLevel'));
@@ -1101,7 +1109,7 @@ function registerIpc() {
     if (!acc || acc.type !== 'msa' || !acc.accessToken) return { ok: false };
     try {
       const res = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.31' },
+        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.32' },
         signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) return { ok: false };

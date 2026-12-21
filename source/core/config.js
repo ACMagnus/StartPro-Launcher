@@ -134,7 +134,17 @@ class Config {
     if (!Array.isArray(out.gameFolders)) out.gameFolders = [];
     if (!Array.isArray(out.starredVersions)) out.starredVersions = [];
     if (!isPlainConfigObject(out.versionSettings)) out.versionSettings = {};
-    if (out.gameDir && !out.gameFolders.includes(out.gameDir)) {
+    const validDir = (v) => typeof v === 'string' && !!v.trim() && !v.includes('\0');
+    // 修复历史版本可能写入的空/非法 gameDir（清空设置页输入框遗留）：优先沿用文件夹列表中的首个有效目录，
+    // 否则回退默认 .minecraft，避免启动后版本列表为空、存档与下载落到相对路径。
+    if (!validDir(out.gameDir)) {
+      const firstValid = out.gameFolders.find(validDir);
+      out.gameDir = firstValid ? firstValid.trim() : DEFAULTS.gameDir;
+    } else {
+      out.gameDir = out.gameDir.trim();
+    }
+    out.gameFolders = [...new Set(out.gameFolders.filter(validDir).map((v) => v.trim()))];
+    if (!out.gameFolders.includes(out.gameDir)) {
       out.gameFolders.unshift(out.gameDir);
     }
     return out;

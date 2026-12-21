@@ -831,7 +831,14 @@
       }
     });
     PCL.$('#setGameDir', root)?.addEventListener('change', async (e) => {
-      await PCL.saveSettings({ gameDir: e.target.value.trim() });
+      const input = e.target;
+      const dir = input.value.trim();
+      if (!dir) {
+        PCL.toast('游戏目录不能为空，已保留原目录', 'error', 3200);
+        input.value = state.settings.gameDir || '';
+        return;
+      }
+      await PCL.saveSettings({ gameDir: dir });
       state.settings = await API.settings.get();
       state.folders = await API.folders.list().catch(() => state.folders || []);
       state.versions = await API.versions.list();
