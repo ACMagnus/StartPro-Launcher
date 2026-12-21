@@ -558,3 +558,33 @@
   - 历史未完成验证项保持不变：NeoForge 1.21.4（21.4.161）实机安装受 JDK 21 默认信任库 PKIX 与 `maven.neoforged.net` 503/超时阻塞，仅离线 mock；Windows 文件替换式自更新未在真实 Windows Electron 实机验证；macOS 自动安装仅路径/命令模拟与离线测试；分段 `.tmp` 跨进程恢复在源文件内容变化时仍依赖最终 SHA-256 兜底重下。
   - GitHub Pages 偶发 503/超时（本轮发布后首次首页探测遇到 503，重试后恢复），raw 回退稳定；属托管/网络侧抖动。
 - 本轮结束：2026-12-21 12:36（自 2026-12-21 12:04:45 起实际迭代约 31–32 分钟，满足不少于 30 分钟约束）。
+
+### 1.5.20：CurseForge 兼容性、账号管理与隐私修复
+
+- 改动：
+  - CurseForge 搜索/安装兼容性：`core/curseforge.js` 的 `pickIndex` 改为只从匹配当前游戏版本的索引里选文件，指定加载器时不再退回其他加载器索引；`latestFile` 去掉“无兼容文件时退回任意旧文件”的降级逻辑，改为严格按文件类型、游戏版本与 Mod 加载器筛选，没有兼容文件时明确报错；`getFileSmart` 对显式 `fileId` 也调用 `assertFileCompatible`，避免搜索结果或手工传入的 fileId 把不兼容 Mod 装进当前版本。资源包等非 Mod 类型不使用加载器过滤，Mod 仍严格按加载器筛选。
+  - CurseForge 搜索分页：`renderer/js/pages/download.js` 为 CurseForge Mod 搜索补齐「加载更多」；Modrinth 与 CurseForge 统一记录 `nextOffset` 并按服务端实际返回条数推进翻页游标，修复去重后 `hits.length` 不增长导致分页卡住的问题；首屏与热门加载也同步写入游标。
+  - 主页账号管理：后端已有 `accounts:remove` 但界面没有入口；`renderer/js/pages/home.js` 在账号下拉框旁新增「管理」按钮，点击打开账号管理弹窗，展示账号类型与服务器并可删除账号；删除当前账号后会重新读取配置并自动切换到剩余第一个账号，列表为空时清空 `account`。`renderer/css/pages.css` 补充布局样式。
+  - 外置账号诊断误报修复：`core/diagnostics.js` 全面检查原先读取不存在的 `acc.authlibServer`，但外置账号实际以 `server` 保存认证服务器地址，导致合法外置账号总被判警告；现改为读取 `server`（兼容旧 `authlibServer`）。
+  - 隐私与配置备份：`main.js` 新增 `publicAccount()` / `publicAccounts()` / `publicSettings()`，`settings:get`、`settings:set`、`accounts:list`、`accounts:addOffline`、`accounts:authlib`、`accounts:msaPoll`、`accounts:remove` 只向渲染层返回 id、名称、类型与服务器等展示字段，不再返回 `accessToken`、`msRefreshToken`，令牌只保留在主进程配置；「当前配置」弹窗也随之不再显示令牌。`core/configbackup.js` 在导出与导入时剔除 `versionSettings` 里每个版本的 `javaPath` 本机路径，并跳过只剩该字段的空条目。
+  - 测试与文档：新增 `scripts/curseforge-test.js`（内存 fetch 桩，不访问网络）8 项；`core` 语法与 UA 版本同步，`scripts/config-test.js` 21→23 项（版本级 `javaPath` 导出/导入剔除），`scripts/diagnostics-test.js` 增加合法与缺地址外置账号诊断断言，`scripts/main-launch-test.js` 29→30 项（设置/账号 IPC 不泄漏令牌），`scripts/ui-smoke.js` 29→31 步（账号管理删除并同步当前账号、CurseForge 加载更多分页）。`package.json` 增加 `test:curseforge`，所有位置版本号升至 1.5.20，README（`source/README.md` 与仓库根 `README.md` 一致）、`运行说明.txt` 同步更新，`StartPro-Web.html` 用 `node scripts/build-web.js` 重建。
+- 验证：
+  - 语法检查：`main.js`、`preload.js`、`core`、`renderer/js`、`scripts` 全部 `node --check` 通过；`git diff --check` 通过。
+  - 离线回归：21 组测试在源码目录与 1.5.20 发行 asar 解包副本（`env -u NODE_PATH -u NODE_OPTIONS` 干净环境）各完整通过一轮：diagnostics（新增外置账号误报与缺地址断言通过）、updater 19、net 41、launch（通过）、config 23、crash 7、installer 13、install 7、saves 6、java 19、accounts 21、version 39、servers 25、packexport 18、content 23、modrinth 3、repair 31、authlib 4、launch-session 24、main-launch 30、curseforge 8。
+  - 界面回归：`ui-smoke.js` 31 步在桌面源码、`StartPro-Web.html` 与发行 asar 解包副本均通过且无 JS 异常（页面状态 select、running=false、versions=5、toasts=0）；账号管理实测删除新增账号后列表移除、当前账号切到剩余账号且弹窗保持打开；CurseForge 分页实测第二页 2 条合并为 4 条、请求参数 `index=2, kind=mod, gameVersion=1.21.4, loader=fabric`，末尾不再显示加载更多。
+  - 发行包与校验：`resources/app.asar` 1,548,124 B、87 条目（31 个 core 模块 + `node_modules/adm-zip@0.5.18` 23 条目），SHA-256 `1dec4ac536af4b432ad74cce8810e12b21d14eaedffaa49bcaff35759b490cb8`；`StartPro-Web.html` 606,470 B、SHA-256 `946e1a6ad32ec1bc862da4b1c706ccb46d7ffd7a2d8da28384d2965ce5cea71e`；README.md 33,883 B、SHA-256 `7d45e25ca56484ecd2abc33922e954504a04d30b8b8edb17c97ba2d9a09b488e`；运行说明.txt 4,908 B、SHA-256 `0db1d3fcb79dd0e181a503a047877c1a07d810965fa2f068b0a6af0819abaf91`。`verify-release.js` 14/14 在发行目录与完整包解压副本各通过一次；完整包/源码包 `unzip -t` 无错误；源码包 960,665 B、97 个文件、不含 `node_modules`，解压后版本 1.5.20，复跑 main-launch / curseforge / config / diagnostics / version / net 全部通过。
+  - 真实网络自检（源码目录，全新目录 `/tmp/spl1520-selftest`）：1.21.4 `--full` 20.5 s 通过；客户端 jar 27.0 MB 且 SHA-1 与官方清单一致、依赖库 70/70、资源 4041/4041、classpath 71 项缺失 0、Java 21 选择、Fabric 0.20.1 安装、Modrinth 搜索（39 条，首条 Sodium）与启动链路全部通过。
+  - 真实 CurseForge 验证：真实镜像搜索 sodium（1.21.4 Fabric）、jei（1.21.4 Forge）、sodium（1.20.1 Fabric）三组各 6 条结果，命中 `fileId` 均为 6/6；真实安装 Sodium 1.21.4 Fabric 文件 `sodium-fabric-0.6.13+mc1.21.4.jar`（1,306,799 B、928 个 ZIP 条目、2,775 ms）落到版本隔离目录成功。
+  - 更新链路实测：1.5.20 源码 `check` 4,668 ms 读到 1.5.20（`size=105,384,184`、`hasUpdate=false`）；1.5.19 发行 asar 解包副本 `check` 698 ms 识别 1.5.20（`hasUpdate=true`），`stageUpdate` 5,780 ms（累计 6,478 ms），暂存 `resources/app.asar`、`StartPro-Web.html`、`README.md`、`运行说明.txt` 与 1.5.20 发行目录逐字节一致。
+  - 线上核对：Release `v1.5.20` 非 draft / 非 prerelease（published_at `2026-12-21T05:17:31Z`，本地 13:17:31），tag 指向功能 commit `2b60c42f46bfb16dbfbfda9809b6338750edb84a`，三个附件均 `uploaded`，GitHub 服务端 SHA-256 digest 与本地一致（完整包 `f24e2f...`、源码包 `d35826...`、校验文件 `67ed25...`）；Pages 构建状态 `built`（commit `c29c12e6068cdc254cbfb7d9e0d75219da1ba152`）；线上 `update.json` 与 raw 清单均返回 1.5.20 / 105,384,184 / `f24e2f...`，`SHA256SUMS.txt`、首页与仓库逐字节一致，Release 附件范围请求返回 206 且 16 B。
+  - 发布后线上巡检：13:19:14–13:33:15 共 14 轮：首页 11/14 次 200（3 次 503）；`update.json` 9/14 次 200（4 次 超时/连接异常、1 次 503）；`SHA256SUMS.txt` 12/14 次 200（2 次 超时/连接异常）；raw 清单 14/14 次 200；Release 附件范围请求 13/14 次 206（1 次 302 跳转后连接异常）；13:34:03–13:34:12 带重试最终复核：首页、`update.json`、`SHA256SUMS.txt`、raw 清单与 Release 附件范围请求均首次通过（200 / 206），前四项与仓库逐字节一致，Pages 构建 `built`（commit `c29c12e`），工作区干净且 `main` 与 `origin/main` 同步
+- 发布：是。功能 commit `2b60c42`、下载站同步 commit `c29c12e` 已推送 `origin/main`，tag `v1.5.20` 指向 `2b60c42`；Release `v1.5.20`：https://github.com/ACMagnus/StartPro-Launcher/releases/tag/v1.5.20
+  - `StartPro-Launcher-1.5.20.zip`（105,384,184 B）SHA-256：f24e2f22377e1c02a74667f6b63e1ed3d48b2a610c498d7e82bc16f88c6358c3
+  - `StartPro-Launcher-1.5.20-source.zip`（960,665 B）SHA-256：d35826f704ee28db661e55eaf79d6704052d4835b51991894bbc0db8b07d3614
+  - `StartPro-Launcher-1.5.20-SHA256SUMS.txt`（197 B）SHA-256：67ed258186ac7268860eeb44c597e225652a16be1da390f5f750223561525207
+- 遗留/下轮优先：
+  - CurseForge 文件兼容性依赖 `latestFilesIndexes` 与 `gameVersions` 的加载器标签；个别旧项目若未标注 Fabric/Forge，会被严格筛选判为不兼容并提示，而不是冒险下载，后续可按真实反馈补充例外。
+  - ZIP64、分卷、中央目录与 EOCD 之间带额外记录的特殊 ZIP 仍保守判无效并回退底座 jar，后续遇到特殊独立修改 jar 再扩展。
+  - 历史未完成验证项保持不变：NeoForge 1.21.4（21.4.161）实机安装受 JDK 21 默认信任库 PKIX 与 `maven.neoforged.net` 503/超时阻塞，仅离线 mock；Windows 文件替换式自更新未在真实 Windows Electron 实机验证；macOS 自动安装仅路径/命令模拟与离线测试；分段 `.tmp` 跨进程恢复在源文件内容变化时仍依赖最终 SHA-256 兜底重下。
+  - GitHub Pages 偶发 503/超时，raw 回退稳定；属托管/网络侧抖动。
+- 本轮结束：2026-12-21 13:34（自 2026-12-21 13:02:23 起实际迭代约 32 分钟，满足不少于 30 分钟约束）。
