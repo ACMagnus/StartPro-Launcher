@@ -49,6 +49,18 @@
 }
 .dg-fix:hover { background: #e8f4ff; border-color: #a9cdf0; }
 .dg-report-note { font-size: 10.5px; color: #8397ab; line-height: 1.65; padding: 1px 2px; }
+.dg-preview-shell { display: flex; flex-direction: column; gap: 8px; }
+.dg-preview-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; font-size: 11px; color: #6f879e; }
+.dg-preview-meta b { color: #24537d; font-size: 12px; }
+.dg-preview-scope { margin-left: auto; color: #8ea2b6; }
+.dg-preview-note { font-size: 11px; line-height: 1.7; color: #6f879e; padding: 8px 10px; border: 1px solid #f0dfba; border-radius: 6px; background: #fffaf0; }
+.dg-preview-text {
+  margin: 0; padding: 10px 12px; max-height: 380px; overflow: auto; user-select: text;
+  border: 1px solid var(--line); border-radius: 6px; background: #f6f9fc;
+  font: 11px/1.65 'Cascadia Mono', Consolas, monospace; color: #33485c;
+  white-space: pre-wrap; word-break: break-all;
+}
+.dg-preview-status { font-size: 10.5px; color: #7b93aa; line-height: 1.6; min-height: 17px; word-break: break-all; }
 .dg-footer { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .dg-footer .dg-time { font-size: 10px; color: #9aabbd; margin-right: auto; }
 .dg-footer .btn { white-space: nowrap; }

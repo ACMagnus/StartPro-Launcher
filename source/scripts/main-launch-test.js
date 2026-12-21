@@ -655,7 +655,7 @@ async function main() {
     checks: [
       {
         group: 'runtime', id: 'runtime', title: '运行环境', status: 'pass',
-        detail: `StartPro 1.5.26 · 配置目录 ${paths.userData} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
+        detail: `StartPro 1.5.27 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
       },
       {
         group: 'java', id: 'match', title: 'Java 版本匹配', status: 'warn', detail: '当前版本需要 Java 21',
@@ -670,7 +670,7 @@ async function main() {
     'diagnostics:copyReport 重算评分并把脱敏诊断与全部启动器日志写入剪贴板',
     diagCopy && diagCopy.ok === true && diagCopy.score === 92 && diagCopy.lines >= 3 && diagCopy.selectedFile === 'all'
       && diagCopy.scopeLabel === '全部日志（含轮转历史）' && diagCopy.bytes === Buffer.byteLength(diagClip, 'utf8')
-      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.26')
+      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.27')
       && diagClip.includes('综合评分: 92 / 100（通过 1 · 警告 1 · 失败 0 · 提示 0）')
       && diagClip.includes('检查结论: 发现 1 个建议优化项')
       && diagClip.includes('日志范围: 全部日志（含轮转历史）') && diagClip.includes('附带日志行数: ')
@@ -678,7 +678,28 @@ async function main() {
       && diagClip.includes('历史轮转告警') && diagClip.includes('最旧轮转') && diagClip.includes('[app] 启动器已启动')
       && diagClip.includes('accessToken=***') && !diagClip.includes('SECRET_DIAG_COPY_1526')
       && diagClip.includes('<用户目录>/spl-diag') && !diagClip.includes(`${os.homedir()}/spl-diag`)
+      && diagClip.includes('<游戏目录>') && !diagClip.includes(`游戏目录 ${gameDir}`)
+      && diagClip.includes('配置目录 <配置目录>') && !diagClip.includes(`配置目录 ${paths.userData}`)
       && fs.readFileSync(logFile, 'utf8').includes('[diagnostics] 复制诊断与日志报告')
+  );
+  scenario.clipboardText = 'UNCHANGED_BY_PREVIEW';
+  const diagPreview = await call('diagnostics:previewReport', {
+    result: fakeDiagResult, file: 'all', level: 'all', query: '', logs: [],
+  });
+  ok(
+    'diagnostics:previewReport 生成只读预览文本与规整结果，不修改剪贴板并写审计日志',
+    diagPreview && diagPreview.ok === true && typeof diagPreview.text === 'string'
+      && diagPreview.text.startsWith('StartPro Launcher 诊断与日志报告\n')
+      && diagPreview.text.includes('综合评分: 92 / 100（通过 1 · 警告 1 · 失败 0 · 提示 0）')
+      && diagPreview.text.includes('历史轮转告警') && diagPreview.text.includes('<游戏目录>')
+      && diagPreview.text.includes('配置目录 <配置目录>') && diagPreview.text.includes('<用户目录>/spl-diag')
+      && !diagPreview.text.includes('SECRET_DIAG_COPY_1526') && !diagPreview.text.includes(`${gameDir}`)
+      && diagPreview.chars === diagPreview.text.length && diagPreview.bytes === Buffer.byteLength(diagPreview.text, 'utf8')
+      && diagPreview.score === 92 && diagPreview.lines >= 3 && diagPreview.selectedFile === 'all'
+      && diagPreview.scopeLabel === '全部日志（含轮转历史）'
+      && diagPreview.result && diagPreview.result.score === 92 && diagPreview.result.checks.length === 2
+      && scenario.clipboardText === 'UNCHANGED_BY_PREVIEW'
+      && fs.readFileSync(logFile, 'utf8').includes('[diagnostics] 预览诊断与日志报告')
   );
   scenario.saveDialogPath = path.join(tmp, 'diag-report-export.txt');
   const diagExport = await call('diagnostics:exportReport', {
@@ -722,6 +743,21 @@ async function main() {
         && diagAutoText.includes('[失败] 最近日志') && diagAutoText.includes('OutOfMemoryError: Java heap space')
         && diagAutoText.includes('日志范围: 全部日志（含轮转历史）') && diagAutoText.includes('---- 启动器日志（已脱敏） ----')
         && /综合评分: \d+ \/ 100/.test(diagAutoText)
+    );
+    scenario.clipboardText = 'AUTO_PREVIEW_UNCHANGED';
+    const pingsBeforePreview = diagPingCalls;
+    const diagPreviewAuto = await call('diagnostics:previewReport', {
+      result: { checks: [] }, file: 'all', level: 'all', query: '', logs: ['OutOfMemoryError: Java heap space'],
+    });
+    ok(
+      'diagnostics:previewReport 在缺少有效检查结果时自动重新执行全面检查，返回只读预览且不改剪贴板',
+      diagPreviewAuto && diagPreviewAuto.ok === true && diagPingCalls === pingsBeforePreview + 3
+        && diagPreviewAuto.result && diagPreviewAuto.result.score === diagPreviewAuto.score
+        && diagPreviewAuto.result.checks.length > 0 && diagPreviewAuto.text.includes('[失败] 最近日志')
+        && diagPreviewAuto.text.includes('OutOfMemoryError: Java heap space')
+        && diagPreviewAuto.text.includes('日志范围: 全部日志（含轮转历史）')
+        && diagPreviewAuto.chars === diagPreviewAuto.text.length && diagPreviewAuto.lines >= 1
+        && scenario.clipboardText === 'AUTO_PREVIEW_UNCHANGED'
     );
   } finally {
     global.fetch = origFetch;

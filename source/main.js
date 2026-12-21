@@ -679,6 +679,10 @@ function registerIpc() {
       generatedAt: new Date().toISOString(),
       logLevel: launcherLog ? launcherLog.level : normalizeLogLevel(config.get('logLevel')),
       homeDir: os.homedir ? os.homedir() : '',
+      localPaths: [
+        { path: config.get('gameDir') || '', label: '<游戏目录>' },
+        { path: config.root, label: '<配置目录>' },
+      ],
     });
     return { text, result, level, query, logs, selectedFile, includedLines };
   };
@@ -703,6 +707,48 @@ function registerIpc() {
       score: payload.result.score,
       selectedFile: payload.selectedFile,
       scopeLabel: describeLogFile(payload.selectedFile),
+    };
+  });
+  handle('diagnostics:copyReport', async (e, opts = {}) => {
+    const payload = await buildDiagnosticsReportPayload(opts);
+    const bytes = Buffer.byteLength(payload.text, 'utf8');
+    if (bytes > 2 * 1024 * 1024) throw new Error('诊断报告过大，请改用导出');
+    clipboard.writeText(payload.text);
+    logInfo('diagnostics', '复制诊断与日志报告', {
+      score: payload.result.score,
+      lines: payload.includedLines,
+      scope: payload.selectedFile,
+      version: payload.result.version,
+    });
+    return {
+      ok: true,
+      chars: payload.text.length,
+      bytes,
+      lines: payload.includedLines,
+      score: payload.result.score,
+      selectedFile: payload.selectedFile,
+      scopeLabel: describeLogFile(payload.selectedFile),
+    };
+  });
+  handle('diagnostics:previewReport', async (e, opts = {}) => {
+    const payload = await buildDiagnosticsReportPayload(opts);
+    const bytes = Buffer.byteLength(payload.text, 'utf8');
+    logInfo('diagnostics', '预览诊断与日志报告', {
+      score: payload.result.score,
+      lines: payload.includedLines,
+      scope: payload.selectedFile,
+      version: payload.result.version,
+    });
+    return {
+      ok: true,
+      text: payload.text,
+      chars: payload.text.length,
+      bytes,
+      lines: payload.includedLines,
+      score: payload.result.score,
+      selectedFile: payload.selectedFile,
+      scopeLabel: describeLogFile(payload.selectedFile),
+      result: payload.result,
     };
   });
   handle('diagnostics:exportReport', async (e, opts = {}) => {
@@ -980,7 +1026,7 @@ function registerIpc() {
     if (!acc || acc.type !== 'msa' || !acc.accessToken) return { ok: false };
     try {
       const res = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.26' },
+        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.27' },
         signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) return { ok: false };

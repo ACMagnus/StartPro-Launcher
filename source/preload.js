@@ -48,6 +48,7 @@ contextBridge.exposeInMainWorld('pcl', {
   diagnostics: {
     run: (logs) => invoke('diagnostics:run', logs),
     copyReport: (opts) => invoke('diagnostics:copyReport', opts || {}),
+    previewReport: (opts) => invoke('diagnostics:previewReport', opts || {}),
     exportReport: (opts) => invoke('diagnostics:exportReport', opts || {}),
   },
   mirror: { test: () => invoke('mirror:test') },

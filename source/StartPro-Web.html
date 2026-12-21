@@ -844,6 +844,7 @@ body::before {
   border-top: 1px solid var(--line);
   display: flex;
   justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 10px;
   background: #fbfdff;
 }
@@ -3248,6 +3249,18 @@ body[data-page="version"] .view { padding: 0; display: flex; }
 }
 .dg-fix:hover { background: #e8f4ff; border-color: #a9cdf0; }
 .dg-report-note { font-size: 10.5px; color: #8397ab; line-height: 1.65; padding: 1px 2px; }
+.dg-preview-shell { display: flex; flex-direction: column; gap: 8px; }
+.dg-preview-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; font-size: 11px; color: #6f879e; }
+.dg-preview-meta b { color: #24537d; font-size: 12px; }
+.dg-preview-scope { margin-left: auto; color: #8ea2b6; }
+.dg-preview-note { font-size: 11px; line-height: 1.7; color: #6f879e; padding: 8px 10px; border: 1px solid #f0dfba; border-radius: 6px; background: #fffaf0; }
+.dg-preview-text {
+  margin: 0; padding: 10px 12px; max-height: 380px; overflow: auto; user-select: text;
+  border: 1px solid var(--line); border-radius: 6px; background: #f6f9fc;
+  font: 11px/1.65 'Cascadia Mono', Consolas, monospace; color: #33485c;
+  white-space: pre-wrap; word-break: break-all;
+}
+.dg-preview-status { font-size: 10.5px; color: #7b93aa; line-height: 1.6; min-height: 17px; word-break: break-all; }
 .dg-footer { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .dg-footer .dg-time { font-size: 10px; color: #9aabbd; margin-right: auto; }
 .dg-footer .btn { white-space: nowrap; }
@@ -3273,7 +3286,7 @@ body:has(.launch-power) .web-note{display:none}
       <div class="brand">
         <span class="brand-mark">SPL</span>
         <span class="brand-logo">StartPro</span>
-        <span class="brand-ver" id="brandVer">1.5.26</span><span class="web-tag">WEB</span>
+        <span class="brand-ver" id="brandVer">1.5.27</span><span class="web-tag">WEB</span>
       </div>
       <div class="vdtb" id="vdBar" hidden>
         <button class="vd-back" id="vdBack" title="返回">
@@ -3559,7 +3572,7 @@ window.Icons = (() => {
   }
 
   const MOCK_LAUNCHER_LOGS = [
-    '2026-12-21T07:30:00.000Z [INFO] [app] 启动器已启动 | {"version":"1.5.26","platform":"linux","logLevel":"info"}',
+    '2026-12-21T07:30:00.000Z [INFO] [app] 启动器已启动 | {"version":"1.5.27","platform":"linux","logLevel":"info"}',
     '2026-12-21T07:30:00.120Z [INFO] [window] 创建主窗口 | {"width":1024,"height":640}',
     '2026-12-21T07:30:01.200Z [INFO] [settings] 保存设置 | {"keys":["logLevel"],"logLevel":"debug"}',
     '2026-12-21T07:30:01.250Z [INFO] [settings] 日志级别已切换 | {"level":"debug","file":"浏览器预览不写入本地日志"}',
@@ -3569,7 +3582,7 @@ window.Icons = (() => {
     '2026-12-21T07:30:15.000Z [INFO] [settings] 保存设置 | {"keys":["aiApiKey"],"aiApiKey":"***"}',
   ];
   const MOCK_LAUNCHER_HISTORY = [
-    '2026-12-21T07:20:00.000Z [INFO] [app] 历史轮转日志：启动器上次运行记录 | {"version":"1.5.26","note":"rotated"}',
+    '2026-12-21T07:20:00.000Z [INFO] [app] 历史轮转日志：启动器上次运行记录 | {"version":"1.5.27","note":"rotated"}',
     '2026-12-21T07:20:02.000Z [INFO] [update] 更新检查完成 | {"hasUpdate":false}',
   ];
   const mockLogSummary = (lines) => {
@@ -3631,7 +3644,7 @@ window.Icons = (() => {
     const conclusion = counts.fail ? `发现 ${counts.fail} 个必须处理的问题` : counts.warn ? `发现 ${counts.warn} 个建议优化项` : '全部通过，可以放心启动';
     const text = [
       'StartPro Launcher 诊断与日志报告',
-      '启动器版本: 1.5.26',
+      '启动器版本: 1.5.27',
       '运行平台: 浏览器预览 · 网页版',
       `生成时间: ${new Date().toLocaleString('zh-CN', { hour12: false })}`,
       `诊断时间: ${new Date(result.generatedAt || Date.now()).toLocaleString('zh-CN', { hour12: false })}`,
@@ -3784,6 +3797,10 @@ window.Icons = (() => {
     },
     diagnostics: {
       run: async (logs) => buildMockDiagnostics(logs),
+      previewReport: async (opts = {}) => {
+        const r = buildMockDiagnosticsReport(opts);
+        return { ok: true, text: r.text, chars: r.text.length, bytes: r.text.length, lines: r.lines, score: r.result.score, selectedFile: r.selectedFile, scopeLabel: r.selectedFile === 'all' ? '全部日志（含轮转历史）' : `单文件 ${r.selectedFile}`, result: r.result };
+      },
       copyReport: async (opts = {}) => {
         const r = buildMockDiagnosticsReport(opts);
         try { if (navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(r.text); } catch (e) {}
@@ -9893,11 +9910,12 @@ window.Icons = (() => {
             <div class="card-title">问题反馈 <span class="sub" style="margin-left:7px">自动附带脱敏诊断与日志</span></div>
             <div class="fb-intro">遇到启动失败、界面异常或有改进建议？复制或导出反馈信息后，到 GitHub Issues 描述问题并粘贴/附上报告，能更快定位原因。</div>
             <div class="fb-actions">
-              <button class="btn primary" data-fb-act="copy">${Icons.copy}复制反馈信息</button>
-              <button class="btn" data-fb-act="export">${Icons.doc}导出反馈报告…</button>
-              <button class="btn" data-fb-act="issues">${Icons.link}打开 GitHub Issues</button>
+              <button class="btn" data-fb-act="preview">${Icons.doc}<span class="fb-btn-text">预览报告…</span></button>
+              <button class="btn primary" data-fb-act="copy">${Icons.copy}<span class="fb-btn-text">复制反馈信息</span></button>
+              <button class="btn" data-fb-act="export">${Icons.doc}<span class="fb-btn-text">导出反馈报告…</span></button>
+              <button class="btn" data-fb-act="issues">${Icons.link}<span class="fb-btn-text">打开 GitHub Issues</span></button>
             </div>
-            <div class="fb-note" id="fbNote">报告会自动运行全面检查并附带最多 5000 行启动器日志（含轮转历史），令牌、API Key、密码、Cookie 与本机用户目录会自动脱敏；提交前请再确认不含其他敏感信息。</div>
+            <div class="fb-note" id="fbNote">报告会自动运行全面检查并附带最多 5000 行启动器日志（含轮转历史），令牌、API Key、密码、Cookie 与本机用户目录、游戏目录、配置目录会自动脱敏；不确定内容时建议先点“预览报告…”确认，再复制或导出。</div>
           </div>
           <div class="card more-card mt-10">
             <div class="card-title">先自查</div>
@@ -11166,22 +11184,37 @@ window.Icons = (() => {
       showLauncherLog();
       return;
     }
-    if (act !== 'copy' && act !== 'export') return;
-    const method = act === 'copy' ? 'copyReport' : 'exportReport';
+    if (act !== 'copy' && act !== 'export' && act !== 'preview') return;
+    const method = act === 'copy' ? 'copyReport' : act === 'export' ? 'exportReport' : 'previewReport';
     if (!API.diagnostics || typeof API.diagnostics[method] !== 'function') {
       PCL.toast('当前版本不支持生成反馈报告', 'error', 3600);
       return;
     }
     const note = document.querySelector('#fbNote');
     const prevNote = note ? note.textContent : '';
-    const buttons = [...document.querySelectorAll('[data-fb-act="copy"],[data-fb-act="export"]')];
-    const original = btn ? btn.textContent : '';
+    const buttons = [...document.querySelectorAll('[data-fb-act="copy"],[data-fb-act="export"],[data-fb-act="preview"]')];
+    // 只改文字节点，完成后能保留按钮图标，不会把 SVG 替换成纯文本
+    const labelEl = btn ? btn.querySelector('.fb-btn-text') : null;
+    const original = labelEl ? labelEl.textContent : (btn ? btn.textContent : '');
     buttons.forEach((b) => { b.disabled = true; });
-    if (btn) btn.textContent = act === 'copy' ? '正在检查并复制…' : '正在检查并导出…';
+    const setLabel = (text) => {
+      if (labelEl) labelEl.textContent = text;
+      else if (btn) btn.textContent = text;
+    };
+    if (btn) setLabel(act === 'copy' ? '正在检查并复制…' : act === 'export' ? '正在检查并导出…' : '正在检查并预览…');
     if (note) note.textContent = '正在运行全面检查并整理诊断与脱敏日志，请稍候…';
     try {
       // 不传 result：由主进程重新运行全面检查，保证反馈报告反映当前真实环境
       const opts = { file: 'all', level: 'all', query: '', logs: PCL.state.logs || [] };
+      if (act === 'preview') {
+        if (!PCL.diagnostics || typeof PCL.diagnostics.previewReport !== 'function') {
+          throw new Error('当前版本不支持预览反馈报告');
+        }
+        const p = await PCL.diagnostics.previewReport(opts);
+        const plines = Number.isFinite(Number(p && p.lines)) ? Number(p.lines) : 0;
+        if (note && note.isConnected) note.textContent = `已生成报告预览（综合评分 ${(p && p.score != null) ? p.score : '-'}，附带 ${plines} 行日志）。请在预览窗口确认内容后再复制或导出。`;
+        return;
+      }
       if (act === 'copy') {
         const r = await API.diagnostics.copyReport(opts);
         if (!r || r.ok === false) throw new Error((r && r.error) || '复制失败');
@@ -11204,7 +11237,7 @@ window.Icons = (() => {
       if (note && note.isConnected) note.textContent = prevNote;
     } finally {
       buttons.forEach((b) => { b.disabled = false; });
-      if (btn && btn.isConnected) btn.textContent = original;
+      if (btn && btn.isConnected) setLabel(original);
     }
   }
 
@@ -11296,10 +11329,11 @@ window.Icons = (() => {
 
   function syncReportButtons(wrap) {
     if (!wrap || !wrap.querySelector) return;
+    const previewBtn = wrap.querySelector('#dgPreview');
     const copyBtn = wrap.querySelector('#dgCopy');
     const exportBtn = wrap.querySelector('#dgExport');
     const disabled = reportBusy || !lastResult;
-    for (const btn of [copyBtn, exportBtn]) {
+    for (const btn of [previewBtn, copyBtn, exportBtn]) {
       if (!btn) continue;
       btn.disabled = disabled;
       btn.title = reportBusy ? '正在生成报告…' : (lastResult ? '自动附带已脱敏的启动器日志' : '检查完成后可用');
@@ -11425,6 +11459,120 @@ window.Icons = (() => {
     }
   }
 
+  /** 只读预览即将复制/导出的完整报告；预览窗口内可确认后直接复制或导出 */
+  function showPreview(payload, baseOpts = {}) {
+    const base = {
+      file: baseOpts.file || 'all',
+      level: baseOpts.level || 'all',
+      query: baseOpts.query || '',
+      logs: Array.isArray(baseOpts.logs) ? baseOpts.logs : (PCL.state.logs || []),
+    };
+    if (payload && payload.result) base.result = payload.result;
+    const chars = Number.isFinite(Number(payload && payload.chars))
+      ? Number(payload.chars)
+      : String((payload && payload.text) || '').length;
+    const lines = Number.isFinite(Number(payload && payload.lines)) ? Number(payload.lines) : 0;
+    const score = payload && payload.score != null ? payload.score : '-';
+    return PCL.modal({
+      title: '诊断与日志报告预览',
+      width: 760,
+      body: `<div class="dg-preview-shell">
+        <div class="dg-preview-meta">
+          <span>综合评分 <b>${esc(score)}</b></span>
+          <span>附带日志 <b>${lines}</b> 行</span>
+          <span><b>${chars}</b> 字符</span>
+          <span class="dg-preview-scope">${esc((payload && payload.scopeLabel) || '')}</span>
+        </div>
+        <div class="dg-preview-note">下面就是即将复制/导出的完整报告（检查结果 + 脱敏日志）。请先确认没有不希望公开的信息，再复制或导出。</div>
+        <pre class="dg-preview-text" id="dgPreviewText" tabindex="0">${esc((payload && payload.text) || '')}</pre>
+        <div class="dg-preview-status" id="dgPvStatus">预览为只读文本，关闭本窗口不会发送任何内容。</div>
+      </div>`,
+      footer: `<button class="btn" id="dgPvCopy">复制到剪贴板</button><button class="btn" id="dgPvExport">导出文件…</button><button class="btn primary" data-close>关闭</button>`,
+      onMount: (wrap) => {
+        let busy = false;
+        const copyBtn = wrap.querySelector('#dgPvCopy');
+        const exportBtn = wrap.querySelector('#dgPvExport');
+        const status = wrap.querySelector('#dgPvStatus');
+        const setBusy = (on, text) => {
+          busy = on;
+          for (const b of [copyBtn, exportBtn]) if (b) b.disabled = on;
+          if (status && text) status.textContent = text;
+        };
+        wrap.addEventListener('click', async (e) => {
+          const kind = e.target.closest('#dgPvCopy') ? 'copy' : e.target.closest('#dgPvExport') ? 'export' : null;
+          if (!kind || busy) return;
+          const method = kind === 'copy' ? 'copyReport' : 'exportReport';
+          if (!API.diagnostics || typeof API.diagnostics[method] !== 'function') {
+            PCL.toast('当前版本不支持生成诊断报告', 'error', 3600);
+            return;
+          }
+          setBusy(true, kind === 'copy' ? '正在复制到剪贴板…' : '请选择导出位置…');
+          try {
+            if (kind === 'copy') {
+              const r = await API.diagnostics.copyReport(base);
+              if (!r || r.ok === false) throw new Error((r && r.error) || '复制失败');
+              const n = Number.isFinite(Number(r.lines)) ? Number(r.lines) : lines;
+              PCL.toast(`已复制诊断与脱敏日志（${n} 行）到剪贴板`, 'success', 4200);
+              setBusy(false, `已复制 ${n} 行到剪贴板，可直接粘贴到反馈 Issue。`);
+            } else {
+              const r = await API.diagnostics.exportReport(base);
+              if (r && r.canceled) {
+                setBusy(false, '已取消导出，报告预览仍保留。');
+                return;
+              }
+              if (!r || r.ok === false) throw new Error((r && r.error) || '导出失败');
+              const n = Number.isFinite(Number(r.lines)) ? Number(r.lines) : lines;
+              PCL.toast(`已导出诊断与脱敏日志（${n} 行）：${r.path || ''}`, 'success', 4600);
+              setBusy(false, `已导出到：${r.path || ''}`);
+            }
+          } catch (err) {
+            const msg = errText(err, kind === 'copy' ? '复制诊断报告失败' : '导出诊断报告失败');
+            PCL.toast(msg, 'error', 4800);
+            setBusy(false, '操作失败：' + msg);
+          }
+        });
+      },
+    });
+  }
+
+  /** 生成预览数据并打开只读预览窗口；反馈页调用时不传 result，由主进程重新检查 */
+  async function previewReport(opts = {}) {
+    if (!API.diagnostics || typeof API.diagnostics.previewReport !== 'function') {
+      throw new Error('当前版本不支持预览诊断报告');
+    }
+    const baseOpts = opts && typeof opts === 'object' ? opts : {};
+    const payload = await API.diagnostics.previewReport({
+      ...baseOpts,
+      file: baseOpts.file || 'all',
+      level: baseOpts.level || 'all',
+      query: baseOpts.query || '',
+      logs: Array.isArray(baseOpts.logs) ? baseOpts.logs : (PCL.state.logs || []),
+    });
+    if (!payload || payload.ok === false) throw new Error((payload && payload.error) || '生成报告预览失败');
+    showPreview(payload, baseOpts);
+    return payload;
+  }
+
+  async function previewAction(wrap) {
+    if (!lastResult || reportBusy) return;
+    reportBusy = true;
+    syncReportButtons(wrap);
+    try {
+      await previewReport({
+        result: lastResult,
+        file: 'all',
+        level: 'all',
+        query: '',
+        logs: PCL.state.logs || [],
+      });
+    } catch (e) {
+      PCL.toast(errText(e, '生成报告预览失败'), 'error', 4800);
+    } finally {
+      reportBusy = false;
+      syncReportButtons(wrap);
+    }
+  }
+
   async function applyFix(fix, wrap) {
     if (!fix) return;
     if (fix.act === 'mirror') {
@@ -11472,9 +11620,10 @@ window.Icons = (() => {
       body: `<div class="dg-shell">
         <div id="dgHero"></div>
         <div class="dg-body" id="dgBody"></div>
-        <div class="dg-report-note">反馈问题时可直接复制或导出本页结果：会自动附带最近 5000 行脱敏启动器日志（含轮转历史），令牌、API Key、密码等不会出现在报告中。</div>
+        <div class="dg-report-note">反馈问题时可直接复制或导出本页结果：会自动附带最近 5000 行脱敏启动器日志（含轮转历史），令牌、API Key、密码等不会出现在报告中。不确定是否包含敏感信息时，可先“预览报告…”确认内容。</div>
         <div class="dg-footer">
           <span class="dg-time" id="dgTime">准备中</span>
+          <button class="btn" id="dgPreview" disabled>预览报告…</button>
           <button class="btn" id="dgCopy" disabled>复制反馈信息</button>
           <button class="btn" id="dgExport" disabled>导出报告…</button>
           <button class="btn" data-dg-recheck>重新检查</button>
@@ -11485,6 +11634,8 @@ window.Icons = (() => {
         wrapRef = wrap;
         closeModal = close;
         wrap.addEventListener('click', (e) => {
+          const previewBtn = e.target.closest('#dgPreview');
+          if (previewBtn) { previewAction(wrap); return; }
           const copyBtn = e.target.closest('#dgCopy');
           if (copyBtn) { reportAction('copy', wrap); return; }
           const exportBtn = e.target.closest('#dgExport');
@@ -11502,7 +11653,7 @@ window.Icons = (() => {
     return { modal, wrap: wrapRef };
   }
 
-  PCL.diagnostics = { open, run: () => run(document.querySelector('.dg-shell') || document) };
+  PCL.diagnostics = { open, run: () => run(document.querySelector('.dg-shell') || document), previewReport, showPreview };
 })();
 /* ============================================================
    SPL 小助手：本地离线知识库 + 启动器上下文

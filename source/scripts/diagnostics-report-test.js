@@ -7,6 +7,7 @@ const assert = require('assert');
 const {
   normalizeDiagnosticsResult,
   redactHomePaths,
+  redactLocalPaths,
   buildDiagnosticsReport,
 } = require('../core/diagnostics-report');
 
@@ -23,7 +24,7 @@ const RAW = {
   version: '1.21.4\n伪造行',
   generatedAt: '2026-12-21T10:00:00.000Z',
   checks: [
-    { group: 'runtime', id: 'runtime', title: '运行环境', status: 'pass', detail: 'StartPro 1.5.26 · linux x64' },
+    { group: 'runtime', id: 'runtime', title: '运行环境', status: 'pass', detail: 'StartPro 1.5.27 · linux x64' },
     {
       group: 'files', id: 'gameDir', title: '游戏目录', status: 'warn',
       detail: '目录 /home/tester/.minecraft 无法写入\nBearer SECRET_BEARER_1526 apiKey=SECRET_KEY_1526',
@@ -34,7 +35,7 @@ const RAW = {
   ],
 };
 const LOGS = [
-  '2026-12-21T08:00:00.000Z [INFO] [app] 启动器已启动 | {"dir":"/home/tester/.minecraft","version":"1.5.26"}',
+  '2026-12-21T08:00:00.000Z [INFO] [app] 启动器已启动 | {"dir":"/home/tester/.minecraft","version":"1.5.27"}',
   '2026-12-21T08:00:01.000Z [INFO] [auth] login accessToken=SECRET_ACCESS_1526 Bearer SECRET_LOG_BEARER_1526',
   '2026-12-21T08:00:02.000Z [INFO] [launch] ERROR: 启动失败 api_key=SECRET_LOG_KEY_1526 password=SECRET_LOG_PASS_1526',
   '2026-12-21T08:00:03.000Z [INFO] [net] payload {"apiKey":"SECRET_LOG_JSON_1526","safe":"visible"}',
@@ -66,7 +67,7 @@ ok(
 );
 
 const report = buildDiagnosticsReport({
-  appVersion: '1.5.26',
+  appVersion: '1.5.27',
   platform: 'linux x64 · Electron 33.0.0',
   generatedAt: '2026-12-21T10:05:00.000Z',
   logLevel: 'debug',
@@ -81,7 +82,7 @@ const lines = report.split('\n');
 ok(
   '合并报告头部包含版本、平台、时间、版本、重算评分、结论、日志范围与附带行数',
   report.startsWith('StartPro Launcher 诊断与日志报告\n')
-    && report.includes('启动器版本: 1.5.26') && report.includes('运行平台: linux x64 · Electron 33.0.0')
+    && report.includes('启动器版本: 1.5.27') && report.includes('运行平台: linux x64 · Electron 33.0.0')
     && report.includes('诊断时间: ') && report.includes('游戏版本: 1.21.4 伪造行')
     && report.includes('综合评分: 72 / 100（通过 1 · 警告 1 · 失败 1 · 提示 1）')
     && report.includes('检查结论: 发现 1 个必须处理的问题')
@@ -90,7 +91,7 @@ ok(
 );
 ok(
   '全面检查明细按分组输出状态、标题、单行详情与建议操作，且不携带未知修复动作',
-  report.includes('[运行环境]\n[通过] 运行环境\n  详情: StartPro 1.5.26 · linux x64')
+  report.includes('[运行环境]\n[通过] 运行环境\n  详情: StartPro 1.5.27 · linux x64')
     && report.includes('[文件与磁盘]\n[警告] 游戏目录\n  详情: 目录 <用户目录>/.minecraft 无法写入 Bearer *** apiKey=***\n  建议操作: 去设置')
     && report.includes('[运行日志]\n[失败] 最近日志\n  详情: ERROR password=***')
     && report.includes('[unknown]\n[提示] 未知状态\n  详情: 降级为提示')
@@ -111,8 +112,52 @@ ok(
     return !out.includes('Alice') && out.includes('<用户目录>\\AppData') && out.includes('"p":"<用户目录>\\\\saves"');
   })()
 );
+ok(
+  '用户目录之外的盘符/挂载点目录按最长路径优先替换为占位符，兼容正反斜杠与 JSON 转义',
+  (() => {
+    const out = redactLocalPaths(
+      '游戏 D:\\Games\\SecretWorld\\saves / D:/Games/SecretWorld/mods {"g":"D:\\\\Games\\\\SecretWorld\\\\logs"} 配置 C:\\Users\\Alice\\AppData\\Roaming\\SPL 用户 C:\\Users\\Alice\\Desktop',
+      [
+        { path: 'D:\\Games\\SecretWorld\\', label: '<游戏目录>' },
+        { path: 'C:\\Users\\Alice\\AppData\\Roaming\\SPL', label: '<配置目录>' },
+        { path: 'C:\\Users\\Alice', label: '<用户目录>' },
+      ]
+    );
+    return !out.includes('SecretWorld') && !out.includes('Alice') && !out.includes('Games')
+      && out.includes('游戏 <游戏目录>\\saves / <游戏目录>/mods')
+      && out.includes('"g":"<游戏目录>\\\\logs"')
+      && out.includes('配置 <配置目录> 用户 <用户目录>\\Desktop');
+  })()
+);
+ok(
+  '合并报告替换自定义游戏目录与配置目录，游戏目录位于用户目录内时优先使用更具体的占位符',
+  (() => {
+    const out = buildDiagnosticsReport({
+      appVersion: '1.5.27', platform: 'linux x64', generatedAt: '2026-12-21T10:05:00.000Z',
+      logLevel: 'info', level: 'all', query: '', file: 'all',
+      homeDir: '/home/tester',
+      localPaths: [
+        { path: '/mnt/disk2/SecretWorld', label: '<游戏目录>' },
+        { path: '/home/tester/.minecraft-isolated', label: '<游戏目录2>' },
+        { path: '/home/tester/.config/SPL', label: '<配置目录>' },
+      ],
+      logs: ['2026-12-21T08:00:00.000Z [INFO] [app] 启动 | {"gameDir":"/mnt/disk2/SecretWorld","config":"/home/tester/.config/SPL"}'],
+      result: {
+        generatedAt: '2026-12-21T10:00:00.000Z', version: '1.21.4',
+        checks: [{ group: 'files', id: 'gameDir', title: '游戏目录', status: 'warn', detail: '目录 /mnt/disk2/SecretWorld/saves；隔离 /home/tester/.minecraft-isolated；配置 /home/tester/.config/SPL；家 /home/tester/.minecraft' }],
+      },
+    });
+    return !/SecretWorld|\/home\/tester|\/mnt\/disk2/.test(out)
+      && out.includes('目录 <游戏目录>/saves')
+      && out.includes('隔离 <游戏目录2>')
+      && out.includes('配置 <配置目录>')
+      && out.includes('家 <用户目录>/.minecraft')
+      && out.includes('"gameDir":"<游戏目录>"')
+      && out.includes('"config":"<配置目录>"');
+  })()
+);
 const filtered = buildDiagnosticsReport({
-  appVersion: '1.5.26', platform: 'win32 x64 · Electron 33.0.0', generatedAt: '2026-12-21T10:05:00.000Z',
+  appVersion: '1.5.27', platform: 'win32 x64 · Electron 33.0.0', generatedAt: '2026-12-21T10:05:00.000Z',
   logLevel: 'info', level: 'issues', query: 'launch', file: 'launcher.1.log', homeDir: '', logs: LOGS, result: RAW,
 });
 ok(
@@ -123,7 +168,7 @@ ok(
     && !filtered.includes('启动器已启动') && !filtered.includes('accessToken=')
 );
 const emptyLogs = buildDiagnosticsReport({
-  appVersion: '1.5.26', platform: 'linux x64', generatedAt: '2026-12-21T10:05:00.000Z',
+  appVersion: '1.5.27', platform: 'linux x64', generatedAt: '2026-12-21T10:05:00.000Z',
   logLevel: 'info', level: 'all', query: '', file: 'all', homeDir: '', logs: [], result: RAW,
 });
 ok(

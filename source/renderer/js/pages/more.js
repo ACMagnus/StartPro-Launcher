@@ -115,11 +115,12 @@
             <div class="card-title">问题反馈 <span class="sub" style="margin-left:7px">自动附带脱敏诊断与日志</span></div>
             <div class="fb-intro">遇到启动失败、界面异常或有改进建议？复制或导出反馈信息后，到 GitHub Issues 描述问题并粘贴/附上报告，能更快定位原因。</div>
             <div class="fb-actions">
-              <button class="btn primary" data-fb-act="copy">${Icons.copy}复制反馈信息</button>
-              <button class="btn" data-fb-act="export">${Icons.doc}导出反馈报告…</button>
-              <button class="btn" data-fb-act="issues">${Icons.link}打开 GitHub Issues</button>
+              <button class="btn" data-fb-act="preview">${Icons.doc}<span class="fb-btn-text">预览报告…</span></button>
+              <button class="btn primary" data-fb-act="copy">${Icons.copy}<span class="fb-btn-text">复制反馈信息</span></button>
+              <button class="btn" data-fb-act="export">${Icons.doc}<span class="fb-btn-text">导出反馈报告…</span></button>
+              <button class="btn" data-fb-act="issues">${Icons.link}<span class="fb-btn-text">打开 GitHub Issues</span></button>
             </div>
-            <div class="fb-note" id="fbNote">报告会自动运行全面检查并附带最多 5000 行启动器日志（含轮转历史），令牌、API Key、密码、Cookie 与本机用户目录会自动脱敏；提交前请再确认不含其他敏感信息。</div>
+            <div class="fb-note" id="fbNote">报告会自动运行全面检查并附带最多 5000 行启动器日志（含轮转历史），令牌、API Key、密码、Cookie 与本机用户目录、游戏目录、配置目录会自动脱敏；不确定内容时建议先点“预览报告…”确认，再复制或导出。</div>
           </div>
           <div class="card more-card mt-10">
             <div class="card-title">先自查</div>
@@ -1388,22 +1389,37 @@
       showLauncherLog();
       return;
     }
-    if (act !== 'copy' && act !== 'export') return;
-    const method = act === 'copy' ? 'copyReport' : 'exportReport';
+    if (act !== 'copy' && act !== 'export' && act !== 'preview') return;
+    const method = act === 'copy' ? 'copyReport' : act === 'export' ? 'exportReport' : 'previewReport';
     if (!API.diagnostics || typeof API.diagnostics[method] !== 'function') {
       PCL.toast('当前版本不支持生成反馈报告', 'error', 3600);
       return;
     }
     const note = document.querySelector('#fbNote');
     const prevNote = note ? note.textContent : '';
-    const buttons = [...document.querySelectorAll('[data-fb-act="copy"],[data-fb-act="export"]')];
-    const original = btn ? btn.textContent : '';
+    const buttons = [...document.querySelectorAll('[data-fb-act="copy"],[data-fb-act="export"],[data-fb-act="preview"]')];
+    // 只改文字节点，完成后能保留按钮图标，不会把 SVG 替换成纯文本
+    const labelEl = btn ? btn.querySelector('.fb-btn-text') : null;
+    const original = labelEl ? labelEl.textContent : (btn ? btn.textContent : '');
     buttons.forEach((b) => { b.disabled = true; });
-    if (btn) btn.textContent = act === 'copy' ? '正在检查并复制…' : '正在检查并导出…';
+    const setLabel = (text) => {
+      if (labelEl) labelEl.textContent = text;
+      else if (btn) btn.textContent = text;
+    };
+    if (btn) setLabel(act === 'copy' ? '正在检查并复制…' : act === 'export' ? '正在检查并导出…' : '正在检查并预览…');
     if (note) note.textContent = '正在运行全面检查并整理诊断与脱敏日志，请稍候…';
     try {
       // 不传 result：由主进程重新运行全面检查，保证反馈报告反映当前真实环境
       const opts = { file: 'all', level: 'all', query: '', logs: PCL.state.logs || [] };
+      if (act === 'preview') {
+        if (!PCL.diagnostics || typeof PCL.diagnostics.previewReport !== 'function') {
+          throw new Error('当前版本不支持预览反馈报告');
+        }
+        const p = await PCL.diagnostics.previewReport(opts);
+        const plines = Number.isFinite(Number(p && p.lines)) ? Number(p.lines) : 0;
+        if (note && note.isConnected) note.textContent = `已生成报告预览（综合评分 ${(p && p.score != null) ? p.score : '-'}，附带 ${plines} 行日志）。请在预览窗口确认内容后再复制或导出。`;
+        return;
+      }
       if (act === 'copy') {
         const r = await API.diagnostics.copyReport(opts);
         if (!r || r.ok === false) throw new Error((r && r.error) || '复制失败');
@@ -1426,7 +1442,7 @@
       if (note && note.isConnected) note.textContent = prevNote;
     } finally {
       buttons.forEach((b) => { b.disabled = false; });
-      if (btn && btn.isConnected) btn.textContent = original;
+      if (btn && btn.isConnected) setLabel(original);
     }
   }
 

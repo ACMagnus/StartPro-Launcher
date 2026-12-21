@@ -34,10 +34,11 @@
 
   function syncReportButtons(wrap) {
     if (!wrap || !wrap.querySelector) return;
+    const previewBtn = wrap.querySelector('#dgPreview');
     const copyBtn = wrap.querySelector('#dgCopy');
     const exportBtn = wrap.querySelector('#dgExport');
     const disabled = reportBusy || !lastResult;
-    for (const btn of [copyBtn, exportBtn]) {
+    for (const btn of [previewBtn, copyBtn, exportBtn]) {
       if (!btn) continue;
       btn.disabled = disabled;
       btn.title = reportBusy ? '正在生成报告…' : (lastResult ? '自动附带已脱敏的启动器日志' : '检查完成后可用');
@@ -163,6 +164,120 @@
     }
   }
 
+  /** 只读预览即将复制/导出的完整报告；预览窗口内可确认后直接复制或导出 */
+  function showPreview(payload, baseOpts = {}) {
+    const base = {
+      file: baseOpts.file || 'all',
+      level: baseOpts.level || 'all',
+      query: baseOpts.query || '',
+      logs: Array.isArray(baseOpts.logs) ? baseOpts.logs : (PCL.state.logs || []),
+    };
+    if (payload && payload.result) base.result = payload.result;
+    const chars = Number.isFinite(Number(payload && payload.chars))
+      ? Number(payload.chars)
+      : String((payload && payload.text) || '').length;
+    const lines = Number.isFinite(Number(payload && payload.lines)) ? Number(payload.lines) : 0;
+    const score = payload && payload.score != null ? payload.score : '-';
+    return PCL.modal({
+      title: '诊断与日志报告预览',
+      width: 760,
+      body: `<div class="dg-preview-shell">
+        <div class="dg-preview-meta">
+          <span>综合评分 <b>${esc(score)}</b></span>
+          <span>附带日志 <b>${lines}</b> 行</span>
+          <span><b>${chars}</b> 字符</span>
+          <span class="dg-preview-scope">${esc((payload && payload.scopeLabel) || '')}</span>
+        </div>
+        <div class="dg-preview-note">下面就是即将复制/导出的完整报告（检查结果 + 脱敏日志）。请先确认没有不希望公开的信息，再复制或导出。</div>
+        <pre class="dg-preview-text" id="dgPreviewText" tabindex="0">${esc((payload && payload.text) || '')}</pre>
+        <div class="dg-preview-status" id="dgPvStatus">预览为只读文本，关闭本窗口不会发送任何内容。</div>
+      </div>`,
+      footer: `<button class="btn" id="dgPvCopy">复制到剪贴板</button><button class="btn" id="dgPvExport">导出文件…</button><button class="btn primary" data-close>关闭</button>`,
+      onMount: (wrap) => {
+        let busy = false;
+        const copyBtn = wrap.querySelector('#dgPvCopy');
+        const exportBtn = wrap.querySelector('#dgPvExport');
+        const status = wrap.querySelector('#dgPvStatus');
+        const setBusy = (on, text) => {
+          busy = on;
+          for (const b of [copyBtn, exportBtn]) if (b) b.disabled = on;
+          if (status && text) status.textContent = text;
+        };
+        wrap.addEventListener('click', async (e) => {
+          const kind = e.target.closest('#dgPvCopy') ? 'copy' : e.target.closest('#dgPvExport') ? 'export' : null;
+          if (!kind || busy) return;
+          const method = kind === 'copy' ? 'copyReport' : 'exportReport';
+          if (!API.diagnostics || typeof API.diagnostics[method] !== 'function') {
+            PCL.toast('当前版本不支持生成诊断报告', 'error', 3600);
+            return;
+          }
+          setBusy(true, kind === 'copy' ? '正在复制到剪贴板…' : '请选择导出位置…');
+          try {
+            if (kind === 'copy') {
+              const r = await API.diagnostics.copyReport(base);
+              if (!r || r.ok === false) throw new Error((r && r.error) || '复制失败');
+              const n = Number.isFinite(Number(r.lines)) ? Number(r.lines) : lines;
+              PCL.toast(`已复制诊断与脱敏日志（${n} 行）到剪贴板`, 'success', 4200);
+              setBusy(false, `已复制 ${n} 行到剪贴板，可直接粘贴到反馈 Issue。`);
+            } else {
+              const r = await API.diagnostics.exportReport(base);
+              if (r && r.canceled) {
+                setBusy(false, '已取消导出，报告预览仍保留。');
+                return;
+              }
+              if (!r || r.ok === false) throw new Error((r && r.error) || '导出失败');
+              const n = Number.isFinite(Number(r.lines)) ? Number(r.lines) : lines;
+              PCL.toast(`已导出诊断与脱敏日志（${n} 行）：${r.path || ''}`, 'success', 4600);
+              setBusy(false, `已导出到：${r.path || ''}`);
+            }
+          } catch (err) {
+            const msg = errText(err, kind === 'copy' ? '复制诊断报告失败' : '导出诊断报告失败');
+            PCL.toast(msg, 'error', 4800);
+            setBusy(false, '操作失败：' + msg);
+          }
+        });
+      },
+    });
+  }
+
+  /** 生成预览数据并打开只读预览窗口；反馈页调用时不传 result，由主进程重新检查 */
+  async function previewReport(opts = {}) {
+    if (!API.diagnostics || typeof API.diagnostics.previewReport !== 'function') {
+      throw new Error('当前版本不支持预览诊断报告');
+    }
+    const baseOpts = opts && typeof opts === 'object' ? opts : {};
+    const payload = await API.diagnostics.previewReport({
+      ...baseOpts,
+      file: baseOpts.file || 'all',
+      level: baseOpts.level || 'all',
+      query: baseOpts.query || '',
+      logs: Array.isArray(baseOpts.logs) ? baseOpts.logs : (PCL.state.logs || []),
+    });
+    if (!payload || payload.ok === false) throw new Error((payload && payload.error) || '生成报告预览失败');
+    showPreview(payload, baseOpts);
+    return payload;
+  }
+
+  async function previewAction(wrap) {
+    if (!lastResult || reportBusy) return;
+    reportBusy = true;
+    syncReportButtons(wrap);
+    try {
+      await previewReport({
+        result: lastResult,
+        file: 'all',
+        level: 'all',
+        query: '',
+        logs: PCL.state.logs || [],
+      });
+    } catch (e) {
+      PCL.toast(errText(e, '生成报告预览失败'), 'error', 4800);
+    } finally {
+      reportBusy = false;
+      syncReportButtons(wrap);
+    }
+  }
+
   async function applyFix(fix, wrap) {
     if (!fix) return;
     if (fix.act === 'mirror') {
@@ -210,9 +325,10 @@
       body: `<div class="dg-shell">
         <div id="dgHero"></div>
         <div class="dg-body" id="dgBody"></div>
-        <div class="dg-report-note">反馈问题时可直接复制或导出本页结果：会自动附带最近 5000 行脱敏启动器日志（含轮转历史），令牌、API Key、密码等不会出现在报告中。</div>
+        <div class="dg-report-note">反馈问题时可直接复制或导出本页结果：会自动附带最近 5000 行脱敏启动器日志（含轮转历史），令牌、API Key、密码等不会出现在报告中。不确定是否包含敏感信息时，可先“预览报告…”确认内容。</div>
         <div class="dg-footer">
           <span class="dg-time" id="dgTime">准备中</span>
+          <button class="btn" id="dgPreview" disabled>预览报告…</button>
           <button class="btn" id="dgCopy" disabled>复制反馈信息</button>
           <button class="btn" id="dgExport" disabled>导出报告…</button>
           <button class="btn" data-dg-recheck>重新检查</button>
@@ -223,6 +339,8 @@
         wrapRef = wrap;
         closeModal = close;
         wrap.addEventListener('click', (e) => {
+          const previewBtn = e.target.closest('#dgPreview');
+          if (previewBtn) { previewAction(wrap); return; }
           const copyBtn = e.target.closest('#dgCopy');
           if (copyBtn) { reportAction('copy', wrap); return; }
           const exportBtn = e.target.closest('#dgExport');
@@ -240,5 +358,5 @@
     return { modal, wrap: wrapRef };
   }
 
-  PCL.diagnostics = { open, run: () => run(document.querySelector('.dg-shell') || document) };
+  PCL.diagnostics = { open, run: () => run(document.querySelector('.dg-shell') || document), previewReport, showPreview };
 })();

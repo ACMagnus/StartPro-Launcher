@@ -79,10 +79,9 @@ function conclusionOf(counts) {
   return '全部通过，可以放心启动';
 }
 
-/** 把本机用户目录替换为占位符，避免分享报告时暴露系统用户名；同时兼容 JSON 中的反斜杠转义 */
-function redactHomePaths(text, homeDir) {
-  const raw = String(homeDir == null ? '' : homeDir).replace(/[\\/]+$/, '');
-  if (raw.length < 4) return text;
+function pathVariants(homeDir) {
+  const raw = String(homeDir == null ? '' : homeDir).trim().replace(/[\\/]+$/, '');
+  if (raw.length < 4) return [];
   const variants = new Set([
     raw,
     raw.replace(/\\/g, '/'),
@@ -90,17 +89,43 @@ function redactHomePaths(text, homeDir) {
     raw.replace(/\//g, '\\'),
     raw.replace(/\//g, '\\\\'),
   ]);
-  let out = text;
-  for (const v of [...variants].filter((x) => x.length >= 4).sort((a, b) => b.length - a.length)) {
-    out = out.split(v).join('<用户目录>');
+  return [...variants].filter((x) => x.length >= 4);
+}
+
+/**
+ * 把本机已知目录替换为占位符，避免分享报告时暴露系统用户名或自定义盘符/挂载点路径。
+ * entries: [{ path, label }]；先匹配最长路径，因此游戏目录位于用户目录内时优先替换为更具体的占位符。
+ * 同时兼容普通路径、正/反斜杠与 JSON 二次转义形式。
+ */
+function redactLocalPaths(text, entries) {
+  const list = Array.isArray(entries) ? entries : [];
+  const mapping = new Map();
+  for (const item of list) {
+    const rawPath = typeof item === 'string' ? item : (item && item.path);
+    const label = typeof item === 'object' && item && item.label ? String(item.label) : '<本地路径>';
+    const variants = pathVariants(rawPath);
+    if (!variants.length || !label) continue;
+    for (const v of variants) {
+      if (!mapping.has(v)) mapping.set(v, label);
+    }
+  }
+  let out = String(text == null ? '' : text);
+  for (const v of [...mapping.keys()].sort((a, b) => b.length - a.length)) {
+    out = out.split(v).join(mapping.get(v));
   }
   return out;
+}
+
+/** 把本机用户目录替换为占位符，避免分享报告时暴露系统用户名；同时兼容 JSON 中的反斜杠转义 */
+function redactHomePaths(text, homeDir) {
+  return redactLocalPaths(text, homeDir ? [{ path: homeDir, label: '<用户目录>' }] : []);
 }
 
 /**
  * 生成“诊断与日志”合并报告。
  * opts: result（全面检查结果，必填）、logs（已读取的日志行）、file（范围）、level/query（日志筛选）、
- * appVersion、platform、generatedAt、logLevel、homeDir（可选，用于替换本机用户目录）。
+ * appVersion、platform、generatedAt、logLevel、homeDir（可选，用于替换本机用户目录）、
+ * localPaths（可选，额外目录及占位符，例如游戏目录/配置目录）。
  */
 function buildDiagnosticsReport(opts = {}) {
   const result = normalizeDiagnosticsResult(opts.result);
@@ -122,7 +147,7 @@ function buildDiagnosticsReport(opts = {}) {
     `检查结论: ${conclusionOf(counts)}`,
     `日志范围: ${cleanLine(describeLogFile(opts.file), 160)}`,
     `附带日志行数: ${included}`,
-    '说明: 本报告包含全面检查结果与脱敏后的启动器日志，可直接附在 GitHub Issue 中反馈问题；令牌、API Key、密码、Cookie 与 Bearer 凭据已脱敏，本机用户目录会替换为 <用户目录>，提交前请再确认不含其他个人敏感信息。',
+    '说明: 本报告包含全面检查结果与脱敏后的启动器日志，可直接附在 GitHub Issue 中反馈问题；令牌、API Key、密码、Cookie 与 Bearer 凭据已脱敏，本机用户目录、游戏目录与配置目录会替换为 <用户目录> / <游戏目录> / <配置目录> 等占位符，提交前请再确认不含其他个人敏感信息。',
     '',
     '',
     '---- 全面检查结果 ----',
@@ -150,7 +175,11 @@ function buildDiagnosticsReport(opts = {}) {
     lines: logs,
   });
   const text = `${header.join('\n')}\n${body.join('\n')}\n\n---- 启动器日志（已脱敏） ----\n${logReport}`;
-  return redactHomePaths(text, opts.homeDir);
+  const localPaths = Array.isArray(opts.localPaths) ? opts.localPaths : [];
+  return redactLocalPaths(text, [
+    ...(opts.homeDir ? [{ path: opts.homeDir, label: '<用户目录>' }] : []),
+    ...localPaths,
+  ]);
 }
 
 module.exports = {
@@ -159,5 +188,6 @@ module.exports = {
   cleanLine,
   normalizeDiagnosticsResult,
   redactHomePaths,
+  redactLocalPaths,
   buildDiagnosticsReport,
 };
