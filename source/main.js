@@ -345,19 +345,22 @@ function useGameFolder(p, resetVersion = true) {
 }
 
 function registerIpc() {
+  // 每次 IPC 调用建立独立取消作用域：取消旧任务后立即开始的新任务不会受旧已中止控制器影响，
+  // 旧任务自身的异步收尾仍能在其作用域内识别取消并完成清理。
+  const handle = (channel, fn) => ipcMain.handle(channel, (event, ...args) => net.runInCancelScope(() => fn(event, ...args)));
   // —— 窗口控制 ——
-  ipcMain.handle('win:minimize', () => win && win.minimize());
-  ipcMain.handle('win:toggleMaximize', () => {
+  handle('win:minimize', () => win && win.minimize());
+  handle('win:toggleMaximize', () => {
     if (!win) return false;
     if (win.isMaximized()) win.unmaximize();
     else win.maximize();
     return win.isMaximized();
   });
-  ipcMain.handle('win:close', () => win && win.close());
-  ipcMain.handle('win:isMaximized', () => (win ? win.isMaximized() : false));
+  handle('win:close', () => win && win.close());
+  handle('win:isMaximized', () => (win ? win.isMaximized() : false));
 
   // —— 设置 ——
-  ipcMain.handle('settings:get', () => {
+  handle('settings:get', () => {
     // 不要直接修改 config 内部对象，派生字段会污染并写回配置文件
     return {
       ...config.get(),
@@ -366,7 +369,7 @@ function registerIpc() {
       mirrorHosts: MIRROR_HOSTS,
     };
   });
-  ipcMain.handle('settings:set', (e, patch) => {
+  handle('settings:set', (e, patch) => {
     if (patch && typeof patch.gameDir === 'string' && patch.gameDir.trim()) {
       const prevDir = path.resolve(String(config.get('gameDir') || ''));
       const abs = path.resolve(patch.gameDir);
@@ -389,8 +392,8 @@ function registerIpc() {
     return data;
   });
 
-  ipcMain.handle('task:cancel', () => ({ ok: true, cancelled: net.cancelAllActive() }));
-  ipcMain.handle('settings:export', async () => {
+  handle('task:cancel', () => ({ ok: true, cancelled: net.cancelAllActive() }));
+  handle('settings:export', async () => {
     const r = await dialog.showSaveDialog(win, {
       title: '导出启动器配置',
       defaultPath: `StartPro-配置备份-${new Date().toISOString().slice(0, 10)}.json`,
@@ -401,7 +404,7 @@ function registerIpc() {
     await fsp.writeFile(r.filePath, JSON.stringify(payload, null, 2), 'utf8');
     return { ok: true, path: r.filePath, keys: Object.keys(payload.data).length };
   });
-  ipcMain.handle('settings:import', async () => {
+  handle('settings:import', async () => {
     const r = await dialog.showOpenDialog(win, {
       title: '导入启动器配置',
       properties: ['openFile'],
@@ -434,10 +437,10 @@ function registerIpc() {
     return { ok: true, applied: parsed.applied, skipped: parsed.skipped, path: r.filePaths[0] };
   });
 
-  ipcMain.handle('cleaner:scan', () => cleanerMod.scan(config.get('gameDir')));
-  ipcMain.handle('cleaner:clean', (e, keys) => cleanerMod.clean(config.get('gameDir'), keys));
+  handle('cleaner:scan', () => cleanerMod.scan(config.get('gameDir')));
+  handle('cleaner:clean', (e, keys) => cleanerMod.clean(config.get('gameDir'), keys));
 
-  ipcMain.handle('diagnostics:run', async (e, logs) => {
+  handle('diagnostics:run', async (e, logs) => {
     const gameDir = config.get('gameDir');
     const versionId = config.get('version');
     const eff = effectiveLaunch(versionId);
@@ -459,7 +462,7 @@ function registerIpc() {
   });
 
   // —— 版本 ——
-  ipcMain.handle('versions:list', async () => {
+  handle('versions:list', async () => {
     const gameDir = config.get('gameDir');
     const locals = await versionMod.listLocalVersionsAsync(gameDir);
     const recent = new Map((config.get('versionList') || []).map((v) => [v.id, v.at]));
@@ -484,7 +487,7 @@ function registerIpc() {
     );
     return rows.sort((a, b) => new Date(b.lastUsed) - new Date(a.lastUsed));
   });
-  ipcMain.handle('versions:delete', async (e, id) => {
+  handle('versions:delete', async (e, id) => {
     if (isVersionBusy(id)) throw new Error('该版本正在启动或运行中，请先结束游戏');
     const gameDir = config.get('gameDir');
     const dir = versionMod.versionDir(gameDir, id);
@@ -504,13 +507,13 @@ function registerIpc() {
     config.set(patch);
     return { ok: true };
   });
-  ipcMain.handle('versions:open', (e, id) => {
+  handle('versions:open', (e, id) => {
     const gameDir = config.get('gameDir');
     const dir = id ? versionMod.versionDir(gameDir, id) : gameDir;
     if (fs.existsSync(dir)) shell.openPath(dir);
     return dir;
   });
-  ipcMain.handle('versions:copy', async (e, id, newName) => {
+  handle('versions:copy', async (e, id, newName) => {
     const gameDir = config.get('gameDir');
     const name = String(newName || '').trim();
     const invalid = versionMod.validateVersionName(name);
@@ -538,7 +541,7 @@ function registerIpc() {
     if (vs[id]) config.set({ versionSettings: { ...vs, [name]: { ...vs[id] } } });
     return { ok: true, id: name };
   });
-  ipcMain.handle('versions:rename', async (e, id, newName) => {
+  handle('versions:rename', async (e, id, newName) => {
     if (isVersionBusy(id)) throw new Error('该版本正在启动或运行中，请先结束游戏');
     const gameDir = config.get('gameDir');
     const name = String(newName || '').trim();
@@ -553,7 +556,7 @@ function registerIpc() {
     return { ok: true, id: name, oldId: id, updatedDependents: r.updatedDependents || [] };
   });
 
-  ipcMain.handle('versions:repair', async (e, id) => {
+  handle('versions:repair', async (e, id) => {
     const versionId = id || config.get('version');
     if (!versionId) return { ok: false, error: '请先选择一个版本' };
     if (isVersionBusy(versionId)) return { ok: false, error: '该版本正在启动或运行中，请先结束游戏再修复' };
@@ -577,7 +580,7 @@ function registerIpc() {
     }
   });
 
-  ipcMain.handle('versions:export', async (e, id) => {
+  handle('versions:export', async (e, id) => {
     const gameDir = config.get('gameDir');
     const src = versionMod.versionDir(gameDir, id);
     if (!fs.existsSync(src)) return { ok: false, error: '版本不存在' };
@@ -591,16 +594,16 @@ function registerIpc() {
     return packExport.exportVersionZip({ gameDir, versionId: id, outFile: picked.filePath });
   });
 
-  ipcMain.handle('versions:settings:get', (e, id) => versionConf(id));
+  handle('versions:settings:get', (e, id) => versionConf(id));
 
-  ipcMain.handle('versions:settings:set', (e, id, patch) => {
+  handle('versions:settings:set', (e, id, patch) => {
     const map = config.get('versionSettings') || {};
     map[id] = { ...(map[id] || {}), ...(patch || {}) };
     config.set({ versionSettings: map });
     return map[id];
   });
 
-  ipcMain.handle('versions:detail', (e, id) => {
+  handle('versions:detail', (e, id) => {
     const gameDir = config.get('gameDir');
     const raw = versionMod.readVersionJson(id, gameDir);
     let merged = raw;
@@ -619,20 +622,20 @@ function registerIpc() {
    };
   });
 
-  ipcMain.handle('personal:openDir', async (e, sub) => {
+  handle('personal:openDir', async (e, sub) => {
     const dir = path.join(config.root, sub === 'music' ? 'music' : sub === 'skin' ? 'skin' : 'background');
     await fsp.mkdir(dir, { recursive: true });
     const err = await shell.openPath(dir);
     if (err) throw new Error(err);
     return { ok: true };
   });
-  ipcMain.handle('personal:pickBackground', async () => {
+  handle('personal:pickBackground', async () => {
     const picked = await pickPersonalFile('background', [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'] }], 'background', 'background');
     if (!picked) return { ok: false, cancelled: true };
     config.set({ backgroundImage: picked.path });
     return { ok: true, ...picked };
   });
-  ipcMain.handle('personal:getBackground', async () => {
+  handle('personal:getBackground', async () => {
     let file = config.get('backgroundImage');
     if (!file || !fs.existsSync(file)) {
       const dir = path.join(config.root, 'background');
@@ -648,17 +651,17 @@ function registerIpc() {
       return { ok: false, error: String(err.message || err) };
     }
   });
-  ipcMain.handle('personal:clearBackground', () => {
+  handle('personal:clearBackground', () => {
     config.set({ backgroundImage: '' });
     return { ok: true };
   });
-  ipcMain.handle('personal:pickMusic', async () => {
+  handle('personal:pickMusic', async () => {
     const picked = await pickPersonalFile('music', [{ name: '音频', extensions: ['mp3', 'ogg', 'wav', 'm4a'] }], 'music', 'background');
     if (!picked) return { ok: false, cancelled: true };
     config.set({ backgroundMusic: picked.path });
     return { ok: true, ...picked };
   });
-  ipcMain.handle('personal:getMusic', async () => {
+  handle('personal:getMusic', async () => {
     const file = config.get('backgroundMusic');
     if (!file || !fs.existsSync(file)) return { ok: false };
     try {
@@ -667,17 +670,17 @@ function registerIpc() {
       return { ok: false, error: String(err.message || err) };
     }
   });
-  ipcMain.handle('personal:clearMusic', () => {
+  handle('personal:clearMusic', () => {
     config.set({ backgroundMusic: '' });
     return { ok: true };
   });
-  ipcMain.handle('personal:pickSkin', async () => {
+  handle('personal:pickSkin', async () => {
     const picked = await pickPersonalFile('skin', [{ name: 'Minecraft 皮肤', extensions: ['png'] }], 'skin', 'skin');
     if (!picked) return { ok: false, cancelled: true };
     config.set({ skinFile: picked.path, skinModel: 'custom' });
     return { ok: true, ...picked };
   });
-  ipcMain.handle('personal:getSkin', async () => {
+  handle('personal:getSkin', async () => {
     const model = config.get('skinModel') || 'random';
     if (model === 'msa') {
       const acc = (config.get('accounts') || []).find((a) => a.id === config.get('account')) || (config.get('accounts') || [])[0];
@@ -697,12 +700,12 @@ function registerIpc() {
     }
   });
   // 正版皮肤不在启动关键路径上请求：先返回缓存，后台再刷新
-  ipcMain.handle('personal:refreshSkin', async () => {
+  handle('personal:refreshSkin', async () => {
     const acc = (config.get('accounts') || []).find((a) => a.id === config.get('account')) || (config.get('accounts') || [])[0];
     if (!acc || acc.type !== 'msa' || !acc.accessToken) return { ok: false };
     try {
       const res = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.15' },
+        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.16' },
         signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) return { ok: false };
@@ -719,7 +722,7 @@ function registerIpc() {
     } catch {}
     return { ok: false };
   });
-  ipcMain.handle('personal:pickIcon', async () => {
+  handle('personal:pickIcon', async () => {
     const picked = await pickPersonalFile('icon', [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'webp'] }], 'icon', 'icon');
     if (!picked) return { ok: false, cancelled: true };
     config.set({ launcherIcon: picked.path });
@@ -732,7 +735,7 @@ function registerIpc() {
     return { ok: true, ...picked };
   });
 
-  ipcMain.handle('crash:analyze', (e, id) => {
+  handle('crash:analyze', (e, id) => {
     try {
       const versionId = id || config.get('version');
       const eff = effectiveLaunch(versionId);
@@ -742,7 +745,7 @@ function registerIpc() {
     }
   });
 
-  ipcMain.handle('crash:openDir', async (e, dir) => {
+  handle('crash:openDir', async (e, dir) => {
     if (!dir || typeof dir !== 'string') throw new Error('目录不存在');
     const err = await shell.openPath(dir);
     if (err) throw new Error(err);
@@ -752,11 +755,11 @@ function registerIpc() {
   // 内容管理：Mod / 资源包 / 光影包
   const contentGameDir = (id) => versionMod.versionGameDir(config.get('gameDir'), id, effectiveLaunch(id).isolation);
 
-  ipcMain.handle('content:list', (e, { id, kind }) => content.list(contentGameDir(id), kind || 'mods'));
-  ipcMain.handle('content:toggle', (e, { id, kind, name, enabled }) => content.toggle(contentGameDir(id), kind || 'mods', name, enabled));
-  ipcMain.handle('content:remove', (e, { id, kind, name }) => content.remove(contentGameDir(id), kind || 'mods', name));
-  ipcMain.handle('content:toggleAll', (e, { id, kind, enabled }) => content.toggleAll(contentGameDir(id), kind || 'mods', enabled));
-  ipcMain.handle('content:open', async (e, { id, kind }) => {
+  handle('content:list', (e, { id, kind }) => content.list(contentGameDir(id), kind || 'mods'));
+  handle('content:toggle', (e, { id, kind, name, enabled }) => content.toggle(contentGameDir(id), kind || 'mods', name, enabled));
+  handle('content:remove', (e, { id, kind, name }) => content.remove(contentGameDir(id), kind || 'mods', name));
+  handle('content:toggleAll', (e, { id, kind, enabled }) => content.toggleAll(contentGameDir(id), kind || 'mods', enabled));
+  handle('content:open', async (e, { id, kind }) => {
     const dir = content.contentDir(contentGameDir(id), kind || 'mods');
     await fsp.mkdir(dir, { recursive: true });
     const err = await shell.openPath(dir);
@@ -765,24 +768,24 @@ function registerIpc() {
   });
 
   // 旧接口保留（版本设置弹窗仍用 mods:*）
-  ipcMain.handle('mods:list', (e, id) => content.listNames(contentGameDir(id), 'mods'));
+  handle('mods:list', (e, id) => content.listNames(contentGameDir(id), 'mods'));
 
-  ipcMain.handle('mods:toggle', (e, { id, name, enabled }) => {
+  handle('mods:toggle', (e, { id, name, enabled }) => {
     content.toggle(contentGameDir(id), 'mods', name, enabled);
     return content.listNames(contentGameDir(id), 'mods');
   });
 
-  ipcMain.handle('mods:remove', (e, { id, name }) => {
+  handle('mods:remove', (e, { id, name }) => {
     content.remove(contentGameDir(id), 'mods', name);
     return content.listNames(contentGameDir(id), 'mods');
   });
 
-  ipcMain.handle('mods:toggleAll', (e, { id, enabled }) => {
+  handle('mods:toggleAll', (e, { id, enabled }) => {
     content.toggleAll(contentGameDir(id), 'mods', enabled);
     return content.listNames(contentGameDir(id), 'mods');
   });
 
-  ipcMain.handle('mods:open', async (e, id) => {
+  handle('mods:open', async (e, id) => {
     const dir = content.contentDir(contentGameDir(id), 'mods');
     await fsp.mkdir(dir, { recursive: true });
     const err = await shell.openPath(dir);
@@ -823,7 +826,7 @@ function registerIpc() {
     return manifestMirror || configured;
   }
 
-  ipcMain.handle('mirror:test', async () => {
+  handle('mirror:test', async () => {
     const { MIRROR_HOSTS } = require('./core/config');
     const targets = [
       { id: 'bmclapi', name: 'BMCLAPI 镜像', url: MIRROR_HOSTS.bmclapi.versionManifest },
@@ -849,12 +852,12 @@ function registerIpc() {
     return { results, fastest: ok[0] ? ok[0].id : '' };
   });
 
-  ipcMain.handle('manifest:get', async () => {
+  handle('manifest:get', async () => {
     const data = await getVersionManifest();
     return { latest: data.latest, versions: data.versions };
   });
 
-  ipcMain.handle('install:version', async (e, payload) => {
+  handle('install:version', async (e, payload) => {
     const id = typeof payload === 'string' ? payload : payload && payload.version;
     const targetName = (payload && payload.name) || '';
     const task = makeTask('install', `安装 ${targetName || id}`);
@@ -876,22 +879,22 @@ function registerIpc() {
     }
   });
 
-  ipcMain.handle('fabric:games', async () => fabric.listGameVersions());
-  ipcMain.handle('forge:versions', async (e, mcVersion) => {
+  handle('fabric:games', async () => fabric.listGameVersions());
+  handle('forge:versions', async (e, mcVersion) => {
     try {
       return await forge.listForgeVersions(mcVersion);
     } catch (err) {
       return { error: String(err.message || err) };
     }
   });
-  ipcMain.handle('neoforge:versions', async (e, mcVersion) => {
+  handle('neoforge:versions', async (e, mcVersion) => {
     try {
       return await forge.listNeoForgeVersions(mcVersion);
     } catch (err) {
       return { error: String(err.message || err) };
     }
   });
-  ipcMain.handle('install:forge', async (e, { mcVersion, forgeVersion, neoVersion, kind, name = '' }) => {
+  handle('install:forge', async (e, { mcVersion, forgeVersion, neoVersion, kind, name = '' }) => {
     const isNeo = kind === 'neoforge';
     const task = makeTask('forge', `安装 ${isNeo ? 'NeoForge' : 'Forge'} ${isNeo ? neoVersion : forgeVersion}`);
     try {
@@ -930,8 +933,8 @@ function registerIpc() {
       return { ok: false, error: String(err.message || err) };
     }
   });
-  ipcMain.handle('fabric:loaders', async () => fabric.listLoaders());
-  ipcMain.handle('install:fabric', async (e, { gameVersion, loaderVersion, installBase, name = '', withFabricApi = true }) => {
+  handle('fabric:loaders', async () => fabric.listLoaders());
+  handle('install:fabric', async (e, { gameVersion, loaderVersion, installBase, name = '', withFabricApi = true }) => {
     const task = makeTask('fabric', `安装 Fabric ${loaderVersion}`);
     try {
       const r = await fabric.installFabric({
@@ -977,7 +980,7 @@ function registerIpc() {
   });
 
   // —— 给已有原版安装 Mod 加载器（PCL 风格：生成新的带加载器版本，不改原版） ——
-  ipcMain.handle('versions:installLoader', async (e, { gameVersion, loader, loaderVersion, name = '' }) => {
+  handle('versions:installLoader', async (e, { gameVersion, loader, loaderVersion, name = '' }) => {
     if (!gameVersion) throw new Error('缺少基础游戏版本');
     if (!loader) throw new Error('请选择 Mod 加载器');
     if (!loaderVersion) throw new Error('请选择加载器版本');
@@ -1056,7 +1059,7 @@ function registerIpc() {
   });
 
   // —— Java ——
-  ipcMain.handle('java:detect', async () => {
+  handle('java:detect', async () => {
     const extra = [config.get('javaPath')].filter(Boolean);
     const local = await java.installedJava(config.root);
     const managed = new Set(
@@ -1075,15 +1078,15 @@ function registerIpc() {
       .map((j) => ({ ...j, managed: managed.has(j.path) }))
       .sort((a, b) => b.major - a.major);
   });
-  ipcMain.handle('java:catalog', () => java.javaCatalog());
-  ipcMain.handle('java:required', async (e, versionId) => {
+  handle('java:catalog', () => java.javaCatalog());
+  handle('java:required', async (e, versionId) => {
     try {
       return await java.requiredJava(versionId, config.get('gameDir'));
     } catch (err) {
       return { major: 17, source: 'fallback', error: String(err.message || err) };
     }
   });
-  ipcMain.handle('java:download', async (e, major) => {
+  handle('java:download', async (e, major) => {
     const task = makeTask('java', `安装 Java ${major}`);
     let lastBytes = 0;
     let lastAt = Date.now();
@@ -1117,22 +1120,22 @@ function registerIpc() {
       return { ok: false, error: String(err.message || err) };
     }
   });
-  ipcMain.handle('java:probe', async (e, p) => launchMod.probeJava(p));
-  ipcMain.handle('java:browse', async () => {
+  handle('java:probe', async (e, p) => launchMod.probeJava(p));
+  handle('java:browse', async () => {
     const r = await dialog.showOpenDialog(win, { properties: ['openFile'] });
     return r.canceled ? '' : r.filePaths[0];
   });
 
   // —— 目录 ——
-  ipcMain.handle('dir:choose', async () => {
+  handle('dir:choose', async () => {
     const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'] });
     return r.canceled ? '' : r.filePaths[0];
   });
 
   // —— 版本文件夹列表（PCL2 风格的多 .minecraft 管理） ——
-  ipcMain.handle('folders:list', () => listGameFolders());
+  handle('folders:list', () => listGameFolders());
 
-  ipcMain.handle('folders:add', async () => {
+  handle('folders:add', async () => {
     const r = await dialog.showOpenDialog(win, {
       title: '添加已有 .minecraft 文件夹',
       buttonLabel: '添加',
@@ -1147,7 +1150,7 @@ function registerIpc() {
     return { ok: true, path: p, folders: listGameFolders() };
   });
 
-  ipcMain.handle('folders:create', async () => {
+  handle('folders:create', async () => {
     const r = await dialog.showOpenDialog(win, {
       title: '选择新 .minecraft 文件夹的父目录',
       buttonLabel: '在这里创建',
@@ -1164,7 +1167,7 @@ function registerIpc() {
     return { ok: true, path: p, folders: listGameFolders() };
   });
 
-  ipcMain.handle('folders:switch', async (e, p) => {
+  handle('folders:switch', async (e, p) => {
     const abs = path.resolve(String(p || ''));
     const folders = config.get('gameFolders') || [];
     if (!folders.includes(abs)) throw new Error('该文件夹不在列表中');
@@ -1173,7 +1176,7 @@ function registerIpc() {
     return { ok: true, path: abs, folders: listGameFolders() };
   });
 
-  ipcMain.handle('folders:remove', async (e, p) => {
+  handle('folders:remove', async (e, p) => {
     const abs = path.resolve(String(p || ''));
     const folders = config.get('gameFolders') || [];
     if (folders.length <= 1) throw new Error('至少要保留一个游戏文件夹');
@@ -1189,7 +1192,7 @@ function registerIpc() {
   });
 
   // —— 启动游戏 ——
-  ipcMain.handle('launch:preview', async (e, id) => {
+  handle('launch:preview', async (e, id) => {
     try {
       const versionId = id || config.get('version');
       const eff = effectiveLaunch(versionId);
@@ -1221,7 +1224,7 @@ function registerIpc() {
     }
   });
 
-  ipcMain.handle('launch:start', async (e, id) => {
+  handle('launch:start', async (e, id) => {
     const versionId = id || config.get('version');
     if (!versionId) throw new Error('还没有选择版本');
     const session = launchGate.begin(versionId);
@@ -1414,7 +1417,7 @@ function registerIpc() {
     }
   });
 
-  ipcMain.handle('launch:stop', () => {
+  handle('launch:stop', () => {
     const session = launchGate.active;
     if (session) session.cancel('已取消启动');
     if (!runningGame) return { ok: true, cancelled: true };
@@ -1423,37 +1426,37 @@ function registerIpc() {
     } catch {}
     return { ok: true };
   });
-  ipcMain.handle('launch:status', () => ({
+  handle('launch:status', () => ({
     running: !!runningGame,
     starting: !!launchGate.active,
     versionId: runningVersionId || (launchGate.active && launchGate.active.versionId) || null,
   }));
 
   // —— 账号 ——
-  ipcMain.handle('accounts:list', () => config.get('accounts') || []);
-  ipcMain.handle('accounts:addOffline', (e, name) => {
+  handle('accounts:list', () => config.get('accounts') || []);
+  handle('accounts:addOffline', (e, name) => {
     const acc = accounts.addOffline(name);
     const list = config.get('accounts').filter((a) => a.id !== acc.id);
     list.push(acc);
     config.set({ accounts: list, account: acc.id });
     return acc;
   });
-  ipcMain.handle('accounts:authlib', async (e, payload) => {
+  handle('accounts:authlib', async (e, payload) => {
     const acc = await accounts.loginAuthlib(payload);
     const list = config.get('accounts').filter((a) => a.id !== acc.id);
     list.push(acc);
     config.set({ accounts: list, account: acc.id });
     return acc;
   });
-  ipcMain.handle('accounts:remove', (e, id) => {
+  handle('accounts:remove', (e, id) => {
     const current = config.get('account');
     const list = config.get('accounts').filter((a) => a.id !== id);
     const still = list.some((a) => a.id === current) ? current : list[0] ? list[0].id : '';
     config.set({ accounts: list, account: still });
     return list;
   });
-  ipcMain.handle('accounts:msaStart', async () => accounts.startMicrosoft(config.get('msClientId')));
-  ipcMain.handle('accounts:msaPoll', async (e, deviceCode) => {
+  handle('accounts:msaStart', async () => accounts.startMicrosoft(config.get('msClientId')));
+  handle('accounts:msaPoll', async (e, deviceCode) => {
     const acc = await accounts.pollMicrosoft(config.get('msClientId'), deviceCode);
     if (acc.pending) return acc;
     const list = config.get('accounts').filter((a) => a.id !== acc.id);
@@ -1461,15 +1464,15 @@ function registerIpc() {
     config.set({ accounts: list, account: acc.id });
     return acc;
   });
-  ipcMain.handle('accounts:select', (e, id) => {
+  handle('accounts:select', (e, id) => {
     config.set({ account: id });
     return id;
   });
 
   // —— Modrinth ——
-  ipcMain.handle('modrinth:search', async (e, opts) => modrinth.search(opts));
-  ipcMain.handle('modrinth:versions', async (e, id, opts) => modrinth.getVersions(id, opts));
-  ipcMain.handle('modrinth:install', async (e, payload) => {
+  handle('modrinth:search', async (e, opts) => modrinth.search(opts));
+  handle('modrinth:versions', async (e, id, opts) => modrinth.getVersions(id, opts));
+  handle('modrinth:install', async (e, payload) => {
     const task = makeTask('mod', `下载 ${payload.title || 'Mod'}`);
     try {
       const targetVersion = payload.versionId || config.get('version');
@@ -1489,8 +1492,8 @@ function registerIpc() {
     }
   });
   // —— 游玩辅助 · 彗星端 Star Moon（只用官方直链） ——
-  ipcMain.handle('starmoon:list', async () => starmoon.list());
-  ipcMain.handle('starmoon:install', async (e, payload = {}) => {
+  handle('starmoon:list', async () => starmoon.list());
+  handle('starmoon:install', async (e, payload = {}) => {
     const targetVersion = payload.versionId || config.get('version');
     const task = makeTask('mod', `下载彗星端 Star Moon ${payload.mcVersion || ''}`.trim());
     try {
@@ -1510,7 +1513,7 @@ function registerIpc() {
       return { ok: false, error: msg };
     }
   });
-  ipcMain.handle('modrinth:installPackProject', async (e, payload) => {
+  handle('modrinth:installPackProject', async (e, payload) => {
     const task = makeTask('modpack', `安装整合包 ${payload.title || ''}`.trim());
     try {
       const javaPath = await pickJava();
@@ -1532,7 +1535,7 @@ function registerIpc() {
       return { ok: false, error: String(err.message || err) };
     }
   });
-  ipcMain.handle('versions:exportPack', async (e, id, name) => {
+  handle('versions:exportPack', async (e, id, name) => {
     try {
       const versionId = id || config.get('version');
       return packexport.exportPack({
@@ -1546,7 +1549,7 @@ function registerIpc() {
     }
   });
 
-  ipcMain.handle('update:check', async () => {
+  handle('update:check', async () => {
     try {
       return {
         ok: true,
@@ -1556,7 +1559,7 @@ function registerIpc() {
       return { ok: false, error: String(err.message || err) };
     }
   });
-  ipcMain.handle('update:download', async (e, info) => {
+  handle('update:download', async (e, info) => {
     const task = makeTask('update', `下载启动器 ${info && info.version ? info.version : ''}`.trim());
     try {
       const dir = path.join(config.root, 'updates');
@@ -1570,7 +1573,7 @@ function registerIpc() {
       return { ok: false, error: String(err.message || err) };
     }
   });
-  ipcMain.handle('update:install', async (e, info) => {
+  handle('update:install', async (e, info) => {
     const task = makeTask('update', `安装启动器 ${info && info.version ? info.version : ''}`.trim());
     try {
       const r = await updater.installUpdate(info, {
@@ -1591,7 +1594,7 @@ function registerIpc() {
       return { ok: false, error: String(err.message || err) };
     }
   });
-  ipcMain.handle('update:openDir', async () => {
+  handle('update:openDir', async () => {
     const dir = path.join(config.root, 'updates');
     await fsp.mkdir(dir, { recursive: true });
     const err = await shell.openPath(dir);
@@ -1599,7 +1602,7 @@ function registerIpc() {
     return { ok: true };
   });
 
-  ipcMain.handle('ai:chat', async (e, payload) => {
+  handle('ai:chat', async (e, payload) => {
     try {
       if (config.get('aiEnabled') === false) throw new Error('在线 AI 已在设置中关闭');
       const r = await ai.chat({
@@ -1615,7 +1618,7 @@ function registerIpc() {
       return { ok: false, error: String(err.message || err) };
     }
   });
-  ipcMain.handle('ai:chatStream', async (event, payload) => {
+  handle('ai:chatStream', async (event, payload) => {
     const id = String((payload && payload.id) || `${Date.now()}-${Math.random().toString(36).slice(2)}`);
     const send = (data) => {
       try {
@@ -1641,7 +1644,7 @@ function registerIpc() {
       return { ok: false, done: true, error };
     }
   });
-  ipcMain.handle('ai:models', async () => {
+  handle('ai:models', async () => {
     try {
       const models = await ai.listModels({
         baseUrl: config.get('aiBaseUrl'),
@@ -1652,7 +1655,7 @@ function registerIpc() {
       return { ok: false, error: String(err.message || err) };
     }
   });
-  ipcMain.handle('ai:test', async () => {
+  handle('ai:test', async () => {
     try {
       const r = await ai.test({
         baseUrl: config.get('aiBaseUrl'),
@@ -1665,14 +1668,14 @@ function registerIpc() {
     }
   });
 
-  ipcMain.handle('optifine:list', async (e, mcVersion) => {
+  handle('optifine:list', async (e, mcVersion) => {
     try {
       return { ok: true, versions: await optifine.listVersions(mcVersion || '') };
     } catch (err) {
       return { ok: false, error: String(err.message || err), versions: [] };
     }
   });
-  ipcMain.handle('optifine:install', async (e, payload) => {
+  handle('optifine:install', async (e, payload) => {
     const task = makeTask('game', `安装 OptiFine ${payload.edition || ''}`.trim());
     try {
       const pick = await java.pickJavaFor(payload.mcVersion, config.get('gameDir'), '', config.root);
@@ -1695,14 +1698,14 @@ function registerIpc() {
       return { ok: false, error: String(err.message || err) };
     }
   });
-  ipcMain.handle('quilt:list', async (e, gameVersion) => {
+  handle('quilt:list', async (e, gameVersion) => {
     try {
       return { ok: true, versions: await quilt.listLoaders(gameVersion) };
     } catch (err) {
       return { ok: false, error: String(err.message || err), versions: [] };
     }
   });
-  ipcMain.handle('quilt:install', async (e, payload) => {
+  handle('quilt:install', async (e, payload) => {
     const task = makeTask('game', `安装 Quilt ${payload.loaderVersion || ''}`.trim());
     try {
       const r = await quilt.installQuilt({
@@ -1721,14 +1724,14 @@ function registerIpc() {
     }
   });
 
-  ipcMain.handle('curseforge:search', async (e, opts) => {
+  handle('curseforge:search', async (e, opts) => {
     try {
       return await curseforge.search({ ...(opts || {}), key: config.get('curseForgeApiKey') });
     } catch (err) {
       return { ok: false, error: String(err.message || err), hits: [] };
     }
   });
-  ipcMain.handle('curseforge:install', async (e, payload) => {
+  handle('curseforge:install', async (e, payload) => {
     const task = makeTask('mod', `下载 ${payload.title || 'CurseForge Mod'}`);
     try {
       const targetVersion = payload.versionId || config.get('version');
@@ -1748,7 +1751,7 @@ function registerIpc() {
       return { ok: false, error: String(err.message || err) };
     }
   });
-  ipcMain.handle('curseforge:installPack', async (e, filePath) => {
+  handle('curseforge:installPack', async (e, filePath) => {
     const task = makeTask('modpack', '安装 CurseForge 整合包');
     try {
       const javaPath = await pickJava();
@@ -1771,7 +1774,7 @@ function registerIpc() {
       return { ok: false, error: String(err.message || err) };
     }
   });
-  ipcMain.handle('curseforge:installPackProject', async (e, payload) => {
+  handle('curseforge:installPackProject', async (e, payload) => {
     const task = makeTask('modpack', `安装 CurseForge 整合包 ${payload.title || ''}`.trim());
     try {
       const javaPath = await pickJava();
@@ -1795,7 +1798,7 @@ function registerIpc() {
     }
   });
 
-  ipcMain.handle('install:pack', async (e, filePath) => {
+  handle('install:pack', async (e, filePath) => {
     const task = makeTask('modpack', '安装整合包');
     try {
       const AdmZip = getAdmZip();
@@ -1823,7 +1826,7 @@ function registerIpc() {
     }
   });
 
-  ipcMain.handle('pack:choose', async () => {
+  handle('pack:choose', async () => {
     const r = await dialog.showOpenDialog(win, {
       properties: ['openFile'],
       filters: [{ name: '整合包', extensions: ['mrpack', 'zip'] }],
@@ -1832,12 +1835,12 @@ function registerIpc() {
   });
 
   // —— 联机 ——
-  ipcMain.handle('lan:start', async () => {
+  handle('lan:start', async () => {
     if (lanScanner) return { ok: true };
     lanScanner = lanscan.startLanScan((server) => send('lan:server', server));
     return { ok: true };
   });
-  ipcMain.handle('lan:stop', () => {
+  handle('lan:stop', () => {
     if (lanScanner) {
       lanScanner.close();
       lanScanner = null;
@@ -1846,8 +1849,8 @@ function registerIpc() {
   });
 
   // —— 其他 ——
-  ipcMain.handle('open:external', (e, url) => shell.openExternal(url));
-  ipcMain.handle('app:info', () => ({
+  handle('open:external', (e, url) => shell.openExternal(url));
+  handle('app:info', () => ({
     version: app.getVersion(),
     platform: process.platform,
     electron: process.versions.electron,
@@ -1859,7 +1862,7 @@ function registerIpc() {
     freeMem: Math.round(require('os').freemem() / 1024 / 1024),
     configNotice: config && config.recoveryNotice ? config.recoveryNotice() : '',
   }));
-  ipcMain.handle('news:get', () => NEWS);
+  handle('news:get', () => NEWS);
 
   // —— 存档管理（百宝箱）——
   const saveGameDir = () => config.get('gameDir');
@@ -1876,11 +1879,11 @@ function registerIpc() {
       return { ok: true, trashed: false, trashPath: dest };
     }
   };
-  ipcMain.handle('saves:list', async () => saves.listSaves(saveGameDir()));
-  ipcMain.handle('saves:backups', async () => saves.listBackups(saveGameDir()));
-  ipcMain.handle('saves:backup', async (e, dir) => saves.backupSave(saveGameDir(), dir));
-  ipcMain.handle('saves:restore', async (e, file) => saves.importBackup(saveGameDir(), file));
-  ipcMain.handle('saves:import', async () => {
+  handle('saves:list', async () => saves.listSaves(saveGameDir()));
+  handle('saves:backups', async () => saves.listBackups(saveGameDir()));
+  handle('saves:backup', async (e, dir) => saves.backupSave(saveGameDir(), dir));
+  handle('saves:restore', async (e, file) => saves.importBackup(saveGameDir(), file));
+  handle('saves:import', async () => {
     const r = await dialog.showOpenDialog(win, {
       title: '导入存档压缩包',
       properties: ['openFile'],
@@ -1889,27 +1892,27 @@ function registerIpc() {
     if (r.canceled || !r.filePaths[0]) return { ok: false, canceled: true };
     return saves.importZip(saveGameDir(), r.filePaths[0]);
   });
-  ipcMain.handle('saves:open', async (e, dir) => {
+  handle('saves:open', async (e, dir) => {
     const d = await saves.resolveSaveDir(saveGameDir(), dir);
     const err = await shell.openPath(d);
     return { ok: !err, error: err || '' };
   });
-  ipcMain.handle('saves:delete', async (e, dir) => {
+  handle('saves:delete', async (e, dir) => {
     const d = await saves.resolveSaveDir(saveGameDir(), dir);
     return trashOrLocal(d);
   });
-  ipcMain.handle('saves:backupOpenDir', async () => {
+  handle('saves:backupOpenDir', async () => {
     const dir = await saves.listBackupDir(saveGameDir());
     await fsp.mkdir(dir, { recursive: true });
     await shell.openPath(dir);
     return { ok: true };
   });
-  ipcMain.handle('saves:backupOpen', async (e, file) => {
+  handle('saves:backupOpen', async (e, file) => {
     const f = await saves.resolveBackupFile(saveGameDir(), file);
     shell.showItemInFolder(f);
     return { ok: true };
   });
-  ipcMain.handle('saves:backupDelete', async (e, file) => {
+  handle('saves:backupDelete', async (e, file) => {
     const f = await saves.resolveBackupFile(saveGameDir(), file);
     return trashOrLocal(f);
   });
@@ -1923,19 +1926,19 @@ function registerIpc() {
     const out = size.width > maxWidth ? img.resize({ width: maxWidth, quality: 'good' }) : img;
     return { ok: true, dataUrl: 'data:image/jpeg;base64,' + out.toJPEG(quality).toString('base64') };
   };
-  ipcMain.handle('screenshots:list', async () => screenshotsCore.listScreenshots(saveGameDir()));
-  ipcMain.handle('screenshots:thumb', async (e, file) => shotDataUrl(file, 360, 80));
-  ipcMain.handle('screenshots:view', async (e, file) => shotDataUrl(file, 1280, 86));
-  ipcMain.handle('screenshots:delete', async (e, file) => {
+  handle('screenshots:list', async () => screenshotsCore.listScreenshots(saveGameDir()));
+  handle('screenshots:thumb', async (e, file) => shotDataUrl(file, 360, 80));
+  handle('screenshots:view', async (e, file) => shotDataUrl(file, 1280, 86));
+  handle('screenshots:delete', async (e, file) => {
     const f = await screenshotsCore.resolveShotFile(saveGameDir(), file);
     return trashOrLocal(f);
   });
-  ipcMain.handle('screenshots:open', async (e, file) => {
+  handle('screenshots:open', async (e, file) => {
     const f = await screenshotsCore.resolveShotFile(saveGameDir(), file);
     shell.showItemInFolder(f);
     return { ok: true };
   });
-  ipcMain.handle('screenshots:openDir', async () => {
+  handle('screenshots:openDir', async () => {
     const dir = path.join(saveGameDir(), 'screenshots');
     await fsp.mkdir(dir, { recursive: true });
     await shell.openPath(dir);
@@ -1968,12 +1971,12 @@ function registerIpc() {
       exists: fs.existsSync(file),
     };
   };
-  ipcMain.handle('servers:context', () => serversContext());
-  ipcMain.handle('servers:list', async () => serversMod.listServers(serversGameDir()));
-  ipcMain.handle('servers:add', async (e, payload) => serversMod.addServer(serversGameDir(), payload || {}));
-  ipcMain.handle('servers:update', async (e, { index, patch } = {}) => serversMod.updateServer(serversGameDir(), index, patch || {}));
-  ipcMain.handle('servers:remove', async (e, index) => serversMod.removeServer(serversGameDir(), index));
-  ipcMain.handle('servers:ping', async (e, address) => serversMod.pingServer(address));
+  handle('servers:context', () => serversContext());
+  handle('servers:list', async () => serversMod.listServers(serversGameDir()));
+  handle('servers:add', async (e, payload) => serversMod.addServer(serversGameDir(), payload || {}));
+  handle('servers:update', async (e, { index, patch } = {}) => serversMod.updateServer(serversGameDir(), index, patch || {}));
+  handle('servers:remove', async (e, index) => serversMod.removeServer(serversGameDir(), index));
+  handle('servers:ping', async (e, address) => serversMod.pingServer(address));
 }
 
 /** 给加载器安装器准备 Java；没有就按版本要求直接下载，不再弹确认框 */

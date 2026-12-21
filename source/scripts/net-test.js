@@ -765,6 +765,93 @@ async function main() {
         && fs.readFileSync(p21).equals(payload) && (counts['/slow-stream'] || 0) - slow21Before === 1
     );
 
+    // 22. cancelAllActive 立即移除已中止控制器：旧下载仍被取消并清理，紧接着的新下载不被误伤
+    const gc22 = new AbortController();
+    net.addCancelController(gc22);
+    const p22old = dest('global-cancel-old.bin');
+    const p22new = dest('global-cancel-new.bin');
+    const slow22Before = counts['/slow-stream'] || 0;
+    let e22old = null;
+    const dl22old = net.downloadFile(`${base}/slow-stream`, p22old, {
+      sha1, size: payload.length, retries: 1, timeout: 60000, idleTimeout: 5000,
+    }).catch((e) => { e22old = e; });
+    await sleep(100);
+    const t22 = Date.now();
+    const had22 = net.cancelAllActive();
+    const immediatelyClean22 = net.isCancelled() === false;
+    let e22new = null;
+    const r22new = await net.downloadFile(`${base}/ok`, p22new, {
+      sha1, size: payload.length, retries: 1, timeout: 60000,
+    }).catch((e) => { e22new = e; return null; });
+    await dl22old;
+    const dt22 = Date.now() - t22;
+    ok(
+      '全局取消立即移除已中止控制器，旧下载仍被中止并清理，紧接着的新下载不被误取消',
+      had22 === true && immediatelyClean22 && !!e22old && e22old.code === 'TASK_CANCELLED'
+        && !!r22new && !e22new && r22new.bytes === payload.length && fs.readFileSync(p22new).equals(payload)
+        && dt22 < 2000 && !fs.existsSync(p22old) && !fs.existsSync(p22old + '.tmp') && !fs.existsSync(p22old + '.tmp.json')
+        && (counts['/slow-stream'] || 0) - slow22Before === 1 && !net.isCancelled()
+    );
+
+    // 23. 同目标旧共享下载已被全局取消但尚未清理完：紧接着的新任务等待清理后重新下载成功
+    const gc23 = new AbortController();
+    net.addCancelController(gc23);
+    const p23 = dest('global-cancel-coalesce.bin');
+    const slow23Before = counts['/slow-stream'] || 0;
+    let e23old = null;
+    const dl23old = net.downloadFile(`${base}/slow-stream`, p23, {
+      sha1, size: payload.length, retries: 1, timeout: 60000, idleTimeout: 5000,
+    }).catch((e) => { e23old = e; });
+    await sleep(110);
+    const t23 = Date.now();
+    net.cancelAllActive();
+    let e23new = null;
+    const r23new = await net.downloadFile(`${base}/ok`, p23, {
+      sha1, size: payload.length, retries: 1, timeout: 60000,
+    }).catch((e) => { e23new = e; return null; });
+    await dl23old;
+    ok(
+      '旧共享下载因全局取消正在清理时，新任务不会加入旧任务，而是等待后重新下载成功',
+      !!e23old && e23old.code === 'TASK_CANCELLED' && !!r23new && !e23new && r23new.bytes === payload.length
+        && fs.readFileSync(p23).equals(payload) && Date.now() - t23 < 2000
+        && (counts['/slow-stream'] || 0) - slow23Before === 1
+        && !fs.existsSync(p23 + '.tmp') && !fs.existsSync(p23 + '.tmp.json') && !net.isCancelled()
+    );
+
+    // 24. 取消作用域隔离：旧作用域内后续网络调用仍识别已取消，外部新调用照常开始
+    const p24old = dest('scope-cancel-old.bin');
+    const p24new = dest('scope-cancel-new.bin');
+    let scope24Result = null;
+    let scope24CancelAt = 0;
+    const scope24Done = net.runInCancelScope(async () => {
+      const gc24 = new AbortController();
+      net.addCancelController(gc24);
+      const oldReq = net.downloadFile(`${base}/slow-stream`, p24old, {
+        sha1, size: payload.length, retries: 1, timeout: 60000, idleTimeout: 5000,
+      }).catch((e) => e);
+      await sleep(100);
+      scope24CancelAt = Date.now();
+      net.cancelAllActive();
+      const inScopeAfterCancel = await net.fetchJson(`${base}/ok`, { retries: 1, timeout: 5000 }).then(() => null, (e) => e);
+      const oldErr = await oldReq;
+      scope24Result = { inScopeAfterCancel, oldErr };
+    });
+    // 等旧作用域触发全局取消后，立即在外部（新作用域）发起下载
+    const wait24 = Date.now() + 3000;
+    while (!scope24CancelAt && Date.now() < wait24) await sleep(5);
+    let e24new = null;
+    const r24new = await net.downloadFile(`${base}/ok`, p24new, {
+      sha1, size: payload.length, retries: 1, timeout: 60000,
+    }).catch((e) => { e24new = e; return null; });
+    await scope24Done;
+    ok(
+      '旧取消作用域内后续调用继续返回 TASK_CANCELLED，新作用域下载不受影响',
+      !!scope24Result && !!scope24Result.inScopeAfterCancel && scope24Result.inScopeAfterCancel.code === 'TASK_CANCELLED'
+        && !!scope24Result.oldErr && scope24Result.oldErr.code === 'TASK_CANCELLED'
+        && !!r24new && !e24new && r24new.bytes === payload.length && fs.readFileSync(p24new).equals(payload)
+        && !fs.existsSync(p24old) && !fs.existsSync(p24old + '.tmp') && !net.isCancelled()
+    );
+
     console.log(`\n下载看门狗与分段回退测试：${pass}/${pass} 通过`);
   } finally {
     for (const t of timers) clearInterval(t);

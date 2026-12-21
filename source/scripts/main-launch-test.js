@@ -38,6 +38,8 @@ const scenario = {
   refreshMode: 'hang',
   refreshCalled: 0,
   refreshSignals: [],
+  javaTaskMode: false,
+  javaTaskCalls: 0,
 };
 
 class FakeWebContents {
@@ -139,6 +141,24 @@ const javaStub = {
   installJava: async (major, opts) => {
     scenario.installCalled++;
     scenario.installSignal = opts.signal;
+    if (scenario.javaTaskMode) {
+      scenario.javaTaskCalls++;
+      return await new Promise((resolve, reject) => {
+        const started = Date.now();
+        const timer = setInterval(() => {
+          if (net.isCancelled()) {
+            clearInterval(timer);
+            const err = new Error('已取消');
+            err.name = 'AbortError';
+            err.code = 'TASK_CANCELLED';
+            reject(err);
+          } else if (Date.now() - started >= 180) {
+            clearInterval(timer);
+            resolve({ path: `/fake/java-${major}`, major, version: `fake-${major}`, cached: false });
+          }
+        }, 10);
+      });
+    }
     return await new Promise((resolve, reject) => {
       const onAbort = () => {
         const err = new Error('已取消');
@@ -363,6 +383,28 @@ async function main() {
   // 5. 空闲状态停止返回 cancelled=true 且不报错
   const stopIdle = await call('launch:stop');
   ok('空闲状态停止返回 cancelled=true 且状态保持干净', stopIdle.ok && stopIdle.cancelled === true && (await call('launch:status')).running === false);
+
+  // 6. 全局取消任务后立即新开任务：旧任务在自身作用域内继续收尾取消，新任务不被旧控制器误伤
+  scenario.javaTaskMode = true;
+  scenario.javaTaskCalls = 0;
+  const doneBeforeJavaTask = sent.filter((x) => x.channel === 'task:done').length;
+  const oldJavaTask = call('java:download', 21);
+  const cancelJavaTask = await call('task:cancel');
+  ok('task:cancel 立即移除已中止控制器且全局状态恢复干净', cancelJavaTask.ok === true && cancelJavaTask.cancelled === true && net.isCancelled() === false);
+  const newJavaTask = call('java:download', 21);
+  const oldJavaResult = await oldJavaTask;
+  const newJavaResult = await newJavaTask;
+  const doneAfterJavaTask = sent.filter((x) => x.channel === 'task:done').slice(doneBeforeJavaTask);
+  ok(
+    '全局取消后的旧 Java 任务仍被取消，紧接着的新 Java 任务立即开始并成功',
+    oldJavaResult.ok === false && /已取消/.test(oldJavaResult.error) && newJavaResult.ok === true
+      && newJavaResult.major === 21 && newJavaResult.path === '/fake/java-21' && scenario.javaTaskCalls === 2
+      && doneAfterJavaTask.length === 2
+      && doneAfterJavaTask.some((x) => x.payload.cancelled === true && /安装 Java 21/.test(x.payload.title))
+      && doneAfterJavaTask.some((x) => x.payload.success === true && /安装 Java 21/.test(x.payload.title))
+      && net.isCancelled() === false
+  );
+  scenario.javaTaskMode = false;
 
   console.log(`\n主进程启动 IPC 集成回归：${pass}/${pass} 通过`);
 }

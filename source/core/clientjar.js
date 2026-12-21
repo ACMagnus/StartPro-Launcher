@@ -10,20 +10,74 @@ const fs = require('fs');
 const path = require('path');
 const { versionDir, readVersionJson } = require('./version');
 
+function readExact(fd, length, position) {
+  const buf = Buffer.alloc(length);
+  const n = fs.readSync(fd, buf, 0, length, position);
+  return n === length ? buf : null;
+}
+
+/**
+ * 校验 EOCD 指向的中央目录结构，避免仅凭文件尾恰好出现 PK\x05\x06 就误判为独立客户端 jar。
+ * 仅接受标准单卷 ZIP（不支持 ZIP64 / 分卷）：磁盘号必须为 0，中央目录必须紧邻 EOCD，
+ * 每个中央目录项签名/长度都必须自洽，且首尾条目的本地文件头签名必须存在。
+ */
+function validateZipStructure(fd, size, eocdPos, eocd) {
+  const disk = eocd.readUInt16LE(4);
+  const cdDisk = eocd.readUInt16LE(6);
+  const entriesOnDisk = eocd.readUInt16LE(8);
+  const totalEntries = eocd.readUInt16LE(10);
+  const cdSize = eocd.readUInt32LE(12);
+  const cdOffset = eocd.readUInt32LE(16);
+  if (disk !== 0 || cdDisk !== 0 || entriesOnDisk !== totalEntries) return false;
+  // ZIP64 字段为哨兵值：本函数不做完整 ZIP64 解析，保守返回 false，让它回退底座 jar 启动
+  if (totalEntries === 0xffff || cdSize === 0xffffffff || cdOffset === 0xffffffff) return false;
+  if (cdOffset + cdSize !== eocdPos) return false;
+  if (totalEntries === 0) return cdSize === 0 && cdOffset === eocdPos;
+  if (cdSize < 46 || cdSize < totalEntries * 46 || cdSize > 32 * 1024 * 1024) return false;
+  const cd = readExact(fd, cdSize, cdOffset);
+  if (!cd) return false;
+  let p = 0;
+  let firstLocal = -1;
+  let lastLocal = -1;
+  for (let idx = 0; idx < totalEntries; idx++) {
+    if (p + 46 > cdSize || cd.readUInt32LE(p) !== 0x02014b50) return false;
+    const nameLen = cd.readUInt16LE(p + 28);
+    const extraLen = cd.readUInt16LE(p + 30);
+    const commentLen = cd.readUInt16LE(p + 32);
+    const localOffset = cd.readUInt32LE(p + 42);
+    if (localOffset >= cdOffset) return false;
+    if (idx === 0) firstLocal = localOffset;
+    lastLocal = localOffset;
+    p += 46 + nameLen + extraLen + commentLen;
+    if (p > cdSize) return false;
+  }
+  if (p !== cdSize) return false;
+  for (const offset of new Set([firstLocal, lastLocal])) {
+    if (offset + 30 > cdOffset) return false;
+    const sig = readExact(fd, 4, offset);
+    if (!sig || sig.readUInt32LE(0) !== 0x04034b50) return false;
+  }
+  return true;
+}
+
 function isZipFile(file, size) {
   let fd;
   try {
+    if (!Number.isFinite(size)) size = fs.statSync(file).size;
     if (!size || size < 22) return false;
     fd = fs.openSync(file, 'r');
     const tailLen = Math.min(65557, size); // EOCD 固定 22 字节 + 最多 65535 字节注释
     const buf = Buffer.alloc(tailLen);
     const read = fs.readSync(fd, buf, 0, tailLen, size - tailLen);
     if (read !== tailLen) return false;
-    for (let i = tailLen - 22; i >= 0; i--) {
-      if (buf[i] === 0x50 && buf[i + 1] === 0x4b && buf[i + 2] === 0x05 && buf[i + 3] === 0x06) {
-        const commentLen = buf.readUInt16LE(i + 20);
-        if (i + 22 + commentLen === tailLen) return true;
-      }
+    let checked = 0;
+    for (let i = tailLen - 22; i >= 0 && checked < 16; i--) {
+      if (buf[i] !== 0x50 || buf[i + 1] !== 0x4b || buf[i + 2] !== 0x05 || buf[i + 3] !== 0x06) continue;
+      const commentLen = buf.readUInt16LE(i + 20);
+      if (i + 22 + commentLen !== tailLen) continue;
+      checked++;
+      const eocdPos = size - tailLen + i;
+      if (validateZipStructure(fd, size, eocdPos, buf.subarray(i, i + 22))) return true;
     }
     return false;
   } catch {

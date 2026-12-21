@@ -12,9 +12,51 @@ const crypto = require('crypto');
 const assert = require('assert');
 const { repairVersion, clientJarTarget } = require('../core/repair');
 const { checkLaunchFiles, resolveClientJar } = require('../core/launch');
+const { isZipFile } = require('../core/clientjar');
 
 const payload = Buffer.from('REAL-CLIENT-JAR-PAYLOAD-0123456789', 'utf8');
 const payloadSha1 = crypto.createHash('sha1').update(payload).digest('hex');
+
+/** 生成一个结构合规的最小标准 ZIP（仅用于校验逻辑测试） */
+function buildZip(entries) {
+  const locals = [];
+  const centrals = [];
+  let offset = 0;
+  for (const { name, data } of entries) {
+    const nameBuf = Buffer.from(name, 'utf8');
+    const dataBuf = Buffer.from(data || '');
+    const local = Buffer.alloc(30 + nameBuf.length);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(0, 8);
+    local.writeUInt32LE(0, 14);
+    local.writeUInt32LE(dataBuf.length, 18);
+    local.writeUInt32LE(dataBuf.length, 22);
+    local.writeUInt16LE(nameBuf.length, 26);
+    nameBuf.copy(local, 30);
+    const central = Buffer.alloc(46 + nameBuf.length);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt32LE(0, 16);
+    central.writeUInt32LE(dataBuf.length, 20);
+    central.writeUInt32LE(dataBuf.length, 24);
+    central.writeUInt16LE(nameBuf.length, 28);
+    central.writeUInt32LE(offset, 42);
+    nameBuf.copy(central, 46);
+    locals.push(local, dataBuf);
+    centrals.push(central);
+    offset += local.length + dataBuf.length;
+  }
+  const cd = Buffer.concat(centrals);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(cd.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, cd, eocd]);
+}
 
 let passed = 0;
 function ok(name, cond) {
@@ -172,6 +214,91 @@ function ok(name, cond) {
         && tChild6.ok && tChild6.path === baseJar6);
     const rChild6 = await repairVersion(child6, { gameDir: game6, mirror: 'official' });
     ok('跳过损坏子 jar 使用完整底座时不产生额外下载', rChild6.fixed.client === 0 && requests === 5);
+
+    // 8. ZIP 校验加固：合规多条目 ZIP 与空 ZIP 通过，伪造 EOCD 尾部/随机损坏数据被拒绝
+    const zipDir = path.join(root, 'zip-check');
+    fs.mkdirSync(zipDir, { recursive: true });
+    const goodZip = buildZip([
+      { name: 'META-INF/MANIFEST.MF', data: 'Manifest-Version: 1.0\r\n\r\n' },
+      { name: 'net/minecraft/client/main/Main.class', data: Buffer.from([0xca, 0xfe, 0xba, 0xbe, 1, 2, 3]) },
+    ]);
+    const goodZipFile = path.join(zipDir, 'good.zip');
+    fs.writeFileSync(goodZipFile, goodZip);
+    const emptyZip = Buffer.alloc(22);
+    emptyZip.writeUInt32LE(0x06054b50, 0);
+    const emptyZipFile = path.join(zipDir, 'empty.zip');
+    fs.writeFileSync(emptyZipFile, emptyZip);
+    const fakeTail = Buffer.concat([Buffer.alloc(128, 0x41), emptyZip]);
+    const fakeTailFile = path.join(zipDir, 'fake-tail.zip');
+    fs.writeFileSync(fakeTailFile, fakeTail);
+    ok(
+      '结构合规的多条目 ZIP 与标准空 ZIP 通过校验，伪造 EOCD 尾部被拒绝',
+      isZipFile(goodZipFile, goodZip.length) && isZipFile(emptyZipFile, 22)
+        && !isZipFile(fakeTailFile, fakeTail.length)
+    );
+
+    // 9. 截断 ZIP、损坏中央目录签名、EOCD 条目数不匹配均被拒绝
+    const truncatedFile = path.join(zipDir, 'truncated.zip');
+    fs.writeFileSync(truncatedFile, goodZip.subarray(0, goodZip.length - 7));
+    const eocdPos = goodZip.length - 22;
+    const cdOffset = goodZip.readUInt32LE(eocdPos + 16);
+    const badCdSig = Buffer.from(goodZip);
+    badCdSig[cdOffset] = 0;
+    const badCdSigFile = path.join(zipDir, 'bad-cd-sig.zip');
+    fs.writeFileSync(badCdSigFile, badCdSig);
+    const badCount = Buffer.from(goodZip);
+    badCount.writeUInt16LE(3, eocdPos + 8);
+    badCount.writeUInt16LE(3, eocdPos + 10);
+    const badCountFile = path.join(zipDir, 'bad-count.zip');
+    fs.writeFileSync(badCountFile, badCount);
+    ok(
+      '截断 ZIP、损坏中央目录签名与错误条目数均被拒绝',
+      !isZipFile(truncatedFile, fs.statSync(truncatedFile).size) && !isZipFile(badCdSigFile, badCdSig.length)
+        && !isZipFile(badCountFile, badCount.length)
+    );
+
+    // 10. 子版本伪造 EOCD 尾部的残片不能冒充独立 jar：回退底座并在修复时补全底座
+    const game7 = path.join(root, 'game7');
+    const baseDir7 = writeJson(game7, '1.19.2', {
+      id: '1.19.2', type: 'release', mainClass: 'net.minecraft.client.main.Main', libraries: [], downloads: { client: clientMeta() },
+    });
+    const baseJar7 = path.join(baseDir7, '1.19.2.jar');
+    const child7 = '1.19.2-Fabric 0.15.0';
+    const childDir7 = writeJson(game7, child7, { id: child7, inheritsFrom: '1.19.2', type: 'fabric', mainClass: 'net.fabricmc.loader.impl.launch.knot.KnotClient', libraries: [] });
+    const childJar7 = path.join(childDir7, `${child7}.jar`);
+    fs.writeFileSync(childJar7, fakeTail);
+    const cChild7Before = checkLaunchFiles(child7, game7);
+    const tChild7 = clientJarTarget(child7, game7);
+    ok(
+      '子版本伪造 EOCD 尾部残片不被当作有效独立 jar，仍指向待补全的底座 jar',
+      cChild7Before.ok === false && cChild7Before.missingClient === true && resolveClientJar(child7, game7) === null
+        && !tChild7.ok && tChild7.path === baseJar7
+    );
+    const rChild7 = await repairVersion(child7, { gameDir: game7, mirror: 'official' });
+    ok(
+      '伪造尾部残片存在时修复补全底座 jar，启动检查随后通过与底座复用',
+      rChild7.fixed.client === 1 && requests === 6 && fs.readFileSync(baseJar7).equals(payload)
+        && checkLaunchFiles(child7, game7).ok === true && resolveClientJar(child7, game7) === baseJar7
+        && fs.readFileSync(childJar7).equals(fakeTail)
+    );
+
+    // 11. 子版本真实多条目独立 jar（大小与底座不同）仍被正确复用，不误触发底座下载
+    const game8 = path.join(root, 'game8');
+    writeJson(game8, '1.19.2', {
+      id: '1.19.2', type: 'release', mainClass: 'net.minecraft.client.main.Main', libraries: [], downloads: { client: clientMeta() },
+    });
+    const child8 = '1.19.2-Fabric 0.15.0';
+    const childDir8 = writeJson(game8, child8, { id: child8, inheritsFrom: '1.19.2', type: 'fabric', mainClass: 'net.fabricmc.loader.impl.launch.knot.KnotClient', libraries: [] });
+    const childJar8 = path.join(childDir8, `${child8}.jar`);
+    fs.writeFileSync(childJar8, goodZip);
+    const tChild8 = clientJarTarget(child8, game8);
+    const rChild8 = await repairVersion(child8, { gameDir: game8, mirror: 'official' });
+    ok(
+      '子版本结构合规的多条目独立 jar 被直接复用且不触发额外下载',
+      tChild8.ok && tChild8.path === childJar8 && resolveClientJar(child8, game8) === childJar8
+        && checkLaunchFiles(child8, game8).ok === true && rChild8.fixed.client === 0 && requests === 6
+        && !fs.existsSync(path.join(game8, 'versions', '1.19.2', '1.19.2.jar'))
+    );
 
     console.log(`\n全部通过：${passed} 项`);
   } finally {

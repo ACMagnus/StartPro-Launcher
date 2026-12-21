@@ -7,22 +7,55 @@ const path = require('path');
 const crypto = require('crypto');
 const { Readable, Transform } = require('stream');
 const { pipeline } = require('stream/promises');
+const { AsyncLocalStorage } = require('async_hooks');
 const fsp = fs.promises;
 
-const UA = 'StartPro/1.5.15 (Electron)';
+const UA = 'StartPro/1.5.16 (Electron)';
 
-/* ---------- 任务取消：所有进行中的任务共用一组 AbortController ---------- */
+/* ---------- 任务取消：全局活动控制器 + 每个异步调用链独立的作用域 ---------- */
 const cancelControllers = new Set();
-function addCancelController(c) { if (c) cancelControllers.add(c); }
-function removeCancelController(c) { cancelControllers.delete(c); }
+// 每次 IPC 任务调用或顶层网络调用拥有独立作用域，记录本次调用链创建/继承的控制器。
+// cancelAllActive 立即从全局集合移除已取消控制器，避免新任务被旧控制器误伤；
+// 旧调用链仍通过自己的作用域看到已中止的控制器，继续收尾清理而不是被当作失败后重试。
+const cancelScope = new AsyncLocalStorage();
+
+function currentCancelControllers() {
+  const scope = cancelScope.getStore();
+  return scope ? Array.from(scope) : Array.from(cancelControllers);
+}
+/** 为一次 IPC 处理/任务调用建立独立取消作用域，异步链和定时器都会自动继承 */
+function runInCancelScope(fn) {
+  return cancelScope.run(new Set(), fn);
+}
+/** 顶层网络调用若不在任务作用域内，则快照当前全局控制器，保证取消后旧请求仍能感知中止 */
+function withCancelScope(fn) {
+  return function (...args) {
+    if (cancelScope.getStore()) return fn.apply(this, args);
+    const snapshot = new Set(cancelControllers);
+    return cancelScope.run(snapshot, () => fn.apply(this, args));
+  };
+}
+function addCancelController(c) {
+  if (!c) return;
+  cancelControllers.add(c);
+  const scope = cancelScope.getStore();
+  if (scope) scope.add(c);
+}
+function removeCancelController(c) {
+  // 只从全局活动集合移除；当前调用作用域保留引用，旧流程收尾阶段仍能识别自己被取消
+  cancelControllers.delete(c);
+}
 function cancelAllActive() {
   let n = 0;
-  for (const c of cancelControllers) {
+  let removed = 0;
+  for (const c of Array.from(cancelControllers)) {
+    cancelControllers.delete(c);
+    removed++;
     if (!c.signal.aborted) {
       try { c.abort(); n++; } catch {}
     }
   }
-  return n > 0 || cancelControllers.size > 0;
+  return n > 0 || removed > 0;
 }
 function cancelError() {
   const e = new Error('已取消');
@@ -32,6 +65,11 @@ function cancelError() {
 }
 function isCancelled(signal) {
   if (signal && signal.aborted) return true;
+  const scope = cancelScope.getStore();
+  if (scope) {
+    for (const c of scope) if (c.signal.aborted) return true;
+    return false;
+  }
   for (const c of cancelControllers) if (c.signal.aborted) return true;
   return false;
 }
@@ -39,11 +77,13 @@ function throwIfCancelled(signal) { if (isCancelled(signal)) throw cancelError()
 function reqSignal(timeout, extraSignal) {
   const list = [];
   if (timeout) list.push(AbortSignal.timeout(timeout));
-  for (const c of cancelControllers) list.push(c.signal);
+  const scope = cancelScope.getStore();
+  for (const c of (scope || cancelControllers)) list.push(c.signal);
   if (extraSignal) list.push(extraSignal);
   if (!list.length) return undefined;
-  if (list.length === 1) return list[0];
-  return AbortSignal.any ? AbortSignal.any(list) : list[0];
+  const unique = Array.from(new Set(list));
+  if (unique.length === 1) return unique[0];
+  return AbortSignal.any ? AbortSignal.any(unique) : unique[0];
 }
 
 async function fetchJson(url, { timeout = 20000, retries = 3, fallbackUrls = [], signal = null } = {}) {
@@ -752,10 +792,21 @@ function downloadFile(url, dest, opts = {}) {
   const key = path.resolve(dest);
   const options = opts || {};
   const callerSignal = options.signal || null;
-  if (callerSignal && callerSignal.aborted) return Promise.reject(cancelError());
+  if (isCancelled(callerSignal)) return Promise.reject(cancelError());
   const running = inflightDownloads.get(key);
   if (running) {
-    if (running.state === 'running') return attachDownloadSubscriber(running, options);
+    if (running.state === 'running') {
+      // 旧任务已被全局/所属任务取消，但底层清理尚未结束：新任务不能加入这个注定失败的共享任务，
+      // 也不能被旧作用域中的已中止控制器误伤，等旧任务清理完再以新作用域重新开始。
+      const staleByScope = running.cancelControllers && running.cancelControllers.some((c) => c.signal.aborted);
+      if (staleByScope) {
+        return running.jobDone.then(
+          () => downloadFile(url, dest, opts),
+          () => downloadFile(url, dest, opts)
+        );
+      }
+      return attachDownloadSubscriber(running, options);
+    }
     return running.jobDone.then(
       () => downloadFile(url, dest, opts),
       () => downloadFile(url, dest, opts)
@@ -766,6 +817,7 @@ function downloadFile(url, dest, opts = {}) {
     key,
     state: 'running',
     controller: new AbortController(),
+    cancelControllers: currentCancelControllers(),
     subscribers: new Set(),
     jobDone: new Promise((resolve) => { finishJob = resolve; }),
   };
@@ -805,4 +857,15 @@ function downloadFile(url, dest, opts = {}) {
   return callerPromise;
 }
 
-module.exports = { fetchJson, fetchText, downloadFile, pool, sha1File, sha256File, exists, applyMirror, UA, segmentsFor, blockSizeFor, probeRemote, isProxyUrl, SEG_MIN, downloadSegmented, downloadOnce, DL_IDLE, addCancelController, removeCancelController, cancelAllActive, cancelError, isCancelled, throwIfCancelled, reqSignal };
+module.exports = {
+  fetchJson: withCancelScope(fetchJson),
+  fetchText: withCancelScope(fetchText),
+  downloadFile: withCancelScope(downloadFile),
+  pool: withCancelScope(pool),
+  probeRemote: withCancelScope(probeRemote),
+  downloadSegmented: withCancelScope(downloadSegmented),
+  downloadOnce: withCancelScope(downloadOnce),
+  sha1File, sha256File, exists, applyMirror, UA, segmentsFor, blockSizeFor, isProxyUrl, SEG_MIN, DL_IDLE,
+  addCancelController, removeCancelController, cancelAllActive, cancelError, isCancelled, throwIfCancelled, reqSignal,
+  runInCancelScope,
+};
