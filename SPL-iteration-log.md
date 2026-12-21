@@ -436,3 +436,34 @@
   - 历史未完成验证项保持不变：NeoForge 1.21.4（21.4.161）实机安装受 JDK 21 默认信任库 PKIX 与 `maven.neoforged.net` 503/超时阻塞，仅离线 mock；Windows 文件替换式自更新未在真实 Windows Electron 实机验证；macOS 自动安装仅路径/命令模拟与离线测试；分段 `.tmp` 跨进程恢复在源文件内容变化时仍依赖最终 SHA-256 兜底重下。
   - GitHub Pages 偶发 503/超时（本轮 20 轮巡检中首页 3 次、`update.json` 3 次、`SHA256SUMS.txt` 2 次异常，随后均恢复），raw 回退 20/20 稳定；属托管侧网络抖动。
 - 本轮结束：2026-12-21 08:35（自 2026-12-21 08:00:26 起实际迭代约 34–35 分钟，满足不少于 30 分钟约束）。
+
+### 1.5.16：取消作用域隔离与客户端 jar ZIP 结构校验
+- 改动：
+  - `core/net.js`（全局任务取消不再污染新任务）：引入基于 `AsyncLocalStorage` 的取消作用域，每次 IPC 调用和顶层网络调用拥有独立控制器集合；`cancelAllActive()` 在 abort 后立即把已中止控制器从全局 `cancelControllers` 移除，旧调用链仍通过自身作用域识别取消并清理，新调用链立即恢复正常；`makeTask.cancel` / `removeCancelController` 仍只影响全局集合，作用域保留已取消引用直到旧处理结束；`downloadFile` 在入口先判断当前作用域是否已取消，遇到同目标仍在运行但所属控制器已中止的旧共享下载时等待 `jobDone` 后以新作用域重试，避免加入注定失败的旧任务或撞上旧 `.tmp` 清理；`fetchJson`、`fetchText`、`downloadFile`、`pool`、`probeRemote`、`downloadSegmented`、`downloadOnce` 均经 `withCancelScope` 包装，兼容非 IPC 调用的快照语义。
+  - `main.js`（IPC 调用隔离）：`registerIpc` 内统一通过 `handle(channel, fn)` 注册全部 130 个 IPC 处理器，每次调用用 `net.runInCancelScope` 建立独立作用域，异步链与定时器自动继承；取消旧任务后紧接着启动的新任务不会看到旧已中止控制器，旧任务收尾仍能识别取消。
+  - `core/clientjar.js`（ZIP 结构校验加固）：`isZipFile` 除匹配尾部 EOCD 签名与注释长度外，新增 `validateZipStructure` 核对单卷磁盘号、条目数一致、中央目录紧邻 EOCD、中央目录大小/条目数边界、逐项中央目录签名与可变长度字段推进、首尾条目本地文件头签名与偏移边界；最多检查 16 个候选 EOCD，ZIP64 哨兵值保守判为无效并回退底座 jar；读取失败/越界/损坏均安全返回 false。
+  - 测试更新：
+    - `scripts/net-test.js` 37 → 40 项：`cancelAllActive` 立即移除控制器且旧下载仍被中止清理、紧接着新下载成功；同目标旧共享下载取消清理期间新任务等待后重下成功；旧取消作用域内后续 `fetchJson` 继续返回 `TASK_CANCELLED`，外部新作用域下载不受影响。
+    - `scripts/main-launch-test.js` 23 → 25 项：真实 `main.js` 的 `java:download` 任务在 `task:cancel` 后全局清理立即完成，旧任务在自身作用域内以已取消结束，紧接着新开的 Java 任务立即执行并成功、两次 `task:done` 状态正确；`javaStub` 增加按作用域真实轮询 `net.isCancelled()` 的任务模式。
+    - `scripts/repair-test.js` 22 → 27 项：新增多条目合规 ZIP/标准空 ZIP/伪造 EOCD 尾部校验，截断、损坏中央目录签名、错误条目数拒绝；子版本伪造尾部残片不冒充独立 jar、回退底座并在修复时补全；子版本结构合规多条目独立 jar 直接复用且不额外下载。
+    - README、`运行说明.txt` 同步 1.5.16 版本号、功能表、测试数量与命令说明。
+  - 版本与下载站：升级 **1.5.16**（`package.json`、`package-lock.json`、各 UA 版本、`main.js`、`renderer/index.html`、`README.md`、`运行说明.txt`）；重建 `StartPro-Web.html`（599,710 B，SHA-256 `6232dbab5dded5e7cfee9be0b58338d2a7b68fd92e4966999faac8e2ddd2ca56`）；下载站 `index.html`、`update.json`、`SHA256SUMS.txt` 同步 1.5.16，新增当前版本日志卡并将 1.5.15 改为版本回顾，旧 1.5.15 下载链接与哈希残留清零。
+- 验证：
+  - 语法检查通过：源码 main.js / preload.js / core / scripts / renderer 全部 JS `node --check` 通过。
+  - 19 组离线回归全部通过：config 21、crash 7、launch、installer 13、install 4、net 40、updater 14、saves 6、java 19、diagnostics、accounts 21、version 39、servers 23、packexport 18、content 23、repair 27、launch-session 24、main-launch 25、authlib 4；源码目录与发行 asar 解包副本（`env -u NODE_PATH`）各完整复跑一轮全部通过；关键 7 组（net / main-launch / repair / authlib / java / launch-session / accounts）连续 3 轮全部通过，另 main-launch 追加 3 轮、net 追加 2 轮全部通过。
+  - 界面回归：`ui-smoke.js` 26 步在桌面源码与 `StartPro-Web.html` 均通过且无 JS 异常（页面状态 select、versions 5、toasts 0）。
+  - 发行包与校验：`resources/app.asar` 1,527,692 B、87 条目（31 个 core 模块 + `node_modules/adm-zip@0.5.18` 23 条目），SHA-256 `8fdd22162fd4840a84c551ffad613184edd8944625c5af75a38d5a773078ade9`；`verify-release.js` 14/14 通过（发行目录与完整包解压目录各一次）；完整包/源码包 `unzip -t` 无错误，完整包解压后的 asar 与 `StartPro-Web.html` 哈希与发行目录一致；源码包不含 `node_modules`，版本为 1.5.16，解压复跑 net / main-launch / repair / authlib / launch-session 均通过且 `build-web.js` 重建产物与仓库逐字节一致。
+  - 真实网络 `--full` 自检（发行 asar 解包副本，`env -u NODE_PATH`，全新目录）：1.21.4 用时 22.8 s、1.20.1 用时 111.6 s，均退出 0；客户端 SHA-1 与官方清单一致、classpath 缺失 0、Java 兼容选择、Fabric 安装、Modrinth 搜索与启动链路全部通过，启动参数品牌版本 1.5.16。另用真实 1.21.4（28,335,587 B）与 1.20.1（23,028,853 B）官方客户端 jar 及 Fabric 合并版本验证 `inspectClientJar` / `isZipFile` 均通过。
+  - 更新链路实测（1.5.15 发行 asar 解包后 `env -u NODE_PATH`）：以 1.5.15 身份 `check` 首次 11,050 ms 发现 1.5.16，再次检查 822 ms 确认 `hasUpdate=true`、清单 SHA-256 与发行包一致；`stageUpdate` 16,972 ms 完成下载/校验/解压（31 次进度回调，105,374,282 B），暂存 `resources/app.asar`、`StartPro-Web.html`、`README.md`、`运行说明.txt` 经 SHA-256 / `cmp` 核对与 1.5.16 发行目录及源码逐字节一致。
+  - 线上核对：Release `v1.5.16` 非 draft / 非 prerelease（published_at `2026-12-21T01:11:23Z`），三个附件均 `uploaded`，GitHub 服务端 SHA-256 digest 与本地一致（完整包 `d08959...`、源码包 `a0934e...`、校验文件 `a4a10a...`），tag 指向功能 commit `6ed54053d282669ff4f7bdad175937f3774dd4eb`；Pages 对 `997d0bf` 构建 `built`；线上 `index.html`、`update.json`、`SHA256SUMS.txt` 与仓库逐字节一致，raw 清单一致，旧 v1.5.15 下载链接与哈希残留 0；无头 Chromium 抓取线上页标题「StartPro Launcher · 官方下载站」，含 `LATEST RELEASE · 1.5.16` 与当前版本日志卡；Release 源码包与校验文件下载后与本地逐字节一致，完整包由 1.5.15 更新链路按清单 SHA-256 校验通过，附件范围请求返回 206。
+  - 发布后线上巡检：09:13:03–09:22:04 共 20 轮：首页 17/20 次 200（第 5/9/14 轮 503）；`update.json` 20/20 次 200；`SHA256SUMS.txt` 18/20 次 200（第 7/20 轮 503）；raw 清单 19/20 次 200（第 1 轮超时 000，其余恢复）；Release 附件范围请求 19/20 次 206（第 1 轮跟随重定向返回 302，其余均 206）。09:26:51 最终复核首页、`update.json`、`SHA256SUMS.txt`、raw 全部 200 且与仓库逐字节一致，附件范围请求 206，Pages 构建 `built`（`997d0bf`）；最终复核见本轮结束前记录。
+- 发布：是。功能 commit `6ed5405`、下载站同步 commit `997d0bf` 均已推送 `origin/main`；Release `v1.5.16`：https://github.com/ACMagnus/StartPro-Launcher/releases/tag/v1.5.16
+  - `StartPro-Launcher-1.5.16.zip`（105,374,282 B）SHA-256：d08959e21e81c14da0d18e771193b31ce9d45b7287baa08289623e1cd12f0f15
+  - `StartPro-Launcher-1.5.16-source.zip`（931,443 B）SHA-256：a0934e73426425c1cf2c61ce7488f2ef3531285b6823943e26466782bd7414d3
+  - `StartPro-Launcher-1.5.16-SHA256SUMS.txt`（197 B）SHA-256：a4a10a4d7e482267f285dcc886ca81882b789088fc200e0f0eb062d5b35cd3af
+- 遗留/下轮优先：
+  - 1.5.15 两项遗留已解决：`cancelAllActive()` 立即移除已中止控制器并配合调用作用域保证旧流程继续取消；`isZipFile` 已升级为中央目录结构与首尾本地文件头校验，伪造 EOCD 尾部/损坏中央目录回归通过。
+  - ZIP 校验边界：当前仅接受标准单卷 ZIP，ZIP64 哨兵、分卷、中央目录与 EOCD 之间带归档数字签名/额外记录的非常规 ZIP 会保守判无效并回退底座 jar；官方 1.21.4/1.20.1 客户端 jar 与多条目普通独立 jar 实测通过，后续如遇到特殊打包的独立修改 jar 再扩展 ZIP64/额外记录解析；当前只核验首尾本地文件头，理论上仍可构造极小概率同时满足中央目录与首尾签名的伪造文件，下轮低优先可扩展为全量本地文件头边界抽检。
+  - 历史未完成验证项保持不变：NeoForge 1.21.4（21.4.161）实机安装受 JDK 21 默认信任库 PKIX 与 `maven.neoforged.net` 503/超时阻塞，仅离线 mock；Windows 文件替换式自更新未在真实 Windows Electron 实机验证；macOS 自动安装仅路径/命令模拟与离线测试；分段 `.tmp` 跨进程恢复在源文件内容变化时仍依赖最终 SHA-256 兜底重下。
+  - GitHub Pages 偶发 503/超时，raw 回退稳定；属托管侧网络抖动。
+- 本轮结束：2026-12-21 09:27（自 2026-12-21 08:56:45 起实际迭代约 30–31 分钟，满足不少于 30 分钟约束）。
