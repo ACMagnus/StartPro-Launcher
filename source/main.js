@@ -33,7 +33,7 @@ function getAdmZip() {
   return _AdmZip;
 }
 
-const { Config, MIRROR_HOSTS, normalizeGameDimension } = require('./core/config');
+const { Config, MIRROR_HOSTS, normalizeGameDimension, normalizeMemoryLimit } = require('./core/config');
 const { createLogger, normalizeLogLevel, redactText } = require('./core/logger');
 const { normalizeFilter, filterLogLines, summarizeLines, normalizeLogFile, describeLogFile, buildLogReport } = require('./core/log-viewer');
 const { normalizeDiagnosticsResult, buildDiagnosticsReport } = require('./core/diagnostics-report');
@@ -174,9 +174,12 @@ function effectiveLaunch(id) {
   let isolation = config.get('versionIsolation');
   if (vc.isolation === 'on') isolation = true;
   else if (vc.isolation === 'off') isolation = false;
-  let maxMemory = config.get('maxMemory');
+  let maxMemory = normalizeMemoryLimit(config.get('maxMemory'), 0);
   if (vc.memoryMode === 'auto') maxMemory = 0;
-  else if (vc.memoryMode === 'custom' && Number(vc.maxMemory) > 0) maxMemory = Number(vc.maxMemory);
+  else if (vc.memoryMode === 'custom') {
+    const vm = normalizeMemoryLimit(vc.maxMemory, 0);
+    if (vm > 0) maxMemory = vm;
+  }
   // 全局窗口模式必须真正生效：默认大小固定 854×480，只有选择“自定义”才使用保存的宽高。
   // 版本设置可单独覆盖：custom 用版本宽高；显式 default 覆盖全局自定义回到 854×480；留空跟随全局。
   const globalCustomWindow = config.get('windowMode') === 'custom';
@@ -495,6 +498,9 @@ function registerIpc() {
         if (abs !== prevDir && !Object.prototype.hasOwnProperty.call(patch, 'version')) patch.version = '';
       }
     }
+    if (patch && Object.prototype.hasOwnProperty.call(patch, 'maxMemory')) {
+      patch = { ...patch, maxMemory: normalizeMemoryLimit(patch.maxMemory, 0) };
+    }
     if (patch && Object.prototype.hasOwnProperty.call(patch, 'lanPort')) {
       const n = Math.round(Number(patch.lanPort));
       patch = { ...patch, lanPort: Number.isInteger(n) && n >= 1 && n <= 65535 ? n : 4445 };
@@ -657,6 +663,9 @@ function registerIpc() {
     // 与 settings:set 保持同一套校验，避免绕过界面直接导入非法值
     if (Object.prototype.hasOwnProperty.call(patch, 'logLevel')) {
       patch = { ...patch, logLevel: normalizeLogLevel(patch.logLevel) };
+    }
+    if (Object.prototype.hasOwnProperty.call(patch, 'maxMemory')) {
+      patch = { ...patch, maxMemory: normalizeMemoryLimit(patch.maxMemory, 0) };
     }
     if (Object.prototype.hasOwnProperty.call(patch, 'lanPort')) {
       const n = Math.round(Number(patch.lanPort));
@@ -1030,6 +1039,9 @@ function registerIpc() {
     if (Object.prototype.hasOwnProperty.call(clean, 'windowHeight')) {
       clean.windowHeight = normalizeGameDimension(clean.windowHeight, 480);
     }
+    if (Object.prototype.hasOwnProperty.call(clean, 'maxMemory')) {
+      clean.maxMemory = normalizeMemoryLimit(clean.maxMemory, 0);
+    }
     const map = { ...(config.get('versionSettings') || {}) };
     map[id] = { ...(map[id] || {}), ...clean };
     config.set({ versionSettings: map });
@@ -1138,7 +1150,7 @@ function registerIpc() {
     if (!acc || acc.type !== 'msa' || !acc.accessToken) return { ok: false };
     try {
       const res = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.33' },
+        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.34' },
         signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) return { ok: false };

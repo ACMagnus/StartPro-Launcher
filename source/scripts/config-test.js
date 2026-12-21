@@ -8,7 +8,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const assert = require('assert');
-const { Config, DEFAULTS, normalizeGameDimension } = require('../core/config');
+const { Config, DEFAULTS, normalizeGameDimension, normalizeMemoryLimit, GAME_MEMORY_MIN, GAME_MEMORY_MAX } = require('../core/config');
 const { buildBackup, sanitizeImported } = require('../core/configbackup');
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'spl-config-test-'));
@@ -222,6 +222,42 @@ try {
       && normalizeGameDimension(' 640.4 ', 480) === 640
       && normalizeGameDimension('', 854) === 854 && normalizeGameDimension(-1, 854) === 854
       && normalizeGameDimension(true, 854) === 854 && normalizeGameDimension(NaN, 480) === 480);
+
+  // 11. 旧配置/写入的全局与版本内存统一规范：0=自动，负数/非法回归自动，低于 512 抬到 512，超出封顶 1 TB
+  const d13 = dir('repair-memory');
+  fs.writeFileSync(path.join(d13, 'config.json'), JSON.stringify({
+    maxMemory: -100,
+    versionSettings: {
+      v1: { memoryMode: 'custom', maxMemory: -5 },
+      v2: { memoryMode: 'custom', maxMemory: 0 },
+      v3: { memoryMode: 'custom', maxMemory: 999999999 },
+      v4: { memoryMode: 'custom', maxMemory: 256 },
+      v5: { memoryMode: 'custom', maxMemory: ' 2048.6 ' },
+    },
+  }), 'utf8');
+  const memClean = new Config(d13);
+  const mv = memClean.get('versionSettings');
+  ok('加载旧配置时全局负内存回退自动、版本负/零内存回到自动并清除无效自定义模式',
+    memClean.get('maxMemory') === 0 && mv.v1.maxMemory === 0 && mv.v1.memoryMode === 'auto'
+      && mv.v2.maxMemory === 0 && mv.v2.memoryMode === 'auto');
+  ok('加载旧配置时版本内存低于 512 抬到 512、超大封顶 1 TB、字符串小数四舍五入',
+    mv.v3.maxMemory === GAME_MEMORY_MAX && mv.v3.memoryMode === 'custom'
+      && mv.v4.maxMemory === GAME_MEMORY_MIN && mv.v4.memoryMode === 'custom'
+      && mv.v5.maxMemory === 2049 && mv.v5.memoryMode === 'custom');
+  const d14 = dir('set-memory');
+  const memSet = new Config(d14);
+  memSet.set({ maxMemory: -50, versionSettings: { v1: { memoryMode: 'custom', maxMemory: -1 }, v2: { memoryMode: 'custom', maxMemory: 100 } } });
+  const ms = memSet.get('versionSettings');
+  ok('Config.set 同样规范化全局与版本内存上限并修正无效 memoryMode',
+    memSet.get('maxMemory') === 0 && ms.v1.maxMemory === 0 && ms.v1.memoryMode === 'auto'
+      && ms.v2.maxMemory === 512 && ms.v2.memoryMode === 'custom');
+  ok('normalizeMemoryLimit 边界：0/负数/空白/非法值回退自动，512–1048576 闭区间取整',
+    normalizeMemoryLimit(0, 0) === 0 && normalizeMemoryLimit(-5, 0) === 0 && normalizeMemoryLimit('', 0) === 0
+      && normalizeMemoryLimit('  ', 0) === 0 && normalizeMemoryLimit('abc', 0) === 0 && normalizeMemoryLimit(true, 0) === 0
+      && normalizeMemoryLimit(NaN, 0) === 0 && normalizeMemoryLimit(Infinity, 0) === 0
+      && normalizeMemoryLimit(1, 0) === 512 && normalizeMemoryLimit(511.6, 0) === 512
+      && normalizeMemoryLimit(' 1024.4 ', 0) === 1024 && normalizeMemoryLimit(1048577, 0) === 1048576
+      && normalizeMemoryLimit(4096, 0) === 4096);
 
   console.log(`\n配置持久化与备份测试：${pass}/${pass} 通过`);
 } finally {

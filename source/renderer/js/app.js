@@ -75,6 +75,18 @@
     return Math.max(1, Math.min(16384, n));
   };
 
+  // 内存上限（MB）：0 = 自动；非零值规范为 512–1048576 的整数，负数/空白/非法值回退 fallback
+  PCL.MEMORY_MIN = 512;
+  PCL.MEMORY_MAX = 1048576;
+  PCL.normalizeMemoryLimit = (value, fallback = 0) => {
+    if (typeof value !== 'number' && typeof value !== 'string') return fallback;
+    if (typeof value === 'string' && !value.trim()) return fallback;
+    const n = Math.round(Number(value));
+    if (!Number.isFinite(n)) return fallback;
+    if (n <= 0) return 0;
+    return Math.max(PCL.MEMORY_MIN, Math.min(PCL.MEMORY_MAX, n));
+  };
+
   PCL.fmtTime = (iso) => {
     if (!iso) return '—';
     const d = new Date(iso);

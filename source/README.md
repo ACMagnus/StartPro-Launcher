@@ -2,7 +2,7 @@
 
 StartPro Launcher（简称 SPL）是以 Plain Craft Launcher 2（PCL2）界面为蓝本的开源 Minecraft 启动器：**布局与配色按 PCL2 实机截图逐页对齐**，底层是真实的 Mojang 下载与启动流程，而不是只有外壳的演示页。
 
-Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.33**。
+Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.34**。
 
 作者：**竹下一刀魂**。
 
@@ -182,6 +182,13 @@ npm run dist          # 当前系统出安装包；--win / --mac / --linux 可�
 
 `package.json` 里已写好 `build` 配置（Windows NSIS、macOS dmg、Linux AppImage）。
 
+## v1.5.34 修复
+
+- 内存上限统一校验：`core/config.js` 新增 `normalizeMemoryLimit`（0 表示自动；非零值规范为 512–1048576 MB 的整数；负数、空白、非数字回退自动；过小抬到 512；超大封顶 1 TB）并在加载旧配置、`Config.set` 时规范化全局 `maxMemory` 与 `versionSettings.*.maxMemory`；版本设置若为 `memoryMode=custom` 但内存已被规范为 0 时自动改为 `auto`，避免界面显示“自定义”却按全局/自动内存启动。
+- IPC 与启动防线：`main.js` 的 `settings:set`、配置备份导入、`versions:settings:set` 使用同一内存规则并返回实际保存值，`effectiveLaunch` 读取全局/版本内存时再次规范化；`core/launch.js` 的 `-Xmx` 构建也加入同一防线，修复负数全局内存此前会被当作 512 MB 最小值分配、而非自动内存的问题；网页预览 Mock 在读取、保存、导入与版本设置时同步校验。
+- 版本弹窗与设置页：版本设置弹窗 `#vMem` 增加 `0–1048576` 范围提示与保存时自动修正，输入负数/过小/超大值时立即同步输入框并 toast 提示“最大内存需为 0（自动）或 512–1048576 MB，已调整为 X”；设置页与版本详情页显示和滑条也改用规范化后的内存值。
+- 测试与文档：`scripts/config-test.js` 28→32 项（旧配置与 `Config.set` 全局/版本内存规范化、无效自定义模式修正、`normalizeMemoryLimit` 边界）；`scripts/main-launch-test.js` 79→86 项（`settings:set` / `versions:settings:set` 内存规范化并验证实际传入启动选项）；`scripts/ui-smoke.js` 51→52 步（版本弹窗非法最大内存自动修正与提示）；`scripts/launch-test.js` 新增负数/过小/超大内存启动参数断言；两份 README 与 `运行说明.txt` 升到 1.5.34，重建 `StartPro-Web.html`。
+
 ## v1.5.33 修复
 
 - 游戏窗口宽高输入规范化：设置页「游戏窗口」与版本设置弹窗的宽高输入框均限制为 1–16384 的正整数；负数、0、空白或非数字输入会回退对应默认值（宽 854 / 高 480），小数四舍五入，超大值封顶 16384，输入框立即同步实际保存值并提示调整结果，不再出现保存负数或 `999999` 且重绘后仍原样显示的问题。
@@ -288,7 +295,7 @@ npm run dist          # 当前系统出安装包；--win / --mac / --linux 可�
 
 ```bash
 node scripts/selftest.js          # 核心：真实下载 + 参数构建 + 启动链路
-node scripts/ui-smoke.js          # 界面：无头 Chromium 逐页点击（51 步，含非法窗口宽高修正、微软登录取消、搜索竞态与加载器切换回归），捕获 JS 异常
+node scripts/ui-smoke.js          # 界面：无头 Chromium 逐页点击（52 步，含非法窗口宽高/最大内存修正、微软登录取消、搜索竞态与加载器切换回归），捕获 JS 异常
 node scripts/diagnostics-test.js   # 全面检查：完整版本应通过，缺库版本应报失败
 node scripts/diagnostics-report-test.js # 诊断与反馈报告：结果规整与评分重算、合并报告结构、日志筛选与二次脱敏、用户/游戏/配置/Java 路径替换、Windows 大小写不敏感、未知 POSIX（中文首段）/Windows（带空格目录与自定义空格目录）/UNC 路径匿名化（18 项）
 node scripts/updater-test.js       # 更新检查：重试、备用源、坏清单处理、更新包 .tmp 校验复用/损坏重下与清单 size 写错自动重探（19 项）
@@ -296,12 +303,12 @@ node scripts/net-test.js           # 下载看门狗、分段回退、断点续�
 node scripts/launch-test.js        # 启动链路：重复依赖库去重、旧版 natives 分类器检查与安装/修复/启动共用标记及自动解压/修复/缓存、Java 16/17/21 兼容、auth_session 与直连参数、参数行引号解析、UTF-8 拆块与日志行拼接
 node scripts/repair-test.js        # 版本修复：缺失/0 字节/截断客户端 jar 自动补全、继承版本回溯底座 jar、独立有效子 jar 复用、损坏子 jar 不遮蔽底座、自建版本不按体积阈值误判、ZIP 中央目录结构与全量本地文件头校验、natives 共享标记与本地库补回（31 项）
 node scripts/launch-session-test.js # 启动并发门闩与取消令牌：并发启动拒绝、取消幂等、已取消旧流程可安全接管、旧取消不污染新启动、运行进程归属（24 项）
-node scripts/main-launch-test.js    # 真实 main.js 启动 IPC 集成：并发拒绝、准备阶段取消、自动 Java 取消与立即接管、微软续期取消失效、任务全局取消后立即新开任务、运行状态清理、全局/版本窗口模式与窗口尺寸规范化、设置返回运行时字段、联机发现开关与端口、配置备份导入校验与生效、彗星端安装兜底校验、账号 IPC 不返回令牌、微软登录取消后晚到轮询不写账号、启动器日志、诊断报告与主窗口位置/尺寸持久化（79 项，含 IPC 通道唯一注册、日志查看按文件读取/非法回退/单文件导出与审计、诊断报告复制/预览/导出/取消/自动重查、预览快照一致、自定义游戏文件夹/Java/未知绝对路径脱敏、空白/非法游戏目录防护、多显示器恢复与离屏回退）
+node scripts/main-launch-test.js    # 真实 main.js 启动 IPC 集成：并发拒绝、准备阶段取消、自动 Java 取消与立即接管、微软续期取消失效、任务全局取消后立即新开任务、运行状态清理、全局/版本窗口模式与窗口尺寸/内存上限规范化、设置返回运行时字段、联机发现开关与端口、配置备份导入校验与生效、彗星端安装兜底校验、账号 IPC 不返回令牌、微软登录取消后晚到轮询不写账号、启动器日志、诊断报告与主窗口位置/尺寸持久化（86 项，含 IPC 通道唯一注册、日志查看按文件读取/非法回退/单文件导出与审计、诊断报告复制/预览/导出/取消/自动重查、预览快照一致、自定义游戏文件夹/Java/未知绝对路径脱敏、空白/非法游戏目录防护、多显示器恢复与离屏回退）
 node scripts/lan-test.js           # 局域网发现：默认/自定义监听端口、非法端口回退、MOTD 解析与颜色清洗、自定义端口实际 UDP 监听收包（10 项）
 node scripts/logger-test.js         # 启动器日志：info/debug 过滤、1 MB 轮转保留 3 份、令牌/API Key/密码/Bearer/JSON 敏感键脱敏、换行压平、不可写目录不抛出、按白名单文件名单独读取轮转文件（21 项）
 node scripts/log-viewer-test.js     # 启动器日志查看辅助：级别识别、问题/仅错误筛选、关键词搜索、统计、日志文件选择与范围、导出头部与二次脱敏（17 项）
 node scripts/window-state-test.js   # 主窗口位置/尺寸持久化：880×560 最小限制、多显示器恢复与夹紧、离屏回退、move/resize 防抖、最大化/全屏/最小化忽略、关闭立即冲刷与释放（19 项）
-NODE_PATH=/tmp/tools/node_modules node scripts/verify-release.js ../StartPro-Launcher-1.5.33  # 发行包完整性：asar 核心文件、生产依赖（adm-zip）与干净环境模块加载校验
+NODE_PATH=/tmp/tools/node_modules node scripts/verify-release.js ../StartPro-Launcher-1.5.34  # 发行包完整性：asar 核心文件、生产依赖（adm-zip）与干净环境模块加载校验
 node scripts/starmoon-test.js      # 游玩辅助·彗星端：版本表与别名解析、下载落盘隔离/共享目录、旧包与禁用包替换、下载失败保护（6 项）
 NODE_PATH=/tmp/tools/node_modules node scripts/content-test.js  # 内容管理：带版本号/点号的资源包与光影包文件夹启停删除、Mod 元数据与重复检测、重名与路径校验（23 项）
 node scripts/modrinth-test.js      # Modrinth 安装：资源包/数据包忽略 Mod 加载器筛选、Mod 仍严格按加载器校验（3 项）
@@ -312,7 +319,7 @@ node scripts/version-test.js       # 版本目录：版本名校验、继承依�
 node scripts/servers-test.js       # 服务器列表：版本隔离路径、servers.dat 读写、异常条目原始索引与增删改、地址校验、MOTD 与本地 Server List Ping（25 项）
 NODE_PATH=/tmp/tools/node_modules node scripts/packexport-test.js  # 整合包与版本 ZIP 导出：隔离开关内容目录、加载器依赖识别、排除存档/日志/natives 与符号链接跳过（18 项）
 NODE_PATH=/tmp/tools/node_modules node scripts/saves-test.js  # 存档导入：正常导入 / 同名自动改名 / 拒绝路径穿越、绝对路径与符号链接
-node scripts/config-test.js        # 配置持久化：原子写入、备份自动恢复、损坏保留、默认值深拷贝、主配置/set/导入去原型污染键、版本级 javaPath 不进入备份、历史空 gameDir 自动修复、全局/版本游戏窗口宽高规范化（28 项）
+node scripts/config-test.js        # 配置持久化：原子写入、备份自动恢复、损坏保留、默认值深拷贝、主配置/set/导入去原型污染键、版本级 javaPath 不进入备份、历史空 gameDir 自动修复、全局/版本游戏窗口宽高与内存上限规范化（32 项）
 node scripts/crash-test.js         # 崩溃分析：2MB+ latest.log 尾部异常、crash-report 头部 Description、全局日志回退
 node scripts/installer-test.js     # 加载器：自定义版本名规范化、Forge 独立临时目录与失败清理、跨块 UTF-8 日志
 NODE_PATH=/tmp/tools/node_modules node scripts/java-test.js  # Java 安装：选择优先级、Windows/Linux/macOS 解压命令、unzip 降级、macOS 深层目录探测、模拟完整安装与失败清理、下载/解压取消、同目录取消后立即重试（19 项）

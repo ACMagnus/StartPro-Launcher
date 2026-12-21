@@ -77,9 +77,10 @@
       )
       .join('');
     const winCustom = s.windowMode === 'custom';
-    const autoMem = Number(s.defaultMemory) || 8192;
-    const memAuto = !(Number(s.maxMemory) > 0);
-    const memVal = memAuto ? autoMem : Number(s.maxMemory);
+    const autoMem = PCL.normalizeMemoryLimit(Number(s.defaultMemory) || 8192, 8192);
+    const savedMem = PCL.normalizeMemoryLimit(s.maxMemory, 0);
+    const memAuto = savedMem === 0;
+    const memVal = memAuto ? autoMem : savedMem;
     const totalMem = Number(s.totalMem) || 0;
     const memMax = PCL.memSliderMax(totalMem, memVal);
     const memText = memAuto ? `自动（${autoMem} MB）` : `${memVal} MB`;

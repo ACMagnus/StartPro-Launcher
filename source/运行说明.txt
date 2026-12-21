@@ -7,12 +7,12 @@ StartPro Launcher（SPL）运行说明
 普通用户请下载「完整 Windows 包」，解压后双击 start.bat 即可，内置 Electron，不需要 Node.js、npm 或联网拉依赖。
 
 一、完整 Windows 包（推荐普通用户）
-1. 解压 StartPro-Launcher-1.5.33.zip。
+1. 解压 StartPro-Launcher-1.5.34.zip。
 2. 双击文件夹里的 start.bat（或直接双击 StartPro Launcher.exe）。
 3. 首次成功启动后，桌面会自动生成「StartPro Launcher」快捷方式；以后直接双击桌面图标即可。
 
 二、源码包（开发/自行构建）
-1. 解压 StartPro-Launcher-1.5.33-source.zip。
+1. 解压 StartPro-Launcher-1.5.34-source.zip。
 2. 安装 Node.js LTS：https://nodejs.org/ （一路下一步即可）。
 3. 进入解压后的 StartPro Launcher 文件夹，双击 start.bat。
 4. 第一次会自动执行 npm install 下载 Electron（约 100 MB），之后会自动打开启动器。
@@ -46,6 +46,7 @@ StartPro Launcher（SPL）运行说明
   然后再运行 start.bat。
 - 提示找不到 npm：Node.js 没装好，重新安装 LTS 版并重启终端。
 - 首次启动会创建配置目录：%APPDATA%\StartPro Launcher
+- 版本设置里的「最大内存」填 0 表示自动，其他值会规范为 512–1048576 MB 的整数；负数/非法值会自动回到自动，过小或超大值会自动修正并提示。
 
 
 七、自动更新

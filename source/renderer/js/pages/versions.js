@@ -278,7 +278,8 @@
     const winH = stored.windowMode === 'custom' && Object.prototype.hasOwnProperty.call(stored, 'windowHeight')
       ? PCL.normalizeGameDimension(stored.windowHeight, globalH)
       : globalH;
-    const mem = stored.memoryMode === 'custom' && Number(stored.maxMemory) > 0 ? Number(stored.maxMemory) : 0;
+    const storedMem = PCL.normalizeMemoryLimit(stored.maxMemory, 0);
+    const mem = stored.memoryMode === 'custom' && storedMem > 0 ? storedMem : 0;
 
     const tabHtml = (tab) => {
       if (tab === 'overview') {
@@ -310,7 +311,7 @@
       }
       return `<div class="field"><label>窗口宽度</label><div class="control"><input class="input" id="vW" type="number" min="1" max="16384" step="1" value="${winW}" /></div></div>
         <div class="field"><label>窗口高度</label><div class="control"><input class="input" id="vH" type="number" min="1" max="16384" step="1" value="${winH}" /></div></div>
-        <div class="field"><label>最大内存</label><div class="control"><input class="input" id="vMem" type="number" value="${mem}" placeholder="0 = 自动" /><span class="hint">MB</span></div></div>
+        <div class="field"><label>最大内存</label><div class="control"><input class="input" id="vMem" type="number" min="0" max="${PCL.MEMORY_MAX}" step="1" value="${mem}" placeholder="0 = 自动" /><span class="hint">MB（0 自动，512–${PCL.MEMORY_MAX}）</span></div></div>
         <div class="field"><label>JVM 参数</label><div class="control"><input class="input" id="vJvm" value="${PCL.esc(stored.jvmArgs || '')}" placeholder="-XX:+UseG1GC" /></div></div>
         <div class="field"><label>版本隔离</label><div class="control"><div class="switch ${iso ? 'on' : ''}" id="vIso"></div><span class="hint">开启后该版本的 Mod、存档独立存放</span></div></div>
         <div class="tiny muted mt-12">这些设置只对「${PCL.esc(id)}」生效；0 内存表示跟随全局自动分配。</div>`;
@@ -358,19 +359,27 @@
           if (wInput) wInput.value = String(width);
           if (hInput) hInput.value = String(height);
           const adjusted = String(rawW).trim() !== String(width) || String(rawH).trim() !== String(height);
+          const memInput = wrap.querySelector('#vMem');
+          const rawMem = memInput ? memInput.value : '';
+          const memValue = PCL.normalizeMemoryLimit(rawMem, 0);
+          if (memInput) memInput.value = String(memValue);
+          const memAdjusted = String(rawMem).trim() !== String(memValue) && Number(rawMem) !== memValue;
           const patch = {
             windowMode: 'custom',
             windowWidth: width,
             windowHeight: height,
-            memoryMode: Number(wrap.querySelector('#vMem').value) > 0 ? 'custom' : 'auto',
-            maxMemory: Number(wrap.querySelector('#vMem').value) || 0,
+            memoryMode: memValue > 0 ? 'custom' : 'auto',
+            maxMemory: memValue,
             jvmArgs: wrap.querySelector('#vJvm').value.trim(),
             isolation: iso ? 'on' : 'off',
           };
           try {
             await API.versions.setSettings(id, patch);
             PCL.state.versions = await API.versions.list();
-            PCL.toast(adjusted ? `窗口宽高需为 1–16384，已调整为 ${width} × ${height}` : '版本设置已保存', adjusted ? 'info' : 'success', adjusted ? 3000 : 2600);
+            const notes = [];
+            if (adjusted) notes.push(`窗口宽高需为 1–16384，已调整为 ${width} × ${height}`);
+            if (memAdjusted) notes.push(`最大内存需为 0（自动）或 512–${PCL.MEMORY_MAX} MB，已调整为 ${memValue}`);
+            PCL.toast(notes.length ? notes.join('；') : '版本设置已保存', notes.length ? 'info' : 'success', notes.length ? 3600 : 2600);
             close();
             PCL.render();
           } catch (e) {
@@ -571,7 +580,9 @@
         const totalMB = info.totalMem || s.totalMem || 4096;
         const freeMB = info.freeMem || Math.round(totalMB * 0.55);
         const usedMB = Math.max(0, totalMB - freeMB);
-        const allocMB = memMode === 'custom' && Number(vc.maxMemory) ? Number(vc.maxMemory) : s.maxMemory || s.defaultMemory || totalMB;
+        const customAlloc = PCL.normalizeMemoryLimit(vc.maxMemory, 0);
+        const globalAlloc = PCL.normalizeMemoryLimit(s.maxMemory, 0);
+        const allocMB = memMode === 'custom' && customAlloc > 0 ? customAlloc : globalAlloc || s.defaultMemory || totalMB;
         const memMax = PCL.memSliderMax(totalMB, allocMB);
         const fmtGB = (mb) => (mb >= 1024 ? (mb / 1024).toFixed(1) + ' GB' : Math.round(mb) + ' MB');
         const usedPct = Math.min(100, (usedMB / totalMB) * 100);

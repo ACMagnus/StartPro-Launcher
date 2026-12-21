@@ -12,6 +12,7 @@ const { StringDecoder } = require('string_decoder');
 const { mergeVersionJson, versionGameDir, versionDir } = require('./version');
 const { rulesAllow, libraryArtifact, nativeArtifact, osName, prepareNatives } = require('./install');
 const { inspectClientJar } = require('./clientjar');
+const { normalizeMemoryLimit } = require('./config');
 const LAUNCHER_VERSION = require('../package.json').version;
 
 /** 离线账号 UUID：与官方一致（MD5("OfflinePlayer:"+name) 带连字符） */
@@ -224,7 +225,8 @@ function buildLaunch(opts) {
     // -cp / -classpath 由我们统一追加，跳过其后的 classpath 值
     for (const a of cleaned) if (a !== vars.classpath && a !== '-cp') jvmArgs.push(a);
   }
-  const mem = Math.max(512, Number(maxMemory) || defaultMemory());
+  // 负数/空白/非法值回退自动内存，过小抬到 512 MB，过大封顶 1 TB，避免生成异常 -Xmx 导致 JVM 直接退出
+  const mem = normalizeMemoryLimit(maxMemory, 0) || defaultMemory();
   jvmArgs.push(`-Xmn${Math.max(256, Math.floor(mem / 8))}M`, `-Xmx${mem}M`);
   if (opts.optimizeMem) {
     // PCL 的“优化内存”常用 G1 参数：低停顿、并行处理引用、控制新生代占比

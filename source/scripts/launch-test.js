@@ -7,7 +7,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const assert = require('assert');
-const { buildLaunch, launchGame, prepareNatives, checkLaunchFiles, javaFits, serverLaunchArgs, parseServerAddress, offlineUuid, splitArgLine } = require('../core/launch');
+const { buildLaunch, launchGame, prepareNatives, checkLaunchFiles, javaFits, serverLaunchArgs, parseServerAddress, offlineUuid, splitArgLine, defaultMemory } = require('../core/launch');
 const { repairVersion } = require('../core/repair');
 
 /** 生成最小标准 ZIP（单个 store 条目），避免测试依赖 adm-zip 是否安装 */
@@ -164,6 +164,12 @@ fs.writeFileSync(path.join(gameDir, 'libraries', 'com', 'example', 'a', '1.0', '
     account: { name: 'Steve', type: 'offline' }, javaPath: '/fake/java', maxMemory: 1024,
   });
   check('启动参数包含主类与 -Xmx1024M', built.mainClass === 'net.minecraft.client.main.Main' && built.args.includes('-Xmx1024M'));
+  const memBad = buildLaunch({ versionId: '1.17.1', gameDir, isolation: true, account: { name: 'Steve', type: 'offline' }, javaPath: '/fake/java', maxMemory: -100 });
+  const memSmall = buildLaunch({ versionId: '1.17.1', gameDir, isolation: true, account: { name: 'Steve', type: 'offline' }, javaPath: '/fake/java', maxMemory: 100 });
+  const memHuge = buildLaunch({ versionId: '1.17.1', gameDir, isolation: true, account: { name: 'Steve', type: 'offline' }, javaPath: '/fake/java', maxMemory: 99999999 });
+  check('buildLaunch 对负数/过小/超大内存分别回退自动内存、抬到 512M、封顶 1048576M',
+    !memBad.args.some((a) => /^-Xmx(-|0)/.test(a)) && memBad.args.includes(`-Xmx${defaultMemory()}M`)
+      && memSmall.args.includes('-Xmx512M') && memHuge.args.includes('-Xmx1048576M'));
 
   // 2.5 直连服务器参数：旧版 --server/--port，新版 quickPlayMultiplayer；IPv6 规范加方括号；非法地址报错
   check('旧版直连服务器生成 --server/--port',

@@ -546,6 +546,40 @@ async function main() {
   await call('versions:settings:set', '1.0', { windowMode: '', windowWidth: 0, windowHeight: 0 });
   await call('settings:set', { gameWidth: 854, gameHeight: 480 });
 
+  // 4.8 内存上限 IPC 防线：负数归自动、过小抬到 512、超大封顶 1 TB，并真正传入启动选项
+  const memNeg = await call('settings:set', { maxMemory: -100 });
+  ok('settings:set 将负数全局内存规范为 0（自动）', memNeg.maxMemory === 0);
+  const okM1 = await call('launch:start', '1.0');
+  const optsM1 = scenario.gameProcs[scenario.gameProcs.length - 1].opts;
+  ok('全局负内存被修正后按自动内存启动，不会以负数/512MB 进入启动参数', okM1.ok === true && optsM1.maxMemory === 0);
+  await call('launch:stop');
+  await sleep(30);
+  const memSmall = await call('settings:set', { maxMemory: ' 100 ' });
+  const memHuge = await call('settings:set', { maxMemory: 99999999 });
+  ok('settings:set 将过小内存抬到 512、超大内存封顶 1048576', memSmall.maxMemory === 512 && memHuge.maxMemory === 1048576);
+  const memVerNeg = await call('versions:settings:set', '1.0', { memoryMode: 'custom', maxMemory: -5 });
+  ok('versions:settings:set 将负数版本内存规范为自动并返回实际保存值',
+    memVerNeg.maxMemory === 0 && memVerNeg.memoryMode === 'auto');
+  const okM2 = await call('launch:start', '1.0');
+  const optsM2 = scenario.gameProcs[scenario.gameProcs.length - 1].opts;
+  ok('版本非法负内存回退自动模式后按自动内存启动，不再使用全局超大数据', okM2.ok === true && optsM2.maxMemory === 0);
+  await call('launch:stop');
+  await sleep(30);
+  const memVerSmall = await call('versions:settings:set', '1.0', { memoryMode: 'custom', maxMemory: 100 });
+  const okM3 = await call('launch:start', '1.0');
+  const optsM3 = scenario.gameProcs[scenario.gameProcs.length - 1].opts;
+  ok('版本内存过小抬到 512 并传入启动参数', memVerSmall.maxMemory === 512 && memVerSmall.memoryMode === 'custom' && okM3.ok === true && optsM3.maxMemory === 512);
+  await call('launch:stop');
+  await sleep(30);
+  await call('versions:settings:set', '1.0', { memoryMode: 'custom', maxMemory: 99999999 });
+  const okM4 = await call('launch:start', '1.0');
+  const optsM4 = scenario.gameProcs[scenario.gameProcs.length - 1].opts;
+  ok('版本超大内存封顶 1048576 并传入启动参数', okM4.ok === true && optsM4.maxMemory === 1048576);
+  await call('launch:stop');
+  await sleep(30);
+  await call('versions:settings:set', '1.0', { memoryMode: '', maxMemory: 0 });
+  await call('settings:set', { maxMemory: 0 });
+
   // 5. 空闲状态停止返回 cancelled=true 且不报错
   const stopIdle = await call('launch:stop');
   ok('空闲状态停止返回 cancelled=true 且状态保持干净', stopIdle.ok && stopIdle.cancelled === true && (await call('launch:status')).running === false);
@@ -773,7 +807,7 @@ async function main() {
     checks: [
       {
         group: 'runtime', id: 'runtime', title: '运行环境', status: 'pass',
-        detail: `StartPro 1.5.33 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
+        detail: `StartPro 1.5.34 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
       },
       {
         group: 'java', id: 'match', title: 'Java 版本匹配', status: 'warn', detail: '当前版本需要 Java 21',
@@ -788,7 +822,7 @@ async function main() {
     'diagnostics:copyReport 重算评分并把脱敏诊断与全部启动器日志写入剪贴板',
     diagCopy && diagCopy.ok === true && diagCopy.score === 92 && diagCopy.lines >= 3 && diagCopy.selectedFile === 'all'
       && diagCopy.scopeLabel === '全部日志（含轮转历史）' && diagCopy.bytes === Buffer.byteLength(diagClip, 'utf8')
-      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.33')
+      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.34')
       && diagClip.includes('综合评分: 92 / 100（通过 1 · 警告 1 · 失败 0 · 提示 0）')
       && diagClip.includes('检查结论: 发现 1 个建议优化项')
       && diagClip.includes('日志范围: 全部日志（含轮转历史）') && diagClip.includes('附带日志行数: ')

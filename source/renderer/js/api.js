@@ -27,6 +27,16 @@
     if (!Number.isFinite(n) || n <= 0) return fallback;
     return Math.max(1, Math.min(GAME_WINDOW_SIZE_MAX, n));
   };
+  const GAME_MEMORY_MIN = 512;
+  const GAME_MEMORY_MAX = 1048576;
+  const normalizeMemoryLimit = (value, fallback = 0) => {
+    if (typeof value !== 'number' && typeof value !== 'string') return fallback;
+    if (typeof value === 'string' && !value.trim()) return fallback;
+    const n = Math.round(Number(value));
+    if (!Number.isFinite(n)) return fallback;
+    if (n <= 0) return 0;
+    return Math.max(GAME_MEMORY_MIN, Math.min(GAME_MEMORY_MAX, n));
+  };
   const normalizeWindowFields = (patch) => {
     if (!patch || typeof patch !== 'object') return patch;
     const out = { ...patch };
@@ -34,6 +44,7 @@
     if (Object.prototype.hasOwnProperty.call(out, 'gameHeight')) out.gameHeight = normalizeGameDimension(out.gameHeight, 480);
     if (Object.prototype.hasOwnProperty.call(out, 'windowWidth')) out.windowWidth = normalizeGameDimension(out.windowWidth, 854);
     if (Object.prototype.hasOwnProperty.call(out, 'windowHeight')) out.windowHeight = normalizeGameDimension(out.windowHeight, 480);
+    if (Object.prototype.hasOwnProperty.call(out, 'maxMemory')) out.maxMemory = normalizeMemoryLimit(out.maxMemory, 0);
     return out;
   };
 
@@ -69,6 +80,7 @@
       const merged = raw ? { ...DEFAULT_SETTINGS, ...JSON.parse(raw) } : { ...DEFAULT_SETTINGS };
       merged.gameWidth = normalizeGameDimension(merged.gameWidth, 854);
       merged.gameHeight = normalizeGameDimension(merged.gameHeight, 480);
+      merged.maxMemory = normalizeMemoryLimit(merged.maxMemory, 0);
       return merged;
     } catch (e) {}
     return { ...DEFAULT_SETTINGS };
@@ -212,7 +224,7 @@
   }
 
   const MOCK_LAUNCHER_LOGS = [
-    '2026-12-21T07:30:00.000Z [INFO] [app] 启动器已启动 | {"version":"1.5.33","platform":"linux","logLevel":"info"}',
+    '2026-12-21T07:30:00.000Z [INFO] [app] 启动器已启动 | {"version":"1.5.34","platform":"linux","logLevel":"info"}',
     '2026-12-21T07:30:00.120Z [INFO] [window] 创建主窗口 | {"width":1024,"height":640}',
     '2026-12-21T07:30:01.200Z [INFO] [settings] 保存设置 | {"keys":["logLevel"],"logLevel":"debug"}',
     '2026-12-21T07:30:01.250Z [INFO] [settings] 日志级别已切换 | {"level":"debug","file":"浏览器预览不写入本地日志"}',
@@ -222,7 +234,7 @@
     '2026-12-21T07:30:15.000Z [INFO] [settings] 保存设置 | {"keys":["aiApiKey"],"aiApiKey":"***"}',
   ];
   const MOCK_LAUNCHER_HISTORY = [
-    '2026-12-21T07:20:00.000Z [INFO] [app] 历史轮转日志：启动器上次运行记录 | {"version":"1.5.33","note":"rotated"}',
+    '2026-12-21T07:20:00.000Z [INFO] [app] 历史轮转日志：启动器上次运行记录 | {"version":"1.5.34","note":"rotated"}',
     '2026-12-21T07:20:02.000Z [INFO] [update] 更新检查完成 | {"hasUpdate":false}',
   ];
   const mockLogSummary = (lines) => {
@@ -284,7 +296,7 @@
     const conclusion = counts.fail ? `发现 ${counts.fail} 个必须处理的问题` : counts.warn ? `发现 ${counts.warn} 个建议优化项` : '全部通过，可以放心启动';
     const text = [
       'StartPro Launcher 诊断与日志报告',
-      '启动器版本: 1.5.33',
+      '启动器版本: 1.5.34',
       '运行平台: 浏览器预览 · 网页版',
       `生成时间: ${new Date().toLocaleString('zh-CN', { hour12: false })}`,
       `诊断时间: ${new Date(result.generatedAt || Date.now()).toLocaleString('zh-CN', { hour12: false })}`,
