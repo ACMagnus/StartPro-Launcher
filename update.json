@@ -1,7 +1,8 @@
 {
-  "version": "1.5.16",
-  "notes": "修复全局取消旧任务后立即开始的新任务可能被旧取消控制器误伤或加入正在取消的共享下载的问题：每次 IPC 调用使用独立取消作用域，task:cancel 立即从全局活动集合移除已中止控制器，旧任务仍在自身作用域内完成取消与清理，新任务可立即正常开始。加固独立客户端 jar 的 ZIP 校验，核对 EOCD、中央目录偏移/条目数/签名与首尾本地文件头，伪造 EOCD 尾部、截断或损坏中央目录不再被误判为有效 jar。新增下载 3 项、主进程启动 2 项、版本修复 5 项回归，19 组离线回归、发行 asar 解包复跑、界面冒烟与真实网络自检全部通过。",
-  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.16/StartPro-Launcher-1.5.16.zip",
-  "sha256": "d08959e21e81c14da0d18e771193b31ce9d45b7287baa08289623e1cd12f0f15",
+  "version": "1.5.17",
+  "notes": "启动旧版 Minecraft 前自动检查并补齐缺失的 natives 本地库：按当前系统/架构选择分类器 jar 解压，标记文件记录来源与文件清单，完整时二次启动不重复解压；启动前检查与全面检查同步核对 natives 分类器 jar，缺失时在启动前就明确提示。更新包下载支持清单大小与 SHA-256：已知大小时跳过探测，完整 .tmp 校验后直接复用，残片断点续传，损坏残片丢弃重下。修复 servers.dat 异常条目导致索引前移、修改/删除误伤其他服务器的问题；客户端 jar ZIP 校验扩展为逐项核对全部本地文件头签名与边界。新增更新检查 3 项、版本修复 1 项、服务器列表 2 项及启动 natives 回归；19 组离线回归、发行 asar 解包复跑、界面冒烟与 1.21.4 / 1.20.1 / 1.7.10 真实网络自检全部通过。",
+  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.17/StartPro-Launcher-1.5.17.zip",
+  "sha256": "fa495aa3e36c2c71b256ad4d6cbf43ca44d48cddd30697b3fdd6ac813958719d",
+  "size": 105377638,
   "publishedAt": "2026-12-21"
 }
