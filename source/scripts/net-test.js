@@ -670,6 +670,101 @@ async function main() {
     const r17b = await net.downloadFile(`${base}/ok`, p17b, { sha1, size: payload.length, retries: 1 });
     ok('全局取消清理后下一次下载正常完成', r17b.bytes === payload.length && fs.readFileSync(p17b).equals(payload));
 
+    // 18. 同目标合并下载：后到调用方自己的取消信号只结束它自己，不中断共享下载和第一个调用方
+    const p18 = dest('coalesce-second-cancel.bin');
+    const slow18Before = counts['/slow-stream'] || 0;
+    const ac18a = new AbortController();
+    const ac18b = new AbortController();
+    let prog18a = 0;
+    let prog18bAfterCancel = -1;
+    const dl18a = net.downloadFile(`${base}/slow-stream`, p18, {
+      sha1, size: payload.length, retries: 1, timeout: 60000, idleTimeout: 5000, signal: ac18a.signal,
+      onProgress: () => prog18a++,
+    });
+    const dl18b = net.downloadFile(`${base}/slow-stream`, p18, {
+      sha1, size: payload.length, retries: 1, timeout: 60000, idleTimeout: 5000, signal: ac18b.signal,
+      onProgress: () => { if (!ac18b.signal.aborted) prog18bAfterCancel++; },
+    }).catch((e) => e);
+    await sleep(120);
+    const t18 = Date.now();
+    ac18b.abort();
+    const e18b = await dl18b;
+    const dt18 = Date.now() - t18;
+    await sleep(100);
+    const prog18bSnapshot = prog18bAfterCancel;
+    await sleep(120);
+    const r18a = await dl18a;
+    ok(
+      '合并下载中后到调用方取消只拒绝自身，不中断共享下载',
+      !!e18b && e18b.code === 'TASK_CANCELLED' && dt18 < 1200 && prog18a > 0 && prog18bSnapshot === prog18bAfterCancel
+        && r18a.bytes === payload.length && fs.readFileSync(p18).equals(payload)
+        && (counts['/slow-stream'] || 0) - slow18Before === 1 && !fs.existsSync(p18 + '.tmp')
+    );
+
+    // 19. 同目标合并下载：第一个调用方取消、第二个没有信号时，共享任务继续给第二个完成
+    const p19 = dest('coalesce-first-cancel.bin');
+    const slow19Before = counts['/slow-stream'] || 0;
+    const ac19a = new AbortController();
+    const dl19a = net.downloadFile(`${base}/slow-stream`, p19, {
+      sha1, size: payload.length, retries: 1, timeout: 60000, idleTimeout: 5000, signal: ac19a.signal,
+    }).catch((e) => e);
+    const dl19b = net.downloadFile(`${base}/slow-stream`, p19, {
+      sha1, size: payload.length, retries: 1, timeout: 60000, idleTimeout: 5000,
+    });
+    await sleep(140);
+    ac19a.abort();
+    const e19a = await dl19a;
+    const r19b = await dl19b;
+    ok(
+      '合并下载中首个调用方取消不会中断其他调用方',
+      !!e19a && e19a.code === 'TASK_CANCELLED' && r19b.bytes === payload.length && fs.readFileSync(p19).equals(payload)
+        && (counts['/slow-stream'] || 0) - slow19Before === 1 && !fs.existsSync(p19 + '.tmp')
+    );
+
+    // 20. 同目标合并下载：全部调用方取消才中止底层任务；紧接着的新下载等待旧清理完成后可正常开始
+    const p20 = dest('coalesce-all-cancel.bin');
+    const slow20Before = counts['/slow-stream'] || 0;
+    const ac20a = new AbortController();
+    const ac20b = new AbortController();
+    const dl20a = net.downloadFile(`${base}/slow-stream`, p20, {
+      sha1, size: payload.length, retries: 1, timeout: 60000, idleTimeout: 5000, signal: ac20a.signal,
+    }).catch((e) => e);
+    const dl20b = net.downloadFile(`${base}/slow-stream`, p20, {
+      sha1, size: payload.length, retries: 1, timeout: 60000, idleTimeout: 5000, signal: ac20b.signal,
+    }).catch((e) => e);
+    await sleep(120);
+    const t20 = Date.now();
+    ac20a.abort();
+    ac20b.abort();
+    const [e20a, e20b] = await Promise.all([dl20a, dl20b]);
+    const r20 = await net.downloadFile(`${base}/ok`, p20, { sha1, size: payload.length, retries: 1 });
+    const dt20 = Date.now() - t20;
+    ok(
+      '合并下载全部调用方取消时中止底层任务并清理，紧接着的重试正常完成',
+      !!e20a && e20a.code === 'TASK_CANCELLED' && !!e20b && e20b.code === 'TASK_CANCELLED' && dt20 < 2000
+        && r20.bytes === payload.length && fs.readFileSync(p20).equals(payload)
+        && (counts['/slow-stream'] || 0) - slow20Before === 1 && !fs.existsSync(p20 + '.tmp') && !fs.existsSync(p20 + '.tmp.json')
+    );
+
+    // 21. 带着已中止信号加入正在进行的同目标下载：立即拒绝该调用方，不干扰已运行的共享任务
+    const p21 = dest('coalesce-pre-aborted.bin');
+    const slow21Before = counts['/slow-stream'] || 0;
+    const dl21a = net.downloadFile(`${base}/slow-stream`, p21, {
+      sha1, size: payload.length, retries: 1, timeout: 60000, idleTimeout: 5000,
+    });
+    await sleep(80);
+    const ac21pre = new AbortController();
+    ac21pre.abort();
+    const e21pre = await net.downloadFile(`${base}/slow-stream`, p21, {
+      sha1, size: payload.length, retries: 1, timeout: 60000, signal: ac21pre.signal,
+    }).catch((e) => e);
+    const r21 = await dl21a;
+    ok(
+      '已取消的调用方加入同目标下载立即返回 TASK_CANCELLED 且不干扰原任务',
+      !!e21pre && e21pre.code === 'TASK_CANCELLED' && r21.bytes === payload.length
+        && fs.readFileSync(p21).equals(payload) && (counts['/slow-stream'] || 0) - slow21Before === 1
+    );
+
     console.log(`\n下载看门狗与分段回退测试：${pass}/${pass} 通过`);
   } finally {
     for (const t of timers) clearInterval(t);

@@ -34,6 +34,10 @@ const scenario = {
   installSignal: null,
   gameProcs: [],
   nextPid: 5000,
+  refreshStub: false,
+  refreshMode: 'hang',
+  refreshCalled: 0,
+  refreshSignals: [],
 };
 
 class FakeWebContents {
@@ -166,6 +170,37 @@ Module._load = function (request, parent, isMain) {
 };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const accountsMod = require('../core/accounts');
+const net = require('../core/net');
+const realRefreshMicrosoft = accountsMod.refreshMicrosoft;
+accountsMod.refreshMicrosoft = async (clientId, refreshToken, opts = {}) => {
+  if (!scenario.refreshStub) return realRefreshMicrosoft(clientId, refreshToken, opts);
+  scenario.refreshCalled++;
+  scenario.refreshSignal = opts && opts.signal ? opts.signal : null;
+  scenario.refreshSignals.push(scenario.refreshSignal);
+  if (scenario.refreshMode === 'hang') {
+    return await new Promise((resolve, reject) => {
+      const sig = scenario.refreshSignal;
+      const fail = () => setTimeout(() => {
+        const err = new Error('已取消');
+        err.name = 'AbortError';
+        err.code = 'TASK_CANCELLED';
+        reject(err);
+      }, 45);
+      if (sig && sig.aborted) return fail();
+      if (sig) sig.addEventListener('abort', fail, { once: true });
+    });
+  }
+  await sleep(20);
+  return {
+    id: 'msa-1',
+    name: 'Steve',
+    type: 'msa',
+    accessToken: 'fresh-token',
+    msRefreshToken: 'refresh-2',
+    expiresAt: Date.now() + 3600 * 1000,
+  };
+};
 let pass = 0;
 const ok = (name, cond) => {
   assert(cond, name);
@@ -250,33 +285,80 @@ async function main() {
   const statusStopped = await call('launch:status');
   ok('进程退出后 running 状态清空并发出 launch:exit', statusStopped.running === false && sent.some((x) => x.channel === 'launch:exit' && x.payload.code === 0));
 
-  // 4. 自动安装 Java 期间取消：中止信号、任务已取消、启动失败、可立即重试
+  // 4. 自动安装 Java 期间取消：中止信号、任务已取消、立即接管重启且旧流程收尾不干扰新运行
   scenario.pickMode = 'needJava';
   const beforeCancelledTasks = sent.filter((x) => x.channel === 'task:done' && x.payload.cancelled).length;
+  const procsBeforeC = scenario.gameProcs.length;
   const startC = call('launch:start', '1.0');
   const waitInstall = Date.now() + 1500;
   while (!scenario.installCalled && Date.now() < waitInstall) await sleep(10);
   ok('缺少 Java 时启动流程进入自动安装并传入取消信号', scenario.installCalled >= 1 && !!scenario.installSignal && !scenario.installSignal.aborted);
   const stopC = await call('launch:stop');
+  ok('取消启动后旧的全局任务取消控制器立即移除，不会误伤紧接着的新下载', net.isCancelled() === false);
+  scenario.pickMode = 'instant';
+  const okC2 = await call('launch:start', '1.0');
   const resC = await settle(startC);
+  const statusAfterJavaCancel = await call('launch:status');
   const cancelledTaskDone = sent.filter((x) => x.channel === 'task:done' && x.payload.cancelled);
   ok(
     '安装 Java 期间取消会立即中止下载信号并以“已取消启动”收尾',
     stopC.cancelled === true && scenario.installSignal.aborted && !!resC.error && /已取消启动/.test(resC.error.message)
-      && resC.error.code === 'LAUNCH_CANCELLED' && scenario.gameProcs.length === 1
+      && resC.error.code === 'LAUNCH_CANCELLED' && scenario.gameProcs.length === procsBeforeC + 1
   );
   ok(
     '被取消的 Java 安装任务在任务面板中标记为已取消',
     cancelledTaskDone.length === beforeCancelledTasks + 1 && cancelledTaskDone.some((x) => /安装 Java/.test(x.payload.title))
   );
-  const statusAfterJavaCancel = await call('launch:status');
-  ok('Java 安装取消后门闩与运行状态均为空', statusAfterJavaCancel.starting === false && statusAfterJavaCancel.running === false);
+  ok(
+    '旧流程尚未收尾时已可接管门闩并启动新流程，旧流程收尾不会清理新运行状态',
+    okC2.ok && statusAfterJavaCancel.starting === false && statusAfterJavaCancel.running === true
+      && statusAfterJavaCancel.versionId === '1.0' && scenario.gameProcs[scenario.gameProcs.length - 1].proc.pid === okC2.pid
+  );
+  const procC2 = scenario.gameProcs[scenario.gameProcs.length - 1].proc;
+  await call('launch:stop');
+  await sleep(30);
+  const statusAfterC2 = await call('launch:status');
+  ok('接管启动的新游戏可正常停止并清空运行状态', procC2.killed === true && statusAfterC2.running === false && statusAfterC2.starting === false);
 
   scenario.pickMode = 'instant';
   const okD = await call('launch:start', '1.0');
-  ok('Java 安装取消后可立即重新启动', okD.ok && scenario.gameProcs.length === 2);
+  ok('Java 安装取消并接管重启后可再次正常启动', okD.ok && scenario.gameProcs.length === procsBeforeC + 2);
   await call('launch:stop');
   await sleep(30);
+
+  // 4.5 微软账号续期请求接入启动取消信号：取消后无需等待旧流程收尾即可重启
+  await call('settings:set', {
+    accounts: [{ id: 'msa-1', name: 'Steve', type: 'msa', accessToken: 'expired-token', msRefreshToken: 'refresh-1', expiresAt: 0 }],
+    account: 'msa-1',
+    msClientId: 'test-client-id',
+  });
+  scenario.refreshStub = true;
+  scenario.refreshMode = 'hang';
+  scenario.refreshCalled = 0;
+  scenario.refreshSignals = [];
+  const startR = call('launch:start', '1.0');
+  const waitRefresh = Date.now() + 1500;
+  while (scenario.refreshCalled === 0 && Date.now() < waitRefresh) await sleep(10);
+  ok('微软账号过期续期收到本次启动的取消信号', scenario.refreshCalled === 1 && !!scenario.refreshSignals[0] && !scenario.refreshSignals[0].aborted);
+  const stopR = await call('launch:stop');
+  const oldRefreshAborted = scenario.refreshSignals[0].aborted;
+  scenario.refreshMode = 'instant';
+  const startR2 = call('launch:start', '1.0');
+  const resR2 = await settle(startR2);
+  const resR = await settle(startR);
+  const statusAfterR = await call('launch:status');
+  ok(
+    '续期期间取消立即中止请求，旧流程未收尾时新启动直接接管成功',
+    stopR.cancelled === true && oldRefreshAborted === true && !!resR.error && resR.error.code === 'LAUNCH_CANCELLED'
+      && !!resR2.value && resR2.value.ok === true && statusAfterR.running === true && statusAfterR.starting === false
+      && statusAfterR.versionId === '1.0' && scenario.refreshCalled === 2 && scenario.refreshSignals[1] !== scenario.refreshSignals[0]
+      && !scenario.refreshSignals[1].aborted
+  );
+  await call('launch:stop');
+  await sleep(30);
+  const statusAfterRStop = await call('launch:status');
+  ok('续期取消接管后的新游戏停止后状态干净', statusAfterRStop.running === false && statusAfterRStop.starting === false);
+  scenario.refreshStub = false;
 
   // 5. 空闲状态停止返回 cancelled=true 且不报错
   const stopIdle = await call('launch:stop');
@@ -287,12 +369,14 @@ async function main() {
 
 main()
   .then(() => {
+    accountsMod.refreshMicrosoft = realRefreshMicrosoft;
     Module._load = origLoad;
     fs.rmSync(tmp, { recursive: true, force: true });
     process.exit(0);
   })
   .catch((e) => {
     console.error('FAIL', e && e.stack ? e.stack : e);
+    accountsMod.refreshMicrosoft = realRefreshMicrosoft;
     Module._load = origLoad;
     try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {}
     process.exit(1);

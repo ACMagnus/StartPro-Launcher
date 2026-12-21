@@ -11,6 +11,7 @@ const { spawn, execFile } = require('child_process');
 const { StringDecoder } = require('string_decoder');
 const { mergeVersionJson, versionGameDir, versionDir } = require('./version');
 const { rulesAllow, libraryArtifact, osName } = require('./install');
+const { inspectClientJar } = require('./clientjar');
 const LAUNCHER_VERSION = require('../package.json').version;
 
 /** 离线账号 UUID：与官方一致（MD5("OfflinePlayer:"+name) 带连字符） */
@@ -712,18 +713,9 @@ function launchGame(opts, hooks = {}) {
 }
 
 /** 沿 inheritsFrom 链寻找真实存在的客户端 jar */
-function resolveClientJar(versionId, gameDir, depth = 0) {
-  if (depth > 4) return null;
-  const jar = path.join(versionDir(gameDir, versionId), `${versionId}.jar`);
-  if (fs.existsSync(jar)) return jar;
-  let json;
-  try {
-    json = JSON.parse(fs.readFileSync(path.join(versionDir(gameDir, versionId), `${versionId}.json`), 'utf8'));
-  } catch {
-    return null;
-  }
-  if (json.inheritsFrom) return resolveClientJar(json.inheritsFrom, gameDir, depth + 1);
-  return null;
+function resolveClientJar(versionId, gameDir) {
+  const info = inspectClientJar(versionId, gameDir);
+  return info.existingPath || null;
 }
 
 /**

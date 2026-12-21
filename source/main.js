@@ -278,6 +278,8 @@ function makeTask(kind, title) {
       try {
         controller.abort();
       } catch {}
+      // 从全局取消集合立即移除：旧启动取消后可能马上重试，已中止的旧控制器残留会误伤新下载
+      net.removeCancelController(controller);
       return !was;
     },
     done: (extra = {}) => {
@@ -700,7 +702,7 @@ function registerIpc() {
     if (!acc || acc.type !== 'msa' || !acc.accessToken) return { ok: false };
     try {
       const res = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.14' },
+        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.15' },
         signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) return { ok: false };
@@ -1231,7 +1233,7 @@ function registerIpc() {
       const launchPhase = (phase, detail, progress) => send('launch:phase', { versionId, phase, detail, progress });
       const checkCancel = () => session.check();
       launchPhase('检查账号', '正在验证登录状态', 8);
-      acc = await ensureAccountToken(acc);
+      acc = await ensureAccountToken(acc, { signal: session.signal });
       checkCancel();
       const eff = effectiveLaunch(versionId);
       if (eff.loginMode === 'online' && !['msa', 'authlib'].includes(acc.type)) {
@@ -1396,8 +1398,8 @@ function registerIpc() {
     } catch (err) {
       // 启动前失败由 IPC reject 回到渲染层处理；只清理本次流程自己的状态，避免误伤已启动的游戏
       let outErr = err;
-      if (err && err.code === 'TASK_CANCELLED') {
-        // 下载层取消（本次启动取消或全局任务取消）统一转成启动取消文案，渲染层据此显示“已取消启动”
+      if (err && (err.code === 'TASK_CANCELLED' || session.isCancelled())) {
+        // 下载层取消、账号续期取消或本次启动取消统一转成启动取消文案，渲染层据此显示“已取消启动”
         session.cancel();
         outErr = new Error(session.reason);
         outErr.code = 'LAUNCH_CANCELLED';
@@ -2019,7 +2021,8 @@ function markPackIsolated(id) {
   config.set({ versionSettings: map });
 }
 
-async function ensureAccountToken(acc) {
+async function ensureAccountToken(acc, opts = {}) {
+  const { signal = null } = opts || {};
   if (!acc || acc.type !== 'msa') return acc;
   const expiresAt = Number(acc.expiresAt || 0);
   if (expiresAt && Date.now() < expiresAt - 5 * 60 * 1000) return acc;
@@ -2027,7 +2030,13 @@ async function ensureAccountToken(acc) {
     if (!expiresAt || Date.now() >= expiresAt) throw new Error('微软登录已过期，请重新登录正版账号');
     return acc;
   }
-  const fresh = await accounts.refreshMicrosoft(config.get('msClientId'), acc.msRefreshToken);
+  const fresh = await accounts.refreshMicrosoft(config.get('msClientId'), acc.msRefreshToken, { signal });
+  if (signal && signal.aborted) {
+    const err = new Error('已取消');
+    err.name = 'AbortError';
+    err.code = 'TASK_CANCELLED';
+    throw err;
+  }
   const list = (config.get('accounts') || []).map((a) => (a.id === acc.id ? fresh : a));
   config.set({ accounts: list, account: fresh.id });
   return fresh;

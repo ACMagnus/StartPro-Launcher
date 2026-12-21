@@ -90,7 +90,7 @@ async function main() {
   ok('启动成功后准备状态释放但运行状态保留', gate.active === null && gate.running && gate.running.proc === fakeProc);
   ok('运行进程退出时只允许拥有者清理运行状态', gate.clearRunning(b) === true && gate.running === null);
 
-  // 5. 异步流程：取消中的旧流程尚未收尾时仍阻止新启动；收尾后新启动正常且不被旧取消影响
+  // 5. 已取消的旧流程尚未收尾时允许安全接管；旧流程不能释放新门闩或登记运行进程
   const c = gate.begin('1.20.1');
   let rejectWait;
   const waited = new Promise((_, reject) => {
@@ -109,11 +109,32 @@ async function main() {
     }
   })();
   c.cancel();
-  await oldFlow;
-  ok('等待取消的旧流程收到 LAUNCH_CANCELLED 并正常收尾', oldOutcome && oldOutcome.code === 'LAUNCH_CANCELLED');
   const d = gate.begin('1.20.1');
-  ok('旧流程收尾后立即可以重新启动', !d.isCancelled() && !d.signal.aborted && gate.active === d);
+  ok(
+    '已取消的旧流程尚未收尾时新启动可直接接管门闩',
+    gate.active === d && !d.isCancelled() && !d.signal.aborted && d.id > c.id
+  );
+  let dupAfterTakeover = null;
+  try {
+    gate.begin('1.19.4');
+  } catch (e) {
+    dupAfterTakeover = e;
+  }
+  ok(
+    '接管后的新流程准备期间仍拒绝并发启动',
+    !!dupAfterTakeover && dupAfterTakeover.code === 'LAUNCH_IN_PROGRESS' && gate.active === d
+  );
+  ok('旧取消流程不能登记运行进程', gate.markRunning(c, { pid: 1003 }) === false && gate.running === null);
+  await oldFlow;
+  ok(
+    '旧流程收到 LAUNCH_CANCELLED 且其收尾不会释放新门闩',
+    !!oldOutcome && oldOutcome.code === 'LAUNCH_CANCELLED' && gate.active === d
+  );
+  const fakeProcD = { pid: 1004 };
+  ok('接管后的新流程可正常登记运行进程', gate.markRunning(d, fakeProcD) === true && gate.running.proc === fakeProcD);
   d.finish();
+  ok('新流程启动成功后门闩释放、运行状态保留', gate.active === null && gate.running && gate.running.proc === fakeProcD);
+  gate.clearRunning(d);
 
   // 6. 只有指定 session 的 finish 才能释放门闩
   const e = gate.begin('1.19.4');

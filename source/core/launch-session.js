@@ -91,11 +91,13 @@ class LaunchGate {
       err.code = 'GAME_RUNNING';
       throw err;
     }
-    if (this.active) {
+    if (this.active && !this.active.isCancelled()) {
       const err = new Error('游戏正在启动中，请稍候');
       err.code = 'LAUNCH_IN_PROGRESS';
       throw err;
     }
+    // 已取消的旧流程可能还在异步收尾（清理临时文件、关闭下载连接）。允许新启动直接接管门闩，
+    // 旧流程仍持有自己的 session：markRunning/clearRunning/finish 都按归属校验，不会影响新流程。
     const session = new LaunchSession(this, ++this.seq, versionId);
     this.active = session;
     return session;

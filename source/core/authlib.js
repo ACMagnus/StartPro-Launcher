@@ -69,9 +69,11 @@ async function ensureInjector(rootDir, mirror = 'bmclapi', onProgress = () => {}
       onProgress({ phase: 'authlib', title: '外置登录组件就绪', detail: path.basename(file), current: 1, total: 1 });
       return file;
     } catch (e) {
+      // 取消时 downloadFile 已清理自己写出的 .tmp/目标残片；这里不要再 unlink，
+      // 否则可能删掉取消后立即重试的新启动刚下载好的同名 jar。
+      if (e && e.code === 'TASK_CANCELLED') throw e;
       lastErr = e;
       await fsp.unlink(file).catch(() => {});
-      if (e && e.code === 'TASK_CANCELLED') throw e;
     }
   }
   throw new Error(`下载 authlib-injector 失败：${lastErr ? lastErr.message : '未知错误'}`);

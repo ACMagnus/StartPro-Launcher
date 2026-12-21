@@ -8,7 +8,7 @@ const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
-const { fetchJson, downloadFile, throwIfCancelled } = require('./net');
+const { fetchJson, downloadFile, throwIfCancelled, cancelError, isCancelled } = require('./net');
 const { probeJava, detectJavaList, invalidateJavaCache, javaFits } = require('./launch');
 
 const API_BASE = 'https://api.adoptium.net/v3';
@@ -125,57 +125,116 @@ function extractCommand(zipFile, target, platform = process.platform) {
   return { cmd: 'unzip', args: ['-q', '-o', zipFile, '-d', target], env: process.env };
 }
 
-function runExtract({ cmd, args, env }) {
+function runExtract({ cmd, args, env }, signal, label = '解压失败') {
   return new Promise((resolve, reject) => {
+    if (isCancelled(signal)) return reject(cancelError());
+    let settled = false;
     let stderr = '';
+    let aborted = false;
     const p = spawn(cmd, args, { stdio: ['ignore', 'ignore', 'pipe'], env });
+    const cleanup = () => {
+      if (signal) signal.removeEventListener('abort', onAbort);
+    };
+    const finish = (err) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (err) reject(err);
+      else resolve();
+    };
+    const onAbort = () => {
+      aborted = true;
+      try { p.kill('SIGKILL'); } catch {}
+      finish(cancelError());
+    };
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
     if (p.stderr) {
       p.stderr.on('data', (buf) => {
         if (stderr.length < 2000) stderr += buf.toString('utf8');
       });
     }
     p.on('close', (code) => {
-      if (code === 0) resolve();
-      else {
-        const detail = stderr.trim().split(/\r?\n/).pop() || '';
-        reject(new Error(`解压失败，代码 ${code}${detail ? `：${detail.slice(0, 200)}` : ''}`));
-      }
+      if (aborted || isCancelled(signal)) return finish(cancelError());
+      if (code === 0) return finish();
+      const detail = stderr.trim().split(/\r?\n/).pop() || '';
+      finish(new Error(`${label}，代码 ${code}${detail ? `：${detail.slice(0, 200)}` : ''}`));
     });
-    p.on('error', reject);
+    p.on('error', (err) => {
+      if (aborted || isCancelled(signal)) return finish(cancelError());
+      finish(err);
+    });
   });
 }
 
 /** 解压 zip：优先系统工具，失败或系统缺少 unzip 时退回内置 adm-zip，避免自动安装 Java 卡在解压 */
-async function unzip(zipFile, target) {
+async function unzip(zipFile, target, opts = {}) {
+  const { signal = null } = opts || {};
+  throwIfCancelled(signal);
   let firstErr = null;
   try {
-    await runExtract(extractCommand(zipFile, target));
+    await runExtract(extractCommand(zipFile, target), signal);
     return;
   } catch (e) {
+    if (isCancelled(signal)) throw cancelError();
     firstErr = e;
   }
+  throwIfCancelled(signal);
   try {
     const AdmZip = require('adm-zip');
     new AdmZip(zipFile).extractAllTo(target, true);
+    throwIfCancelled(signal);
   } catch (e) {
+    if (isCancelled(signal)) throw cancelError();
     throw new Error(`解压失败：${firstErr.message || firstErr}；备用解压也失败：${e.message || e}`);
   }
 }
 
-function untar(file, target) {
+function untar(file, target, signal = null) {
+  return runExtract({ cmd: 'tar', args: ['-xzf', file, '-C', target], env: process.env }, signal);
+}
+
+const installSlots = new Map();
+
+function waitInstallSlot(prev, signal) {
+  if (!signal) return prev.then(() => {}, () => {});
+  throwIfCancelled(signal);
   return new Promise((resolve, reject) => {
-    let stderr = '';
-    const p = spawn('tar', ['-xzf', file, '-C', target], { stdio: ['ignore', 'ignore', 'pipe'] });
-    if (p.stderr) p.stderr.on('data', (buf) => { if (stderr.length < 2000) stderr += buf.toString('utf8'); });
-    p.on('close', (code) => {
-      if (code === 0) resolve();
-      else {
-        const detail = stderr.trim().split(/\r?\n/).pop() || '';
-        reject(new Error(`解压失败，代码 ${code}${detail ? `：${detail.slice(0, 200)}` : ''}`));
-      }
-    });
-    p.on('error', reject);
+    let settled = false;
+    const cleanup = () => {
+      if (signal) signal.removeEventListener('abort', onAbort);
+    };
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve();
+    };
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(cancelError());
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    prev.then(finish, finish);
   });
+}
+
+/** 同一安装目录的安装流程串行执行：取消后的旧安装清理完毕，紧接着的新安装才开始写文件 */
+async function acquireInstallSlot(key, signal) {
+  while (true) {
+    const prev = installSlots.get(key);
+    if (!prev) {
+      let release;
+      const gate = new Promise((resolve) => { release = resolve; });
+      installSlots.set(key, gate);
+      return () => {
+        if (installSlots.get(key) === gate) installSlots.delete(key);
+        release();
+      };
+    }
+    await waitInstallSlot(prev, signal);
+  }
 }
 
 /**
@@ -183,6 +242,19 @@ function untar(file, target) {
  * @returns {path, major, version, dir, cached}
  */
 async function installJava(major, opts = {}) {
+  const { signal = null } = opts || {};
+  throwIfCancelled(signal);
+  const root = javaRoot(opts.rootDir);
+  const key = path.resolve(path.join(root, `temurin-${major}`));
+  const release = await acquireInstallSlot(key, signal);
+  try {
+    return await installJavaUnlocked(major, { ...opts, signal });
+  } finally {
+    release();
+  }
+}
+
+async function installJavaUnlocked(major, opts = {}) {
   const { rootDir, onProgress, onLog, signal = null } = opts;
   throwIfCancelled(signal);
   const root = javaRoot(rootDir);
@@ -215,8 +287,8 @@ async function installJava(major, opts = {}) {
   try {
     await fsp.rm(dir, { recursive: true, force: true });
     await fsp.mkdir(dir, { recursive: true });
-    if (/\.zip$/i.test(pkg.name)) await unzip(archive, dir);
-    else await untar(archive, dir);
+    if (/\.zip$/i.test(pkg.name)) await unzip(archive, dir, { signal });
+    else await untar(archive, dir, signal);
     throwIfCancelled(signal);
 
     const exe = findJavaExe(dir);

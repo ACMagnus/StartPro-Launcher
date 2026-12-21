@@ -35,7 +35,7 @@ async function loginAuthlib({ server, username, password }) {
   const clientToken = crypto.randomBytes(16).toString('hex');
   const res = await fetch(`${base}/authserver/authenticate`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'User-Agent': 'StartPro/1.5.14' },
+    headers: { 'Content-Type': 'application/json', 'User-Agent': 'StartPro/1.5.15' },
     body: JSON.stringify({
       username,
       password,
@@ -74,19 +74,60 @@ async function startMicrosoft(clientId) {
   return data;
 }
 
-async function postJson(url, body, token) {
-  const res = await fetch(url, {
+function cancelledRequestError() {
+  const e = new Error('已取消');
+  e.name = 'AbortError';
+  e.code = 'TASK_CANCELLED';
+  return e;
+}
+
+function throwIfAborted(signal) {
+  if (signal && signal.aborted) throw cancelledRequestError();
+}
+
+/** 合并默认超时与调用方取消信号；缺少 AbortSignal.any 时退回超时信号 */
+function requestSignal(signal, timeoutMs = 20000) {
+  const timeout = AbortSignal.timeout(timeoutMs);
+  if (!signal) return timeout;
+  if (signal.aborted) return signal;
+  return AbortSignal.any ? AbortSignal.any([timeout, signal]) : timeout;
+}
+
+async function fetchWithSignal(url, init, signal) {
+  throwIfAborted(signal);
+  try {
+    return await fetch(url, { ...init, signal: requestSignal(signal) });
+  } catch (e) {
+    if (signal && signal.aborted) throw cancelledRequestError();
+    throw e;
+  }
+}
+
+async function readJsonWithSignal(res, signal) {
+  try {
+    const data = await res.json();
+    if (signal && signal.aborted) throw cancelledRequestError();
+    return data;
+  } catch (e) {
+    if (signal && signal.aborted) throw cancelledRequestError();
+    if (e && e.code === 'TASK_CANCELLED') throw e;
+    return {};
+  }
+}
+
+async function postJson(url, body, token, opts = {}) {
+  const { signal = null } = opts || {};
+  const res = await fetchWithSignal(url, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       Accept: 'application/json',
-      'User-Agent': 'StartPro/1.5.14',
+      'User-Agent': 'StartPro/1.5.15',
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
     },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(20000),
-  });
-  const data = await res.json().catch(() => ({}));
+  }, signal);
+  const data = await readJsonWithSignal(res, signal);
   if (!res.ok) {
     const xerr = data.XErr;
     if (xerr === 2148916233) throw new Error('该微软账号没有 Xbox 档案，请先登录 Xbox 官网创建角色');
@@ -119,7 +160,9 @@ async function pollMicrosoft(clientId, deviceCode) {
 }
 
 /** 用微软 access token 完成 Xbox / XSTS / Minecraft 认证，返回账号对象 */
-async function completeMicrosoft(msAccessToken, refreshToken = '') {
+async function completeMicrosoft(msAccessToken, refreshToken = '', opts = {}) {
+  const { signal = null } = opts || {};
+  throwIfAborted(signal);
   // Xbox Live user.auth 接口要求 RelyingParty + TokenType；缺少时即使 token 有效也会直接返回 HTTP 400
   const xbl = await postJson('https://user.auth.xboxlive.com/user/authenticate', {
     Properties: {
@@ -129,26 +172,28 @@ async function completeMicrosoft(msAccessToken, refreshToken = '') {
     },
     RelyingParty: 'http://auth.xboxlive.com',
     TokenType: 'JWT',
-  });
+  }, null, { signal });
+  throwIfAborted(signal);
   if (!xbl || !xbl.Token) throw new Error('Xbox Live 验证未返回 Token');
   const xsts = await postJson('https://xsts.auth.xboxlive.com/xsts/authorize', {
     Properties: { SandboxId: 'RETAIL', UserTokens: [xbl.Token] },
     RelyingParty: 'rp://api.minecraftservices.com/',
     TokenType: 'JWT',
-  });
+  }, null, { signal });
+  throwIfAborted(signal);
   if (!xsts || !xsts.Token) throw new Error('Xbox 安全令牌验证未返回 Token');
   const uhs = xsts.DisplayClaims && xsts.DisplayClaims.xui && xsts.DisplayClaims.xui[0] ? xsts.DisplayClaims.xui[0].uhs : '';
   if (!uhs) throw new Error('Xbox 验证返回缺少 UHS');
   const mc = await postJson('https://api.minecraftservices.com/authentication/login_with_xbox', {
     identityToken: `XBL3.0 x=${uhs};${xsts.Token}`,
-  });
+  }, null, { signal });
+  throwIfAborted(signal);
   if (!mc.access_token) throw new Error('Minecraft 登录未返回 access_token');
-  const profileRes = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-    headers: { Authorization: `Bearer ${mc.access_token}`, 'User-Agent': 'StartPro/1.5.14' },
-    signal: AbortSignal.timeout(20000),
-  });
+  const profileRes = await fetchWithSignal('https://api.minecraftservices.com/minecraft/profile', {
+    headers: { Authorization: `Bearer ${mc.access_token}`, 'User-Agent': 'StartPro/1.5.15' },
+  }, signal);
   if (!profileRes.ok) throw new Error('该微软账号没有 Minecraft Java 版所有权');
-  const profile = await profileRes.json();
+  const profile = await readJsonWithSignal(profileRes, signal);
   if (!profile.id || !profile.name) throw new Error('Minecraft 档案数据不完整');
   return {
     id: dashUuid(profile.id),
@@ -163,11 +208,13 @@ async function completeMicrosoft(msAccessToken, refreshToken = '') {
   };
 }
 
-/** 用 refresh token 续期，避免隔天启动时登录失效 */
-async function refreshMicrosoft(clientId, refreshToken) {
+/** 用 refresh token 续期，避免隔天启动时登录失效；opts.signal 可随启动取消立即中止整个续期链路 */
+async function refreshMicrosoft(clientId, refreshToken, opts = {}) {
+  const { signal = null } = opts || {};
+  throwIfAborted(signal);
   const id = String(clientId || '').trim();
   if (!id || !refreshToken) throw new Error('微软账号缺少 Client ID 或 refresh token，请重新登录');
-  const res = await fetch('https://login.microsoftonline.com/consumers/oauth2/v2.0/token', {
+  const res = await fetchWithSignal('https://login.microsoftonline.com/consumers/oauth2/v2.0/token', {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({
@@ -176,11 +223,11 @@ async function refreshMicrosoft(clientId, refreshToken) {
       refresh_token: refreshToken,
       scope: 'XboxLive.signin offline_access',
     }),
-    signal: AbortSignal.timeout(20000),
-  });
-  const token = await res.json().catch(() => ({}));
+  }, signal);
+  const token = await readJsonWithSignal(res, signal);
   if (!res.ok || !token.access_token) throw new Error(token.error_description || token.error || '微软登录续期失败，请重新登录');
-  return completeMicrosoft(token.access_token, token.refresh_token || refreshToken);
+  throwIfAborted(signal);
+  return completeMicrosoft(token.access_token, token.refresh_token || refreshToken, { signal });
 }
 
 // 兼容旧调用：没有 Client ID 时给出明确指引

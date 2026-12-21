@@ -8,8 +8,9 @@ const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
 const { fetchJson, downloadFile, pool, applyMirror } = require('./net');
-const { versionDir, mergeVersionJson, readVersionJson, baseVersionId } = require('./version');
+const { versionDir, mergeVersionJson, baseVersionId } = require('./version');
 const { rulesAllow, libraryArtifact, osName, extractNatives, uniqLibraries } = require('./install');
+const { inspectClientJar } = require('./clientjar');
 
 const ASSET_CONCURRENCY = Number(process.env.SPL_ASSET_CONCURRENCY) || 96;
 
@@ -22,48 +23,8 @@ async function sizeOf(p) {
 }
 
 function clientJarTarget(versionId, gameDir) {
-  const chain = [];
-  let cur = versionId;
-  for (let depth = 0; depth < 8 && cur; depth++) {
-    const dir = versionDir(gameDir, cur);
-    let json;
-    try { json = readVersionJson(cur, gameDir); } catch { break; }
-    chain.push({ id: cur, dir, json });
-    if (!json.inheritsFrom) break;
-    cur = json.inheritsFrom;
-  }
-  // 沿继承链寻找客户端 jar 的官方清单（Fabric/Forge 子版本通常没有 downloads.client，需回溯到原版底座）
-  let expected = null;
-  for (let i = chain.length - 1; i >= 0; i--) {
-    const c = chain[i].json.downloads && chain[i].json.downloads.client;
-    if (c && (c.url || c.sha1 || c.size)) {
-      expected = { item: chain[i], client: c };
-      break;
-    }
-  }
-  const existing = [];
-  for (const item of chain) {
-    const jar = path.join(item.dir, `${item.id}.jar`);
-    try {
-      const st = fs.statSync(jar);
-      if (st.isFile()) existing.push({ jar, size: st.size });
-    } catch {}
-  }
-  if (expected) {
-    const wantSize = Number(expected.client.size) || 0;
-    // 只有非空且大小与官方清单一致的 jar 才算完整；0 字节或截断的 jar 必须重新补全
-    const good = existing.find((e) => e.size > 0 && (!wantSize || e.size === wantSize));
-    if (good) return { ok: true, path: good.jar };
-    return {
-      ok: false,
-      path: path.join(expected.item.dir, `${expected.item.id}.jar`),
-      client: expected.client,
-    };
-  }
-  // 没有官方清单（自建/整合包版本）：只要求存在非空 jar
-  const good = existing.find((e) => e.size > 0);
-  if (good) return { ok: true, path: good.jar };
-  return { ok: false, path: existing.length ? existing[0].jar : '', client: null };
+  const info = inspectClientJar(versionId, gameDir);
+  return { ok: info.ok, path: info.path, client: info.client };
 }
 
 /**

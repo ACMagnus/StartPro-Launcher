@@ -144,6 +144,62 @@ function mockMicrosoftFlow({ refreshTokenOut = '', xstsError = null } = {}) {
     ok('续期后保留新的 refresh token 与最新 access token',
       refreshed.type === 'msa' && refreshed.accessToken === 'mc-access-token' && refreshed.msRefreshToken === 'ms-refresh-new');
 
+    // 4.5 启动取消信号贯穿微软续期与 Xbox/Minecraft 认证请求
+    let hangCalls = 0;
+    installFetch((entry) => {
+      hangCalls++;
+      return new Promise((resolve, reject) => {
+        const sig = entry.init && entry.init.signal;
+        const abortErr = () => {
+          const e = new Error('aborted');
+          e.name = 'AbortError';
+          reject(e);
+        };
+        if (sig && sig.aborted) return abortErr();
+        if (sig) sig.addEventListener('abort', abortErr, { once: true });
+      });
+    });
+    const acRefresh = new AbortController();
+    const tRefresh = Date.now();
+    const pendingRefresh = accounts.refreshMicrosoft('client-id-123', 'old-refresh', { signal: acRefresh.signal }).catch((e) => e);
+    await new Promise((r) => setTimeout(r, 50));
+    const refreshHasSignal = !!(calls[0] && calls[0].init && calls[0].init.signal && typeof calls[0].init.signal.aborted === 'boolean');
+    acRefresh.abort();
+    const refreshAbortErr = await pendingRefresh;
+    ok('refreshMicrosoft 将取消信号合并进微软请求并可立即中止',
+      refreshHasSignal && hangCalls === 1 && !!refreshAbortErr && refreshAbortErr.code === 'TASK_CANCELLED' && Date.now() - tRefresh < 1000);
+
+    let hangStep2 = 0;
+    installFetch((entry) => {
+      if (entry.url === 'https://user.auth.xboxlive.com/user/authenticate') return jsonResponse(200, { Token: 'xbl-token' });
+      hangStep2++;
+      return new Promise((resolve, reject) => {
+        const sig = entry.init && entry.init.signal;
+        const abortErr = () => {
+          const e = new Error('aborted');
+          e.name = 'AbortError';
+          reject(e);
+        };
+        if (sig && sig.aborted) return abortErr();
+        if (sig) sig.addEventListener('abort', abortErr, { once: true });
+      });
+    });
+    const acComplete = new AbortController();
+    const pendingComplete = accounts.completeMicrosoft('ms-access-token', 'refresh', { signal: acComplete.signal }).catch((e) => e);
+    await new Promise((r) => setTimeout(r, 50));
+    acComplete.abort();
+    const completeAbortErr = await pendingComplete;
+    ok('completeMicrosoft 在 Xbox/XSTS 链路中途取消后立即停止且不继续后续步骤',
+      hangStep2 === 1 && calls.length === 2 && calls.every((c) => c.init && c.init.signal)
+        && !!completeAbortErr && completeAbortErr.code === 'TASK_CANCELLED');
+
+    const acPre = new AbortController();
+    acPre.abort();
+    calls.length = 0;
+    const preErr = await accounts.refreshMicrosoft('client-id-123', 'old-refresh', { signal: acPre.signal }).catch((e) => e);
+    ok('预取消信号在发起任何网络请求前直接返回 TASK_CANCELLED',
+      !!preErr && preErr.code === 'TASK_CANCELLED' && calls.length === 0);
+
     // 5. 缺少 Client ID / 拒绝令牌时给出明确错误
     let noIdErr = '';
     try { await accounts.startMicrosoft(''); } catch (e) { noIdErr = e.message; }

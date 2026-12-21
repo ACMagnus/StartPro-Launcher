@@ -11,7 +11,7 @@ const http = require('http');
 const crypto = require('crypto');
 const assert = require('assert');
 const { repairVersion, clientJarTarget } = require('../core/repair');
-const { checkLaunchFiles } = require('../core/launch');
+const { checkLaunchFiles, resolveClientJar } = require('../core/launch');
 
 const payload = Buffer.from('REAL-CLIENT-JAR-PAYLOAD-0123456789', 'utf8');
 const payloadSha1 = crypto.createHash('sha1').update(payload).digest('hex');
@@ -78,7 +78,7 @@ function ok(name, cond) {
 
     fs.writeFileSync(path.join(v1, '1.19.2.jar'), payload.subarray(0, 7));
     const cTrunc = checkLaunchFiles('1.19.2', game1);
-    ok('启动前检查仍允许非空 jar（大小不符交给修复流程）', cTrunc.ok === true);
+    ok('截断的客户端 jar 被启动前检查直接拦下', cTrunc.ok === false && cTrunc.missingClient === true);
     const tTrunc = clientJarTarget('1.19.2', game1);
     ok('截断客户端 jar 的大小与官方清单不符会被识别', !tTrunc.ok && tTrunc.client && tTrunc.client.size === payload.length);
     const rTrunc = await repairVersion('1.19.2', { gameDir: game1, mirror: 'official' });
@@ -114,6 +114,64 @@ function ok(name, cond) {
     ok('无官方清单的空 jar 被标记为未完成且不尝试下载', !tCustomEmpty.ok && !tCustomEmpty.client);
     const rCustom = await repairVersion('MyPack', { gameDir: game3, mirror: 'official' });
     ok('无官方清单的空 jar 修复不报错也不发起无效请求', rCustom.fixed.client === 0 && requests === 4);
+
+    // 5. 继承版本已有独立且有效的客户端 jar（与底座官方大小不同）：直接复用，不再额外下载底座
+    const game4 = path.join(root, 'game4');
+    writeJson(game4, '1.19.2', {
+      id: '1.19.2', type: 'release', mainClass: 'net.minecraft.client.main.Main', libraries: [], downloads: { client: clientMeta() },
+    });
+    const child4 = '1.19.2-Fabric 0.15.0';
+    const childDir4 = writeJson(game4, child4, { id: child4, inheritsFrom: '1.19.2', type: 'fabric', mainClass: 'net.fabricmc.loader.impl.launch.knot.KnotClient', libraries: [] });
+    const childJar4 = path.join(childDir4, `${child4}.jar`);
+    const validZip = Buffer.alloc(22);
+    validZip.writeUInt32LE(0x06054b50, 0); // 最小合法空 ZIP 的 EOCD，用来模拟独立修改版客户端 jar
+    fs.writeFileSync(childJar4, validZip);
+    const tChild4 = clientJarTarget(child4, game4);
+    ok('继承版本独立且有效的客户端 jar 被直接复用，不因与底座大小不同而额外下载底座',
+      tChild4.ok && tChild4.path === childJar4 && tChild4.client && tChild4.client.size === payload.length
+        && resolveClientJar(child4, game4) === childJar4);
+    const rChild4 = await repairVersion(child4, { gameDir: game4, mirror: 'official' });
+    ok('继承版本独立有效客户端 jar 不触发底座 jar 下载',
+      rChild4.fixed.client === 0 && rChild4.totalFixed === 0 && requests === 4
+        && !fs.existsSync(path.join(game4, 'versions', '1.19.2', '1.19.2.jar')) && checkLaunchFiles(child4, game4).ok === true);
+
+    // 6. 继承版本子目录遗留 0 字节 jar：启动回退到底座，修复补全底座而不是误判已完整
+    const game5 = path.join(root, 'game5');
+    const baseDir5 = writeJson(game5, '1.19.2', {
+      id: '1.19.2', type: 'release', mainClass: 'net.minecraft.client.main.Main', libraries: [], downloads: { client: clientMeta() },
+    });
+    const child5 = '1.19.2-Fabric 0.15.0';
+    const childDir5 = writeJson(game5, child5, { id: child5, inheritsFrom: '1.19.2', type: 'fabric', mainClass: 'net.fabricmc.loader.impl.launch.knot.KnotClient', libraries: [] });
+    const childJar5 = path.join(childDir5, `${child5}.jar`);
+    fs.writeFileSync(childJar5, '');
+    const baseJar5 = path.join(baseDir5, '1.19.2.jar');
+    const cChild5Before = checkLaunchFiles(child5, game5);
+    const tChild5 = clientJarTarget(child5, game5);
+    ok('子版本 0 字节 jar 不遮蔽底座：启动前检查判缺失且修复目标指向底座 jar',
+      cChild5Before.ok === false && cChild5Before.missingClient === true && resolveClientJar(child5, game5) === null
+        && !tChild5.ok && tChild5.path === baseJar5 && tChild5.client && tChild5.client.size === payload.length);
+    const rChild5 = await repairVersion(child5, { gameDir: game5, mirror: 'official' });
+    const cChild5After = checkLaunchFiles(child5, game5);
+    ok('子版本 0 字节 jar 存在时修复补全底座 jar，随后启动检查通过并使用底座 jar',
+      rChild5.fixed.client === 1 && requests === 5 && fs.readFileSync(baseJar5).equals(payload)
+        && fs.statSync(childJar5).size === 0 && cChild5After.ok === true && resolveClientJar(child5, game5) === baseJar5);
+
+    // 7. 子版本残留截断的非空 jar、底座完整：启动直接使用底座，不再误判为缺少客户端
+    const game6 = path.join(root, 'game6');
+    const baseDir6 = writeJson(game6, '1.19.2', {
+      id: '1.19.2', type: 'release', mainClass: 'net.minecraft.client.main.Main', libraries: [], downloads: { client: clientMeta() },
+    });
+    const baseJar6 = path.join(baseDir6, '1.19.2.jar');
+    fs.writeFileSync(baseJar6, payload);
+    const child6 = '1.19.2-Fabric 0.15.0';
+    const childDir6 = writeJson(game6, child6, { id: child6, inheritsFrom: '1.19.2', type: 'fabric', mainClass: 'net.fabricmc.loader.impl.launch.knot.KnotClient', libraries: [] });
+    fs.writeFileSync(path.join(childDir6, `${child6}.jar`), 'bad');
+    const tChild6 = clientJarTarget(child6, game6);
+    ok('子版本残留截断 jar 时跳过残片并复用完整底座 jar',
+      resolveClientJar(child6, game6) === baseJar6 && checkLaunchFiles(child6, game6).ok === true
+        && tChild6.ok && tChild6.path === baseJar6);
+    const rChild6 = await repairVersion(child6, { gameDir: game6, mirror: 'official' });
+    ok('跳过损坏子 jar 使用完整底座时不产生额外下载', rChild6.fixed.client === 0 && requests === 5);
 
     console.log(`\n全部通过：${passed} 项`);
   } finally {

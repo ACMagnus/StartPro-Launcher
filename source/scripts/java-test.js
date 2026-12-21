@@ -83,6 +83,19 @@ async function main() {
   fs.symlinkSync(path.relative(linkBin, targetJava), path.join(linkBin, 'java'));
   ok('findJavaExe 支持 bin/java 为符号链接', java.findJavaExe(linkRoot) === path.join(linkBin, 'java'));
 
+  // 3.5 解压也接入取消信号：预取消的信号在任何解压动作前直接拒绝
+  const acZip = new AbortController();
+  acZip.abort();
+  const zipCancelOut = path.join(root, 'extract-cancelled');
+  let zipCancelErr = null;
+  try {
+    await java.extractZip(zipPath, zipCancelOut, { signal: acZip.signal });
+  } catch (e) {
+    zipCancelErr = e;
+  }
+  ok('extractZip 收到预取消信号直接拒绝且不创建解压目录',
+    !!zipCancelErr && zipCancelErr.code === 'TASK_CANCELLED' && !fs.existsSync(zipCancelOut));
+
   if (process.platform !== 'win32') {
     // 4. 系统 PATH 中没有 unzip 时自动降级到 adm-zip
     const outFallback = path.join(root, 'fallback-out');
@@ -100,6 +113,8 @@ async function main() {
 
     // 5. 本地模拟 Adoptium：完整走 installJava 下载→解压→探测→缓存；失败时清理半成品
     const server = http.createServer((req, res) => {
+      server.hits = server.hits || {};
+      server.hits[req.url] = (server.hits[req.url] || 0) + 1;
       const body = server.card === 'bad' ? Buffer.from('not a real zip') : zipBuf;
       if (req.url === '/jdk.zip' || req.url === '/bad.zip') {
         res.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Length': body.length });
@@ -127,7 +142,7 @@ async function main() {
         const good = server.card === 'good';
         const body = good ? zipBuf : Buffer.from('not a real zip');
         const pkg = slow
-          ? { name: 'OpenJDK21U-slow.zip', link: `${base}/slow.zip`, size: zipBuf.length, checksum: sha256(zipBuf) }
+          ? { name: 'OpenJDK21U-jdk_x64_linux_hotspot_21.0.5_11.zip', link: `${base}/slow.zip`, size: zipBuf.length, checksum: sha256(zipBuf) }
           : {
               name: good ? 'OpenJDK21U-jdk_x64_linux_hotspot_21.0.5_11.zip' : 'OpenJDK21U-jdk_x64_linux_hotspot_21.0.5_11_bad.zip',
               link: `${base}/${good ? 'jdk' : 'bad'}.zip`,
@@ -191,6 +206,25 @@ async function main() {
         preErr = e;
       }
       ok('已取消的信号在请求 Adoptium 前即返回 TASK_CANCELLED', !!preErr && preErr.code === 'TASK_CANCELLED' && apiCalls === beforeCalls);
+
+      // 8. 取消旧安装后不等旧流程收尾立即重新安装同一 Java：按安装目录串行，新安装不被旧清理破坏
+      server.card = 'slow';
+      server.hits = {};
+      const rootRace = path.join(root, 'install-race');
+      const acRace = new AbortController();
+      const firstRace = java.installJava(21, { rootDir: rootRace, signal: acRace.signal }).catch((e) => e);
+      const waitRaceStart = Date.now() + 2000;
+      while ((server.hits['/slow.zip'] || 0) < 1 && Date.now() < waitRaceStart) await new Promise((r) => setTimeout(r, 20));
+      acRace.abort();
+      server.card = 'good';
+      const secondRace = java.installJava(21, { rootDir: rootRace });
+      const [firstRaceErr, secondRaceRes] = await Promise.all([firstRace, secondRace]);
+      const raceArchiveDir = path.join(rootRace, 'java', 'downloads');
+      const raceLeftover = fs.existsSync(raceArchiveDir) ? fs.readdirSync(raceArchiveDir) : [];
+      ok('取消旧 Java 安装后立即重试同版本会等待旧清理完成并成功安装',
+        !!firstRaceErr && firstRaceErr.code === 'TASK_CANCELLED'
+          && !!secondRaceRes && secondRaceRes.major === 21 && secondRaceRes.cached === false
+          && fs.existsSync(secondRaceRes.path) && raceLeftover.length === 0);
     } finally {
       global.fetch = originalFetch;
       await new Promise((r) => server.close(r));

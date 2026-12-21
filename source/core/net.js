@@ -9,7 +9,7 @@ const { Readable, Transform } = require('stream');
 const { pipeline } = require('stream/promises');
 const fsp = fs.promises;
 
-const UA = 'StartPro/1.5.14 (Electron)';
+const UA = 'StartPro/1.5.15 (Electron)';
 
 /* ---------- 任务取消：所有进行中的任务共用一组 AbortController ---------- */
 const cancelControllers = new Set();
@@ -691,18 +691,118 @@ function applyMirror(url, mirror) {
 }
 
 const inflightDownloads = new Map();
+
+/** 给一个共享下载挂接调用方：独立取消只影响自己；所有调用方都取消时才中止底层下载并等待清理 */
+function attachDownloadSubscriber(entry, opts = {}) {
+  const signal = opts && opts.signal ? opts.signal : null;
+  if (signal && signal.aborted) return Promise.reject(cancelError());
+  return new Promise((resolve, reject) => {
+    const sub = {
+      onProgress: typeof opts.onProgress === 'function' ? opts.onProgress : null,
+      settled: false,
+      onAbort: null,
+    };
+    const detach = () => {
+      if (sub.onAbort && signal) {
+        signal.removeEventListener('abort', sub.onAbort);
+        sub.onAbort = null;
+      }
+    };
+    const finish = (fn, value) => {
+      if (sub.settled) return;
+      sub.settled = true;
+      detach();
+      entry.subscribers.delete(sub);
+      fn(value);
+    };
+    sub.resolve = (value) => finish(resolve, value);
+    sub.reject = (err) => finish(reject, err);
+    if (signal) {
+      sub.onAbort = () => {
+        if (sub.settled) return;
+        if (entry.state === 'running' && entry.subscribers.size === 1) {
+          // 最后一个调用方取消：中止底层下载，并等 .tmp 清理完成后再拒绝，
+          // 保持“取消返回时不会遗留临时文件”的调用方语义。
+          entry.subscribers.delete(sub);
+          entry.state = 'cancelling';
+          try {
+            entry.controller.abort();
+          } catch {}
+          entry.jobDone.then(
+            () => finish(reject, cancelError()),
+            () => finish(reject, cancelError())
+          );
+          return;
+        }
+        finish(reject, cancelError());
+        // 还有别的调用方：共享任务继续；map 中保留 entry，其他调用方照常等待结果。
+      };
+      signal.addEventListener('abort', sub.onAbort, { once: true });
+    }
+    entry.subscribers.add(sub);
+  });
+}
+
 /**
  * 同一目标路径的并发下载合并为一次任务，避免重复依赖项同时写同一个 .tmp 导致 rename ENOENT。
+ * 每个调用方仍保留自己的取消信号与进度回调：单个调用方取消不会中断其他调用方；
+ * 只有全部调用方都取消时才真正中止底层下载，并等待旧任务清理完成后再允许同目标重试。
  */
 function downloadFile(url, dest, opts = {}) {
   const key = path.resolve(dest);
+  const options = opts || {};
+  const callerSignal = options.signal || null;
+  if (callerSignal && callerSignal.aborted) return Promise.reject(cancelError());
   const running = inflightDownloads.get(key);
-  if (running) return running;
-  const task = downloadFileImpl(url, dest, opts).finally(() => {
-    if (inflightDownloads.get(key) === task) inflightDownloads.delete(key);
+  if (running) {
+    if (running.state === 'running') return attachDownloadSubscriber(running, options);
+    return running.jobDone.then(
+      () => downloadFile(url, dest, opts),
+      () => downloadFile(url, dest, opts)
+    );
+  }
+  let finishJob;
+  const entry = {
+    key,
+    state: 'running',
+    controller: new AbortController(),
+    subscribers: new Set(),
+    jobDone: new Promise((resolve) => { finishJob = resolve; }),
+  };
+  inflightDownloads.set(key, entry);
+  const callerPromise = attachDownloadSubscriber(entry, options);
+  const { signal: _ignoredSignal, onProgress: _ignoredProgress, ...baseOpts } = options;
+  const job = downloadFileImpl(url, dest, {
+    ...baseOpts,
+    signal: entry.controller.signal,
+    onProgress: (got, total) => {
+      for (const sub of [...entry.subscribers]) {
+        if (!sub.onProgress || sub.settled) continue;
+        try {
+          sub.onProgress(got, total);
+        } catch {}
+      }
+    },
   });
-  inflightDownloads.set(key, task);
-  return task;
+  job.then(
+    (result) => {
+      const subscribers = [...entry.subscribers];
+      entry.subscribers.clear();
+      entry.state = 'settled';
+      if (inflightDownloads.get(key) === entry) inflightDownloads.delete(key);
+      for (const sub of subscribers) sub.resolve(result);
+      finishJob();
+    },
+    (err) => {
+      const subscribers = [...entry.subscribers];
+      entry.subscribers.clear();
+      entry.state = 'settled';
+      if (inflightDownloads.get(key) === entry) inflightDownloads.delete(key);
+      for (const sub of subscribers) sub.reject(err);
+      finishJob();
+    }
+  );
+  return callerPromise;
 }
 
 module.exports = { fetchJson, fetchText, downloadFile, pool, sha1File, sha256File, exists, applyMirror, UA, segmentsFor, blockSizeFor, probeRemote, isProxyUrl, SEG_MIN, downloadSegmented, downloadOnce, DL_IDLE, addCancelController, removeCancelController, cancelAllActive, cancelError, isCancelled, throwIfCancelled, reqSignal };

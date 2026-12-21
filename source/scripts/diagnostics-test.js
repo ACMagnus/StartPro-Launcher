@@ -16,13 +16,15 @@ fs.mkdirSync(path.join(gameDir, 'assets', 'indexes'), { recursive: true });
 fs.mkdirSync(path.join(gameDir, 'assets', 'objects'), { recursive: true });
 fs.writeFileSync(path.join(gameDir, 'assets', 'indexes', 'test.json'), '{}');
 
+const validJar = Buffer.alloc(22);
+validJar.writeUInt32LE(0x06054b50, 0); // 合法 ZIP 的 EOCD，供客户端 jar 有效性校验识别
 const baseJson = {
   id: '1.21.4', type: 'release', mainClass: 'net.minecraft.client.main.Main',
   assetIndex: { id: 'test' }, assets: 'test', javaVersion: { majorVersion: 21 },
-  libraries: [], downloads: { client: { size: 1 } },
+  libraries: [], downloads: { client: { size: validJar.length } },
 };
 fs.writeFileSync(path.join(verDir, '1.21.4.json'), JSON.stringify(baseJson));
-fs.writeFileSync(path.join(verDir, '1.21.4.jar'), 'jar');
+fs.writeFileSync(path.join(verDir, '1.21.4.jar'), validJar);
 
 const java = path.join(root, 'java21');
 fs.writeFileSync(java, '#!/bin/sh\necho \'openjdk version "21.0.1" 2023-10-17\' >&2\n');
@@ -61,9 +63,9 @@ fs.writeFileSync(path.join(badDir, '2.0.jar'), 'jar');
   fs.writeFileSync(path.join(oldDir, '1.17.1.json'), JSON.stringify({
     id: '1.17.1', type: 'release', mainClass: 'net.minecraft.client.main.Main',
     assetIndex: { id: 'test' }, assets: 'test', javaVersion: { majorVersion: 17 },
-    libraries: [], downloads: { client: { size: 1 } },
+    libraries: [], downloads: { client: { size: validJar.length } },
   }));
-  fs.writeFileSync(path.join(oldDir, '1.17.1.jar'), 'jar');
+  fs.writeFileSync(path.join(oldDir, '1.17.1.jar'), validJar);
   const legacy = await runDiagnostics({ ...common, versionId: '1.17.1' });
   const legacyJava = legacy.checks.find((c) => c.id === 'match');
   console.log('Java 17 版本 + Java 21 环境：', legacy.ok, legacy.score, legacyJava && legacyJava.status, legacyJava && legacyJava.detail);
