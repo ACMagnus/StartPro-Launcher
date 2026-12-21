@@ -87,6 +87,17 @@
     return Math.max(PCL.MEMORY_MIN, Math.min(PCL.MEMORY_MAX, n));
   };
 
+  // 窗口不透明度（%）：只接受正数有限数字或数字字符串，四舍五入限制在 50–100；空白/非正数/非法值回退 100
+  PCL.WINDOW_OPACITY_MIN = 50;
+  PCL.WINDOW_OPACITY_MAX = 100;
+  PCL.normalizeWindowOpacity = (value, fallback = 100) => {
+    if (typeof value !== 'number' && typeof value !== 'string') return fallback;
+    if (typeof value === 'string' && !value.trim()) return fallback;
+    const n = Math.round(Number(value));
+    if (!Number.isFinite(n) || n <= 0) return fallback;
+    return Math.max(PCL.WINDOW_OPACITY_MIN, Math.min(PCL.WINDOW_OPACITY_MAX, n));
+  };
+
   PCL.fmtTime = (iso) => {
     if (!iso) return '—';
     const d = new Date(iso);

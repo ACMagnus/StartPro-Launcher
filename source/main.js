@@ -33,7 +33,7 @@ function getAdmZip() {
   return _AdmZip;
 }
 
-const { Config, MIRROR_HOSTS, normalizeGameDimension, normalizeMemoryLimit } = require('./core/config');
+const { Config, MIRROR_HOSTS, normalizeGameDimension, normalizeMemoryLimit, normalizeWindowOpacity } = require('./core/config');
 const { createLogger, normalizeLogLevel, redactText } = require('./core/logger');
 const { normalizeFilter, filterLogLines, summarizeLines, normalizeLogFile, describeLogFile, buildLogReport } = require('./core/log-viewer');
 const { normalizeDiagnosticsResult, buildDiagnosticsReport } = require('./core/diagnostics-report');
@@ -266,8 +266,7 @@ function createWindow() {
     displayId: initialBounds.displayId,
   });
   try {
-    const opacity = Math.max(0.5, Math.min(1, Number(c.windowOpacity || 100) / 100));
-    win.setOpacity(opacity);
+    win.setOpacity(normalizeWindowOpacity(c.windowOpacity, 100) / 100);
   } catch {}
   const pageArg = (process.argv.find((a) => a.startsWith('--page=')) || '').slice(7);
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'), pageArg ? { hash: pageArg } : undefined);
@@ -510,6 +509,9 @@ function registerIpc() {
         patch = { ...patch, [key]: normalizeGameDimension(patch[key], fallback) };
       }
     }
+    if (patch && Object.prototype.hasOwnProperty.call(patch, 'windowOpacity')) {
+      patch = { ...patch, windowOpacity: normalizeWindowOpacity(patch.windowOpacity, 100) };
+    }
     const changedKeys = Object.keys(patch);
     config.set(patch);
     if (changedKeys.includes('logLevel') && launcherLog) {
@@ -524,9 +526,9 @@ function registerIpc() {
       try { lanScanner.close(); } catch {}
       lanScanner = null;
     }
-    if (patch && patch.windowOpacity != null && win && !win.isDestroyed()) {
+    if (patch && Object.prototype.hasOwnProperty.call(patch, 'windowOpacity') && win && !win.isDestroyed()) {
       try {
-        win.setOpacity(Math.max(0.5, Math.min(1, Number(patch.windowOpacity || 100) / 100)));
+        win.setOpacity(normalizeWindowOpacity(config.get('windowOpacity'), 100) / 100);
       } catch {}
     }
     // 切换下载源后必须让旧清单缓存失效，否则安装仍会走上一个源
@@ -676,6 +678,9 @@ function registerIpc() {
         patch = { ...patch, [key]: normalizeGameDimension(patch[key], fallback) };
       }
     }
+    if (Object.prototype.hasOwnProperty.call(patch, 'windowOpacity')) {
+      patch = { ...patch, windowOpacity: normalizeWindowOpacity(patch.windowOpacity, 100) };
+    }
     const applied = Object.keys(patch).length;
     if (!applied) {
       return { ok: false, error: '备份里的设置都已跳过，没有可导入的内容', skipped, ignoredVersion };
@@ -685,9 +690,9 @@ function registerIpc() {
       launcherLog.setLevel(config.get('logLevel'));
       logInfo('settings', '日志级别已切换', { level: launcherLog.level, file: launcherLog.file, source: 'import' });
     }
-    if (patch.windowOpacity != null && win && !win.isDestroyed()) {
+    if (Object.prototype.hasOwnProperty.call(patch, 'windowOpacity') && win && !win.isDestroyed()) {
       try {
-        win.setOpacity(Math.max(0.5, Math.min(1, Number(patch.windowOpacity || 100) / 100)));
+        win.setOpacity(normalizeWindowOpacity(config.get('windowOpacity'), 100) / 100);
       } catch {}
     }
     if (patch.mirror) {
@@ -1150,7 +1155,7 @@ function registerIpc() {
     if (!acc || acc.type !== 'msa' || !acc.accessToken) return { ok: false };
     try {
       const res = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.34' },
+        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.35' },
         signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) return { ok: false };

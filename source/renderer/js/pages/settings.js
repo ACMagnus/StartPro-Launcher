@@ -450,7 +450,7 @@
 
   function personalHtml(state, s) {
     const cur = s.themeColor || '#1e6fd9';
-    const opacity = s.windowOpacity || 100;
+    const opacity = PCL.normalizeWindowOpacity(s.windowOpacity, 100);
     const themeRow = THEMES.map(([n, c]) => themeOption(n, c, cur === c, false)).join('');
     const hiddenTop = Array.from({ length: 5 }, () => themeOption('???', '#ccc', false, true)).join('');
     const hiddenBottom = [
@@ -466,7 +466,8 @@
         <div class="pers-row">
           <label>不透明度</label>
           <div class="pers-opacity">
-            <input type="range" id="persOpacity" min="50" max="100" value="${opacity}" />
+            <input type="range" id="persOpacity" min="50" max="100" step="1" value="${opacity}" aria-label="启动器不透明度" />
+            <span class="tiny muted pers-opacity-val" id="persOpacityVal">${opacity}%</span>
           </div>
         </div>
         <div class="pers-row">
@@ -533,11 +534,22 @@
     );
     const op = PCL.$('#persOpacity', root);
     if (op) {
+      const opacityLabel = PCL.$('#persOpacityVal', root);
+      const syncOpacityLabel = (value) => {
+        if (opacityLabel) opacityLabel.textContent = `${value}%`;
+      };
       op.addEventListener('input', () => {
-        const val = PCL.$('.pers-opacity-val', root);
-        if (val) val.textContent = `${op.value}%`;
+        syncOpacityLabel(PCL.normalizeWindowOpacity(op.value, 100));
       });
-      op.addEventListener('change', () => persistence({ windowOpacity: Number(op.value) || 100 }));
+      op.addEventListener('change', async () => {
+        const next = PCL.normalizeWindowOpacity(op.value, 100);
+        if (String(next) !== op.value) {
+          op.value = String(next);
+          PCL.toast(`不透明度需为 50–100%，已调整为 ${next}%`, 'info', 2600);
+        }
+        syncOpacityLabel(next);
+        await persistence({ windowOpacity: next });
+      });
     }
     PCL.$$('[data-pers]', root).forEach((el) =>
       el.addEventListener('change', () => persistence({ [el.dataset.pers]: el.checked }))

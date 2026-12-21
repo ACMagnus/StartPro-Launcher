@@ -1775,6 +1775,7 @@
 .pers-row { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 15px; }
 .pers-row > label { flex: 0 0 64px; font-size: 12px; color: var(--text-3); padding-top: 2px; }
 .pers-opacity { display: flex; flex: 1; align-items: center; gap: 10px; min-width: 0; padding-top: 1px; }
+.pers-opacity-val { flex: 0 0 auto; min-width: 36px; text-align: right; font-variant-numeric: tabular-nums; }
 .pers-opacity input[type="range"] {
   flex: 1; min-width: 0; height: 16px; margin: 0; appearance: none; -webkit-appearance: none;
   background: transparent; outline: none;

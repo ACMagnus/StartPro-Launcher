@@ -69,6 +69,8 @@ const DEFAULTS = {
 const GAME_WINDOW_SIZE_MAX = 16384;
 const GAME_MEMORY_MIN = 512;
 const GAME_MEMORY_MAX = 1048576; // 1 TB，防止导入/旧配置残留负数或天文数字导致启动 JVM 参数异常
+const WINDOW_OPACITY_MIN = 50;
+const WINDOW_OPACITY_MAX = 100;
 
 /** 游戏窗口宽高只接受正数的有限整数并限制在 1–16384；空值/负数/非法值回退默认。 */
 function normalizeGameDimension(value, fallback) {
@@ -87,6 +89,15 @@ function normalizeMemoryLimit(value, fallback = 0) {
   if (!Number.isFinite(n)) return fallback;
   if (n <= 0) return 0;
   return Math.max(GAME_MEMORY_MIN, Math.min(GAME_MEMORY_MAX, n));
+}
+
+/** 窗口不透明度（%）：只接受正数有限数字或数字字符串，四舍五入并限制在 50–100；空白/非正数/非法值回退 fallback（默认 100）。 */
+function normalizeWindowOpacity(value, fallback = 100) {
+  if (typeof value !== 'number' && typeof value !== 'string') return fallback;
+  if (typeof value === 'string' && !value.trim()) return fallback;
+  const n = Math.round(Number(value));
+  if (!Number.isFinite(n) || n <= 0) return fallback;
+  return Math.max(WINDOW_OPACITY_MIN, Math.min(WINDOW_OPACITY_MAX, n));
 }
 
 /** 版本级窗口设置与全局共用同一套范围校验。 */
@@ -188,6 +199,7 @@ class Config {
     out.gameWidth = normalizeGameDimension(out.gameWidth, DEFAULTS.gameWidth);
     out.gameHeight = normalizeGameDimension(out.gameHeight, DEFAULTS.gameHeight);
     out.maxMemory = normalizeMemoryLimit(out.maxMemory, DEFAULTS.maxMemory);
+    out.windowOpacity = normalizeWindowOpacity(out.windowOpacity, DEFAULTS.windowOpacity);
     const validDir = (v) => typeof v === 'string' && !!v.trim() && !v.includes('\0');
     // 修复历史版本可能写入的空/非法 gameDir（清空设置页输入框遗留）：优先沿用文件夹列表中的首个有效目录，
     // 否则回退默认 .minecraft，避免启动后版本列表为空、存档与下载落到相对路径。
@@ -340,6 +352,9 @@ class Config {
       if (Object.prototype.hasOwnProperty.call(clean, 'maxMemory')) {
         clean.maxMemory = normalizeMemoryLimit(clean.maxMemory, DEFAULTS.maxMemory);
       }
+      if (Object.prototype.hasOwnProperty.call(clean, 'windowOpacity')) {
+        clean.windowOpacity = normalizeWindowOpacity(clean.windowOpacity, DEFAULTS.windowOpacity);
+      }
       if (Object.prototype.hasOwnProperty.call(clean, 'versionSettings')) {
         clean.versionSettings = normalizeVersionSettingsMap(clean.versionSettings);
       }
@@ -362,4 +377,4 @@ class Config {
   }
 }
 
-module.exports = { Config, DEFAULTS, MIRROR_HOSTS, sanitizeConfigValue, normalizeGameDimension, normalizeMemoryLimit, GAME_MEMORY_MIN, GAME_MEMORY_MAX };
+module.exports = { Config, DEFAULTS, MIRROR_HOSTS, sanitizeConfigValue, normalizeGameDimension, normalizeMemoryLimit, normalizeWindowOpacity, GAME_MEMORY_MIN, GAME_MEMORY_MAX, WINDOW_OPACITY_MIN, WINDOW_OPACITY_MAX };

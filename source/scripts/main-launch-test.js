@@ -45,6 +45,7 @@ const scenario = {
   openDialogPath: '',
   lanInstances: [],
   starmoonCalls: [],
+  opacityCalls: [],
   windows: [],
   displays: [{ id: 1, workArea: { x: 0, y: 0, width: 1920, height: 1080 } }],
   appListeners: {},
@@ -78,7 +79,10 @@ class FakeWindow {
     scenario.windows.push(this);
   }
   loadFile() {}
-  setOpacity() {}
+  setOpacity(v) {
+    this.opacity = v;
+    scenario.opacityCalls.push(v);
+  }
   once() {}
   on(evt, fn) {
     (this.listeners[evt] || (this.listeners[evt] = [])).push(fn);
@@ -328,10 +332,15 @@ const settle = async (promise) => {
 };
 
 async function main() {
+  // 预置非法旧配置：启动创建主窗口时应按规范化后的默认 100% 设置不透明度（旧实现会把 -5 当成 50%）
+  fs.writeFileSync(path.join(paths.userData, 'config.json'), JSON.stringify({ windowOpacity: -5 }), 'utf8');
   require(mainFile);
   const waitStart = Date.now() + 3000;
   while (!handlers['launch:start'] && Date.now() < waitStart) await sleep(20);
   assert(handlers['launch:start'] && handlers['launch:stop'], 'main.js 未注册启动相关 IPC');
+  const mainWinForOpacity = scenario.windows[0];
+  ok('主窗口启动时对旧配置中的非法窗口不透明度按 100% 应用，不会变成半透明',
+    !!mainWinForOpacity && mainWinForOpacity.opacity === 1 && scenario.opacityCalls[0] === 1);
 
   const acc = await call('accounts:addOffline', 'Tester');
   const initSetRes = await call('settings:set', {
@@ -580,6 +589,19 @@ async function main() {
   await call('versions:settings:set', '1.0', { memoryMode: '', maxMemory: 0 });
   await call('settings:set', { maxMemory: 0 });
 
+  // 4.9 窗口不透明度 IPC 防线：负数归默认 100、低于 50 抬到 50、超大封顶 100，并同步应用到窗口
+  const opNegRes = await call('settings:set', { windowOpacity: -5 });
+  const opHugeRes = await call('settings:set', { windowOpacity: 9999 });
+  const opSmallRes = await call('settings:set', { windowOpacity: 20 });
+  const opStrRes = await call('settings:set', { windowOpacity: ' 88.6 ' });
+  ok('settings:set 将窗口不透明度规范为 50–100 整数：负数回退 100、超大封顶 100、过小抬到 50、字符串四舍五入',
+    opNegRes.windowOpacity === 100 && opHugeRes.windowOpacity === 100
+      && opSmallRes.windowOpacity === 50 && opStrRes.windowOpacity === 89);
+  const opacityWin = scenario.windows[0];
+  ok('settings:set 将规范化后的窗口不透明度实际应用到主窗口（89%），不向窗口层传入非法小数',
+    Math.abs(opacityWin.opacity - 0.89) < 1e-9 && Math.abs(scenario.opacityCalls[scenario.opacityCalls.length - 1] - 0.89) < 1e-9);
+  await call('settings:set', { windowOpacity: 100 });
+
   // 5. 空闲状态停止返回 cancelled=true 且不报错
   const stopIdle = await call('launch:stop');
   ok('空闲状态停止返回 cancelled=true 且状态保持干净', stopIdle.ok && stopIdle.cancelled === true && (await call('launch:status')).running === false);
@@ -807,7 +829,7 @@ async function main() {
     checks: [
       {
         group: 'runtime', id: 'runtime', title: '运行环境', status: 'pass',
-        detail: `StartPro 1.5.34 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
+        detail: `StartPro 1.5.35 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
       },
       {
         group: 'java', id: 'match', title: 'Java 版本匹配', status: 'warn', detail: '当前版本需要 Java 21',
@@ -822,7 +844,7 @@ async function main() {
     'diagnostics:copyReport 重算评分并把脱敏诊断与全部启动器日志写入剪贴板',
     diagCopy && diagCopy.ok === true && diagCopy.score === 92 && diagCopy.lines >= 3 && diagCopy.selectedFile === 'all'
       && diagCopy.scopeLabel === '全部日志（含轮转历史）' && diagCopy.bytes === Buffer.byteLength(diagClip, 'utf8')
-      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.34')
+      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.35')
       && diagClip.includes('综合评分: 92 / 100（通过 1 · 警告 1 · 失败 0 · 提示 0）')
       && diagClip.includes('检查结论: 发现 1 个建议优化项')
       && diagClip.includes('日志范围: 全部日志（含轮转历史）') && diagClip.includes('附带日志行数: ')
@@ -1018,7 +1040,7 @@ async function main() {
     app: 'StartPro Launcher', kind: 'config-backup', version: 1,
     data: {
       version: 'Not-Installed-999', logLevel: 'debug', lanEnabled: false, lanPort: 70000,
-      mirror: 'official', windowOpacity: 88, starredVersions: ['1.21.4', 'ghost'],
+      mirror: 'official', windowOpacity: 9999, starredVersions: ['1.21.4', 'ghost'],
     },
   }), 'utf8');
   scenario.openDialogPath = importA;
@@ -1027,13 +1049,13 @@ async function main() {
   const importLogA = fs.readFileSync(logFile, 'utf8');
   const importedLogState = await call('logs:read', { maxLines: 200 });
   ok(
-    '配置导入忽略本机不存在的当前版本，规范化日志级别与联机端口并立即生效',
+    '配置导入忽略本机不存在的当前版本，规范化日志级别、联机端口与窗口不透明度并立即生效',
     lanFirst.ok === true && scenario.lanInstances.length === 1
       && importResA.ok === true && importResA.applied === 6 && importResA.skipped === 1
       && importResA.ignoredVersion === 'Not-Installed-999' && importResA.versionKept === '1.21.4'
       && afterImportA.version === '1.21.4' && afterImportA.logLevel === 'debug'
       && afterImportA.lanEnabled === false && afterImportA.lanPort === 4445
-      && afterImportA.mirror === 'official' && afterImportA.windowOpacity === 88
+      && afterImportA.mirror === 'official' && afterImportA.windowOpacity === 100
       && afterImportA.starredVersions.join(',') === '1.21.4,ghost'
       && importedLogState.logLevel === 'debug'
       && importLogA.includes('"source":"import"')

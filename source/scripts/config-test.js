@@ -8,7 +8,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const assert = require('assert');
-const { Config, DEFAULTS, normalizeGameDimension, normalizeMemoryLimit, GAME_MEMORY_MIN, GAME_MEMORY_MAX } = require('../core/config');
+const { Config, DEFAULTS, normalizeGameDimension, normalizeMemoryLimit, normalizeWindowOpacity, GAME_MEMORY_MIN, GAME_MEMORY_MAX, WINDOW_OPACITY_MIN, WINDOW_OPACITY_MAX } = require('../core/config');
 const { buildBackup, sanitizeImported } = require('../core/configbackup');
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'spl-config-test-'));
@@ -258,6 +258,39 @@ try {
       && normalizeMemoryLimit(1, 0) === 512 && normalizeMemoryLimit(511.6, 0) === 512
       && normalizeMemoryLimit(' 1024.4 ', 0) === 1024 && normalizeMemoryLimit(1048577, 0) === 1048576
       && normalizeMemoryLimit(4096, 0) === 4096);
+
+  // 12. 旧配置/写入的窗口不透明度统一规范到 50–100 的整数：非正数/非法值回退默认 100，低于 50 抬到 50
+  const d15 = dir('repair-opacity-neg');
+  fs.writeFileSync(path.join(d15, 'config.json'), JSON.stringify({ windowOpacity: -5 }), 'utf8');
+  const opacityNeg = new Config(d15);
+  const d16 = dir('repair-opacity-huge');
+  fs.writeFileSync(path.join(d16, 'config.json'), JSON.stringify({ windowOpacity: 9999 }), 'utf8');
+  const opacityHuge = new Config(d16);
+  const d17 = dir('repair-opacity-str');
+  fs.writeFileSync(path.join(d17, 'config.json'), JSON.stringify({ windowOpacity: ' 88.6 ' }), 'utf8');
+  const opacityStr = new Config(d17);
+  ok('加载旧配置时将负数窗口不透明度回退 100、超大值封顶 100，合法数字字符串四舍五入保留',
+    opacityNeg.get('windowOpacity') === 100 && opacityHuge.get('windowOpacity') === 100
+      && opacityStr.get('windowOpacity') === 89);
+  const d18 = dir('set-opacity');
+  const opacitySet = new Config(d18);
+  opacitySet.set({ windowOpacity: 20 });
+  const opSmall = opacitySet.get('windowOpacity');
+  opacitySet.set({ windowOpacity: 9999 });
+  const opLarge = opacitySet.get('windowOpacity');
+  opacitySet.set({ windowOpacity: 'abc' });
+  const opBad = opacitySet.get('windowOpacity');
+  ok('Config.set 同样规范化窗口不透明度：低于 50 抬到 50、超出封顶 100、非法回退 100',
+    opSmall === WINDOW_OPACITY_MIN && opLarge === WINDOW_OPACITY_MAX && opBad === 100
+      && JSON.parse(fs.readFileSync(path.join(d18, 'config.json'), 'utf8')).windowOpacity === 100);
+  ok('normalizeWindowOpacity 边界：50–100 闭区间取整，0/负数/空白/非法值回退默认 100',
+    normalizeWindowOpacity(50, 100) === 50 && normalizeWindowOpacity(100, 100) === 100
+      && normalizeWindowOpacity(49.4, 100) === 50 && normalizeWindowOpacity(100.4, 100) === 100
+      && normalizeWindowOpacity(' 72.6 ', 100) === 73
+      && normalizeWindowOpacity(0, 100) === 100 && normalizeWindowOpacity(-5, 100) === 100
+      && normalizeWindowOpacity('', 100) === 100 && normalizeWindowOpacity('  ', 100) === 100
+      && normalizeWindowOpacity('abc', 100) === 100 && normalizeWindowOpacity(true, 100) === 100
+      && normalizeWindowOpacity(NaN, 100) === 100 && normalizeWindowOpacity(Infinity, 100) === 100);
 
   console.log(`\n配置持久化与备份测试：${pass}/${pass} 通过`);
 } finally {

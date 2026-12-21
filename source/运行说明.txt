@@ -7,12 +7,12 @@ StartPro Launcher（SPL）运行说明
 普通用户请下载「完整 Windows 包」，解压后双击 start.bat 即可，内置 Electron，不需要 Node.js、npm 或联网拉依赖。
 
 一、完整 Windows 包（推荐普通用户）
-1. 解压 StartPro-Launcher-1.5.34.zip。
+1. 解压 StartPro-Launcher-1.5.35.zip。
 2. 双击文件夹里的 start.bat（或直接双击 StartPro Launcher.exe）。
 3. 首次成功启动后，桌面会自动生成「StartPro Launcher」快捷方式；以后直接双击桌面图标即可。
 
 二、源码包（开发/自行构建）
-1. 解压 StartPro-Launcher-1.5.34-source.zip。
+1. 解压 StartPro-Launcher-1.5.35-source.zip。
 2. 安装 Node.js LTS：https://nodejs.org/ （一路下一步即可）。
 3. 进入解压后的 StartPro Launcher 文件夹，双击 start.bat。
 4. 第一次会自动执行 npm install 下载 Electron（约 100 MB），之后会自动打开启动器。
@@ -76,6 +76,7 @@ StartPro Launcher（SPL）运行说明
 - 设置 → 游戏 → 游戏窗口（及版本设置弹窗）的自定义宽高限制为 1–16384 的正整数：输入负数、0、空白会回退默认值（854×480），小数四舍五入，超大值封顶 16384，界面会立即同步实际保存值并提示；旧配置中的非法宽高会在启动时自动修正。
 - 微软正版登录弹窗关闭后会立即停止设备码轮询并通知主进程取消，关闭瞬间仍在途的登录结果不会再把账号写回列表或切换当前账号。
 
+- 设置 → 个性化 → 不透明度限制为 50%–100%：低于 50% 抬到 50%，超过 100% 封顶 100%，负数、0、空白或非数字回退默认 100%；滑条右侧实时显示当前百分比，旧配置中的非法值会在启动时自动修正。
 - 下载 → 游玩辅助（彗星端）：只允许把当前 Fabric 版本对应的彗星端包下载到该版本的 mods；其他版本行会禁用并提示「先切该版本」，原版/Forge/NeoForge 提示「需 Fabric」，不会把不匹配的 jar 写进当前版本。重新下载会替换旧 Star Moon 包及被内容管理禁用成 .jar.disabled 的旧包。
 
 v1.0.3 补充：
