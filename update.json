@@ -1,8 +1,8 @@
 {
-  "version": "1.5.28",
-  "notes": "移除 main.js 中重复的 diagnostics:copyReport IPC 注册，避免真实 Electron 在启动阶段因重复通道抛错；主进程测试桩按 Electron 行为对重复注册抛错并校验全部 IPC 通道唯一。诊断报告预览新增 previewId 快照（最多 5 份、15 分钟），预览弹窗内复制/导出原样复用同一份报告，确保确认内容与实际写入剪贴板/文件内容一致；网页预览 Mock 同步。路径脱敏扩大到游戏文件夹列表、全局/当前版本 Java 路径与自动探测到的 Java 路径（<Java路径>），Windows 盘符/反斜杠路径大小写不一致时也能替换。诊断报告测试 12 项、主进程集成 62 项、界面冒烟 40 步，26 组离线回归在源码/发行 asar/源码包/下载包环境通过，1.21.4 真实网络全量自检、发行完整性校验 14/14 与 1.5.27→1.5.28 更新链路通过。",
-  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.28/StartPro-Launcher-1.5.28.zip",
-  "sha256": "b4495d6c9ee5eaffd0e04e0c8f9bb177884948717f6c4e7cd20f1214863e0b19",
-  "size": 105429280,
+  "version": "1.5.29",
+  "notes": "未知本地路径通用匿名化：报告在已知目录替换后，将残留的 Windows 盘符/UNC/POSIX 绝对路径统一替换为 <本地路径>（兼容 JSON 双反斜杠、带空格路径与中文子目录，保留镜像 URL 与相对路径）；超长日志预览默认折叠为前 80 行并可展开/收起，复制/导出始终沿用完整快照；诊断与反馈报告测试 15 项、主进程集成 63 项、界面冒烟 41 步，26 组离线回归、1.21.4 真实网络全量自检、发行完整性校验 14/14 与 1.5.28→1.5.29 更新链路通过。",
+  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.29/StartPro-Launcher-1.5.29.zip",
+  "sha256": "571ea9c1275e596e3d3c89a61a751cdc9b8fd861857297d7d985b25422701501",
+  "size": 105434156,
   "publishedAt": "2026-12-21"
 }
