@@ -54,6 +54,12 @@
 .dg-preview-meta b { color: #24537d; font-size: 12px; }
 .dg-preview-scope { margin-left: auto; color: #8ea2b6; }
 .dg-preview-note { font-size: 11px; line-height: 1.7; color: #6f879e; padding: 8px 10px; border: 1px solid #f0dfba; border-radius: 6px; background: #fffaf0; }
+.dg-preview-fold {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 10px;
+  padding: 7px 9px; border: 1px solid #d8eafa; border-radius: 6px; background: #f4faff;
+}
+.dg-preview-fold .dg-fold-hint { flex: 1 1 280px; min-width: 0; font-size: 10.5px; line-height: 1.6; color: #5f7b94; }
+.dg-preview-fold .btn { height: 26px; padding: 0 10px; font-size: 11px; white-space: nowrap; }
 .dg-preview-text {
   margin: 0; padding: 10px 12px; max-height: 380px; overflow: auto; user-select: text;
   border: 1px solid var(--line); border-radius: 6px; background: #f6f9fc;

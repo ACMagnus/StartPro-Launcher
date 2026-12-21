@@ -120,7 +120,7 @@
               <button class="btn" data-fb-act="export">${Icons.doc}<span class="fb-btn-text">导出反馈报告…</span></button>
               <button class="btn" data-fb-act="issues">${Icons.link}<span class="fb-btn-text">打开 GitHub Issues</span></button>
             </div>
-            <div class="fb-note" id="fbNote">报告会自动运行全面检查并附带最多 5000 行启动器日志（含轮转历史），令牌、API Key、密码、Cookie 与本机用户目录、游戏目录、配置目录会自动脱敏；不确定内容时建议先点“预览报告…”确认，再复制或导出。</div>
+            <div class="fb-note" id="fbNote">报告会自动运行全面检查并附带最多 5000 行启动器日志（含轮转历史），令牌、API Key、密码、Cookie 与本机用户目录、游戏目录、配置目录、Java 路径会自动脱敏，其他未识别的绝对路径统一替换为 <本地路径>；不确定内容时建议先点“预览报告…”确认，再复制或导出（长日志预览默认折叠，复制/导出保持完整快照）。</div>
           </div>
           <div class="card more-card mt-10">
             <div class="card-title">先自查</div>

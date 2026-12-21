@@ -3254,6 +3254,12 @@ body[data-page="version"] .view { padding: 0; display: flex; }
 .dg-preview-meta b { color: #24537d; font-size: 12px; }
 .dg-preview-scope { margin-left: auto; color: #8ea2b6; }
 .dg-preview-note { font-size: 11px; line-height: 1.7; color: #6f879e; padding: 8px 10px; border: 1px solid #f0dfba; border-radius: 6px; background: #fffaf0; }
+.dg-preview-fold {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 10px;
+  padding: 7px 9px; border: 1px solid #d8eafa; border-radius: 6px; background: #f4faff;
+}
+.dg-preview-fold .dg-fold-hint { flex: 1 1 280px; min-width: 0; font-size: 10.5px; line-height: 1.6; color: #5f7b94; }
+.dg-preview-fold .btn { height: 26px; padding: 0 10px; font-size: 11px; white-space: nowrap; }
 .dg-preview-text {
   margin: 0; padding: 10px 12px; max-height: 380px; overflow: auto; user-select: text;
   border: 1px solid var(--line); border-radius: 6px; background: #f6f9fc;
@@ -3286,7 +3292,7 @@ body:has(.launch-power) .web-note{display:none}
       <div class="brand">
         <span class="brand-mark">SPL</span>
         <span class="brand-logo">StartPro</span>
-        <span class="brand-ver" id="brandVer">1.5.28</span><span class="web-tag">WEB</span>
+        <span class="brand-ver" id="brandVer">1.5.29</span><span class="web-tag">WEB</span>
       </div>
       <div class="vdtb" id="vdBar" hidden>
         <button class="vd-back" id="vdBack" title="返回">
@@ -3572,7 +3578,7 @@ window.Icons = (() => {
   }
 
   const MOCK_LAUNCHER_LOGS = [
-    '2026-12-21T07:30:00.000Z [INFO] [app] 启动器已启动 | {"version":"1.5.28","platform":"linux","logLevel":"info"}',
+    '2026-12-21T07:30:00.000Z [INFO] [app] 启动器已启动 | {"version":"1.5.29","platform":"linux","logLevel":"info"}',
     '2026-12-21T07:30:00.120Z [INFO] [window] 创建主窗口 | {"width":1024,"height":640}',
     '2026-12-21T07:30:01.200Z [INFO] [settings] 保存设置 | {"keys":["logLevel"],"logLevel":"debug"}',
     '2026-12-21T07:30:01.250Z [INFO] [settings] 日志级别已切换 | {"level":"debug","file":"浏览器预览不写入本地日志"}',
@@ -3582,7 +3588,7 @@ window.Icons = (() => {
     '2026-12-21T07:30:15.000Z [INFO] [settings] 保存设置 | {"keys":["aiApiKey"],"aiApiKey":"***"}',
   ];
   const MOCK_LAUNCHER_HISTORY = [
-    '2026-12-21T07:20:00.000Z [INFO] [app] 历史轮转日志：启动器上次运行记录 | {"version":"1.5.28","note":"rotated"}',
+    '2026-12-21T07:20:00.000Z [INFO] [app] 历史轮转日志：启动器上次运行记录 | {"version":"1.5.29","note":"rotated"}',
     '2026-12-21T07:20:02.000Z [INFO] [update] 更新检查完成 | {"hasUpdate":false}',
   ];
   const mockLogSummary = (lines) => {
@@ -3644,7 +3650,7 @@ window.Icons = (() => {
     const conclusion = counts.fail ? `发现 ${counts.fail} 个必须处理的问题` : counts.warn ? `发现 ${counts.warn} 个建议优化项` : '全部通过，可以放心启动';
     const text = [
       'StartPro Launcher 诊断与日志报告',
-      '启动器版本: 1.5.28',
+      '启动器版本: 1.5.29',
       '运行平台: 浏览器预览 · 网页版',
       `生成时间: ${new Date().toLocaleString('zh-CN', { hour12: false })}`,
       `诊断时间: ${new Date(result.generatedAt || Date.now()).toLocaleString('zh-CN', { hour12: false })}`,
@@ -9925,7 +9931,7 @@ window.Icons = (() => {
               <button class="btn" data-fb-act="export">${Icons.doc}<span class="fb-btn-text">导出反馈报告…</span></button>
               <button class="btn" data-fb-act="issues">${Icons.link}<span class="fb-btn-text">打开 GitHub Issues</span></button>
             </div>
-            <div class="fb-note" id="fbNote">报告会自动运行全面检查并附带最多 5000 行启动器日志（含轮转历史），令牌、API Key、密码、Cookie 与本机用户目录、游戏目录、配置目录会自动脱敏；不确定内容时建议先点“预览报告…”确认，再复制或导出。</div>
+            <div class="fb-note" id="fbNote">报告会自动运行全面检查并附带最多 5000 行启动器日志（含轮转历史），令牌、API Key、密码、Cookie 与本机用户目录、游戏目录、配置目录、Java 路径会自动脱敏，其他未识别的绝对路径统一替换为 <本地路径>；不确定内容时建议先点“预览报告…”确认，再复制或导出（长日志预览默认折叠，复制/导出保持完整快照）。</div>
           </div>
           <div class="card more-card mt-10">
             <div class="card-title">先自查</div>
@@ -11326,6 +11332,9 @@ window.Icons = (() => {
   let closeModal = null;
   let runSeq = 0;
   let reportBusy = false;
+  const PREVIEW_FOLD_MIN_LINES = 200;
+  const PREVIEW_FOLD_SHOW_LINES = 80;
+  const LOG_SECTION_MARK = '---- 启动器日志（已脱敏） ----';
 
   function esc(s) { return PCL.esc(s); }
 
@@ -11469,6 +11478,28 @@ window.Icons = (() => {
     }
   }
 
+  /** 拆分长报告的日志段：超过阈值时返回默认折叠摘要，完整文本仍用于展开查看与快照复制/导出 */
+  function previewFoldInfo(payload) {
+    const text = String((payload && payload.text) || '');
+    const markerAt = text.indexOf(LOG_SECTION_MARK);
+    if (markerAt < 0) return null;
+    const tailLines = text.slice(markerAt + LOG_SECTION_MARK.length).split('\n');
+    let logStart = -1;
+    for (let i = 1; i < tailLines.length - 1; i++) {
+      if (tailLines[i] === '' && tailLines[i + 1] === '') { logStart = i + 2; break; }
+    }
+    if (logStart < 0) return null;
+    const bodyLines = tailLines.slice(logStart);
+    if (bodyLines.length && bodyLines[bodyLines.length - 1] === '') bodyLines.pop();
+    const totalLogLines = bodyLines.length;
+    if (totalLogLines <= PREVIEW_FOLD_MIN_LINES) return null;
+    const shown = bodyLines.slice(0, PREVIEW_FOLD_SHOW_LINES);
+    const folded = totalLogLines - shown.length;
+    const head = text.slice(0, markerAt + LOG_SECTION_MARK.length) + tailLines.slice(0, logStart).join('\n');
+    const summary = `${head}${shown.join('\n')}\n… 已折叠其余 ${folded} 行日志（共 ${totalLogLines} 行），点击“展开全部日志”查看；复制/导出仍使用完整快照。`;
+    return { text, summary, totalLogLines, shownLines: shown.length, folded };
+  }
+
   /** 只读预览即将复制/导出的完整报告；预览窗口内可确认后直接复制或导出 */
   function showPreview(payload, baseOpts = {}) {
     const base = {
@@ -11484,6 +11515,15 @@ window.Icons = (() => {
       : String((payload && payload.text) || '').length;
     const lines = Number.isFinite(Number(payload && payload.lines)) ? Number(payload.lines) : 0;
     const score = payload && payload.score != null ? payload.score : '-';
+    const fold = previewFoldInfo(payload);
+    const fullText = String((payload && payload.text) || '');
+    const shownText = fold ? fold.summary : fullText;
+    const foldBar = fold
+      ? `<div class="dg-preview-fold" id="dgPreviewFold">
+          <span class="dg-fold-hint" id="dgFoldHint">日志较长，默认展示检查结果、日志头部与前 ${fold.shownLines} 行，已折叠 ${fold.folded} 行。</span>
+          <button class="btn" id="dgPvFold" type="button" aria-expanded="false" aria-controls="dgPreviewText">展开全部日志（${fold.totalLogLines} 行）</button>
+        </div>`
+      : '';
     return PCL.modal({
       title: '诊断与日志报告预览',
       width: 760,
@@ -11494,8 +11534,9 @@ window.Icons = (() => {
           <span><b>${chars}</b> 字符</span>
           <span class="dg-preview-scope">${esc((payload && payload.scopeLabel) || '')}</span>
         </div>
-        <div class="dg-preview-note">下面就是即将复制/导出的完整报告（检查结果 + 脱敏日志），复制和导出会原样沿用本次预览快照。请先确认没有不希望公开的信息，再复制或导出。</div>
-        <pre class="dg-preview-text" id="dgPreviewText" tabindex="0">${esc((payload && payload.text) || '')}</pre>
+        <div class="dg-preview-note">下面展示即将复制/导出的报告（检查结果 + 脱敏日志）；日志过长时默认折叠正文，可展开逐行核对，复制和导出始终原样沿用本次完整预览快照。请先确认没有不希望公开的信息，再复制或导出。</div>
+        ${foldBar}
+        <pre class="dg-preview-text" id="dgPreviewText" tabindex="0">${esc(shownText)}</pre>
         <div class="dg-preview-status" id="dgPvStatus">预览为只读文本，关闭本窗口不会发送任何内容。</div>
       </div>`,
       footer: `<button class="btn" id="dgPvCopy">复制到剪贴板</button><button class="btn" id="dgPvExport">导出文件…</button><button class="btn primary" data-close>关闭</button>`,
@@ -11504,6 +11545,24 @@ window.Icons = (() => {
         const copyBtn = wrap.querySelector('#dgPvCopy');
         const exportBtn = wrap.querySelector('#dgPvExport');
         const status = wrap.querySelector('#dgPvStatus');
+        const foldBtn = wrap.querySelector('#dgPvFold');
+        const foldHint = wrap.querySelector('#dgFoldHint');
+        const previewText = wrap.querySelector('#dgPreviewText');
+        if (foldBtn && previewText && fold) {
+          const collapseLabel = `展开全部日志（${fold.totalLogLines} 行）`;
+          foldBtn.addEventListener('click', () => {
+            const expanded = foldBtn.getAttribute('aria-expanded') === 'true';
+            previewText.textContent = expanded ? fold.summary : fold.text;
+            foldBtn.setAttribute('aria-expanded', expanded ? 'false' : 'true');
+            foldBtn.textContent = expanded ? collapseLabel : '收起日志正文（仅看摘要）';
+            if (foldHint) {
+              foldHint.textContent = expanded
+                ? `日志较长，默认展示检查结果、日志头部与前 ${fold.shownLines} 行，已折叠 ${fold.folded} 行。`
+                : `当前显示完整日志（共 ${fold.totalLogLines} 行），复制/导出仍使用本次预览快照。`;
+            }
+            previewText.scrollTop = 0;
+          });
+        }
         const setBusy = (on, text) => {
           busy = on;
           for (const b of [copyBtn, exportBtn]) if (b) b.disabled = on;
@@ -11631,7 +11690,7 @@ window.Icons = (() => {
       body: `<div class="dg-shell">
         <div id="dgHero"></div>
         <div class="dg-body" id="dgBody"></div>
-        <div class="dg-report-note">反馈问题时可直接复制或导出本页结果：会自动附带最近 5000 行脱敏启动器日志（含轮转历史），令牌、API Key、密码等不会出现在报告中。不确定是否包含敏感信息时，可先“预览报告…”确认内容。</div>
+        <div class="dg-report-note">反馈问题时可直接复制或导出本页结果：会自动附带最近 5000 行脱敏启动器日志（含轮转历史），令牌、API Key、密码与已知本地目录不会出现在报告中，其他未识别的绝对路径统一替换为 &lt;本地路径&gt;。不确定是否包含敏感信息时，可先“预览报告…”确认内容；日志超过 200 行时预览默认折叠正文，复制/导出仍使用完整快照。</div>
         <div class="dg-footer">
           <span class="dg-time" id="dgTime">准备中</span>
           <button class="btn" id="dgPreview" disabled>预览报告…</button>
@@ -11664,7 +11723,7 @@ window.Icons = (() => {
     return { modal, wrap: wrapRef };
   }
 
-  PCL.diagnostics = { open, run: () => run(document.querySelector('.dg-shell') || document), previewReport, showPreview };
+  PCL.diagnostics = { open, run: () => run(document.querySelector('.dg-shell') || document), previewReport, showPreview, previewFoldInfo };
 })();
 /* ============================================================
    SPL 小助手：本地离线知识库 + 启动器上下文

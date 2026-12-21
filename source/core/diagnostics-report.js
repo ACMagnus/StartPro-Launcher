@@ -129,10 +129,48 @@ function redactHomePaths(text, homeDir) {
 }
 
 /**
+ * 通用绝对路径匿名化：在已知目录替换之后，把残留的 Windows 盘符/UNC 路径与 POSIX 绝对路径统一替换为 <本地路径>。
+ * 保留 http(s) URL、相对路径、版本号/日期与普通斜杠文字，避免把日志中的镜像地址或说明误判为本地路径。
+ */
+function redactGenericPaths(text) {
+  let out = String(text == null ? '' : text);
+  const urls = [];
+  // 先临时保护 http(s) URL（含查询串里的斜杠），最后还原，确保镜像地址与接口地址不被改写
+  out = out.replace(/https?:\/\/[^\s"'<>，。；、）】]+/g, (m) => {
+    const tm = m.match(/[.,;:!?]+$/);
+    const tail = tm ? tm[0] : '';
+    const core = tail ? m.slice(0, -tail.length) : m;
+    const token = `\u0000SPLURL${urls.length}\u0000`;
+    urls.push(core);
+    return token + tail;
+  });
+  const keepTail = (m) => {
+    const tm = m.match(/[.,;:!?]+$/);
+    const tail = tm ? tm[0] : '';
+    const core = tail ? m.slice(0, -tail.length) : m;
+    return core.length >= 4 ? '<本地路径>' + tail : m;
+  };
+  // 引号内的绝对路径允许包含空格（如 "C:\\Program Files\\Java" 或 "/home/me/My Games"）
+  out = out.replace(/(["'])((?:[A-Za-z]:[\\/]|\\\\|\/(?!\/))[^"'\r\n]+)\1/g, (m, q, p) => {
+    const replaced = keepTail(p);
+    return replaced === p ? m : q + replaced + q;
+  });
+  // Windows 盘符路径：兼容正/反斜杠、JSON 双反斜杠，以及未加引号但用空格分段的路径（如 C:\\Program Files\\Java\\bin）
+  out = out.replace(/(?<![A-Za-z0-9])[A-Za-z]:(?:\\{1,2}|\/)[^\s"'<>|?*，。；、（）【】\r\n]+(?:\s(?:[^\s"'<>|?*，。；、（）【】\r\n]*[\\/][^\s"'<>|?*，。；、（）【】\r\n]*)+)*/g, keepTail);
+  // UNC 共享路径（\\server\share\...）
+  out = out.replace(/(?<![A-Za-z0-9\\])\\\\[A-Za-z0-9._$-]+(?:\\{1,2}[^\s"'<>|?*，。；、（）【】\r\n]+)+(?:\s(?:[^\s"'<>|?*，。；、（）【】\r\n]*\\[^\s"'<>|?*，。；、（）【】\r\n]*)+)*/g, keepTail);
+  // POSIX 绝对路径：首段以 ASCII 路径字符开头，后续段允许中文；不匹配 URL 内的路径与无前导斜杠的相对路径
+  out = out.replace(/(?<![A-Za-z0-9_:\/<>])\/[A-Za-z0-9._@+%~-]+(?:\/[A-Za-z0-9._@+%~\-\u4e00-\u9fff]+)*\/?/g, keepTail);
+  out = out.replace(/\u0000SPLURL(\d+)\u0000/g, (m, i) => (Object.prototype.hasOwnProperty.call(urls, Number(i)) ? urls[Number(i)] : m));
+  return out;
+}
+
+/**
  * 生成“诊断与日志”合并报告。
  * opts: result（全面检查结果，必填）、logs（已读取的日志行）、file（范围）、level/query（日志筛选）、
  * appVersion、platform、generatedAt、logLevel、homeDir（可选，用于替换本机用户目录）、
- * localPaths（可选，额外目录及占位符，例如游戏目录/配置目录/Java 路径）。
+ * localPaths（可选，额外目录及占位符，例如游戏目录/配置目录/Java 路径）、
+ * redactUnknownPaths（默认 true，是否把其余任意绝对路径统一替换为 <本地路径>）。
  */
 function buildDiagnosticsReport(opts = {}) {
   const result = normalizeDiagnosticsResult(opts.result);
@@ -154,7 +192,7 @@ function buildDiagnosticsReport(opts = {}) {
     `检查结论: ${conclusionOf(counts)}`,
     `日志范围: ${cleanLine(describeLogFile(opts.file), 160)}`,
     `附带日志行数: ${included}`,
-    '说明: 本报告包含全面检查结果与脱敏后的启动器日志，可直接附在 GitHub Issue 中反馈问题；令牌、API Key、密码、Cookie 与 Bearer 凭据已脱敏，本机用户目录、游戏目录（含自定义文件夹列表）、配置目录与 Java 路径会替换为 <用户目录> / <游戏目录> / <配置目录> / <Java路径> 等占位符，提交前请再确认不含其他个人敏感信息。',
+    '说明: 本报告包含全面检查结果与脱敏后的启动器日志，可直接附在 GitHub Issue 中反馈问题；令牌、API Key、密码、Cookie 与 Bearer 凭据已脱敏，本机用户目录、游戏目录（含自定义文件夹列表）、配置目录与 Java 路径会替换为 <用户目录> / <游戏目录> / <配置目录> / <Java路径> 等占位符，其他未识别的绝对路径统一替换为 <本地路径>，提交前请再确认不含其他个人敏感信息。',
     '',
     '',
     '---- 全面检查结果 ----',
@@ -183,10 +221,11 @@ function buildDiagnosticsReport(opts = {}) {
   });
   const text = `${header.join('\n')}\n${body.join('\n')}\n\n---- 启动器日志（已脱敏） ----\n${logReport}`;
   const localPaths = Array.isArray(opts.localPaths) ? opts.localPaths : [];
-  return redactLocalPaths(text, [
+  const knownRedacted = redactLocalPaths(text, [
     ...(opts.homeDir ? [{ path: opts.homeDir, label: '<用户目录>' }] : []),
     ...localPaths,
   ]);
+  return opts.redactUnknownPaths === false ? knownRedacted : redactGenericPaths(knownRedacted);
 }
 
 module.exports = {
@@ -196,5 +235,6 @@ module.exports = {
   normalizeDiagnosticsResult,
   redactHomePaths,
   redactLocalPaths,
+  redactGenericPaths,
   buildDiagnosticsReport,
 };

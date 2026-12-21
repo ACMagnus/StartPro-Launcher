@@ -666,7 +666,7 @@ async function main() {
     checks: [
       {
         group: 'runtime', id: 'runtime', title: '运行环境', status: 'pass',
-        detail: `StartPro 1.5.28 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
+        detail: `StartPro 1.5.29 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
       },
       {
         group: 'java', id: 'match', title: 'Java 版本匹配', status: 'warn', detail: '当前版本需要 Java 21',
@@ -681,7 +681,7 @@ async function main() {
     'diagnostics:copyReport 重算评分并把脱敏诊断与全部启动器日志写入剪贴板',
     diagCopy && diagCopy.ok === true && diagCopy.score === 92 && diagCopy.lines >= 3 && diagCopy.selectedFile === 'all'
       && diagCopy.scopeLabel === '全部日志（含轮转历史）' && diagCopy.bytes === Buffer.byteLength(diagClip, 'utf8')
-      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.28')
+      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.29')
       && diagClip.includes('综合评分: 92 / 100（通过 1 · 警告 1 · 失败 0 · 提示 0）')
       && diagClip.includes('检查结论: 发现 1 个建议优化项')
       && diagClip.includes('日志范围: 全部日志（含轮转历史）') && diagClip.includes('附带日志行数: ')
@@ -828,6 +828,27 @@ async function main() {
       && pathRedactionText.includes('配置 <Java路径> · 版本 <Java路径> · 探测 <Java路径>')
       && !pathRedactionText.includes('extra-game-folder') && !pathRedactionText.includes('custom-java')
       && !pathRedactionText.includes('version-java') && !pathRedactionText.includes('detected-java') && !pathRedactionText.includes('jdk-21')
+  );
+  const genericPathResult = {
+    generatedAt: '2026-12-21T08:00:00.000Z',
+    version: '1.21.4',
+    checks: [{
+      group: 'runtime', id: 'genericPaths', title: '外部工具与镜像', status: 'pass',
+      detail: '工具 /opt/spl-unknown-tool/bin/runner.sh · 缓存 D:\\OtherVendor\\cache\\secret.dat · 镜像 https://bmclapi2.bangbang93.com/maven/a.jar',
+    }],
+  };
+  const genericPathPreview = await call('diagnostics:previewReport', {
+    result: genericPathResult, file: 'all', level: 'all', query: '',
+  });
+  const genericPathText = (genericPathPreview && genericPathPreview.text) || '';
+  ok(
+    '报告把未预先登记的任意绝对路径统一脱敏为 <本地路径>，并保留镜像 URL',
+    genericPathPreview && genericPathPreview.ok === true
+      && genericPathText.includes('工具 <本地路径>') && genericPathText.includes('缓存 <本地路径>')
+      && genericPathText.includes('镜像 https://bmclapi2.bangbang93.com/maven/a.jar')
+      && genericPathText.includes('其他未识别的绝对路径统一替换为 <本地路径>')
+      && !genericPathText.includes('spl-unknown-tool') && !genericPathText.includes('runner.sh')
+      && !genericPathText.includes('OtherVendor') && !genericPathText.includes('secret.dat')
   );
   scenario.detectedJavaPaths = [];
   await call('versions:settings:set', '1.0', { javaPath: versionSettingsBefore.javaPath || '' });

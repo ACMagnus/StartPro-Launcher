@@ -21,6 +21,9 @@
   let closeModal = null;
   let runSeq = 0;
   let reportBusy = false;
+  const PREVIEW_FOLD_MIN_LINES = 200;
+  const PREVIEW_FOLD_SHOW_LINES = 80;
+  const LOG_SECTION_MARK = '---- 启动器日志（已脱敏） ----';
 
   function esc(s) { return PCL.esc(s); }
 
@@ -164,6 +167,28 @@
     }
   }
 
+  /** 拆分长报告的日志段：超过阈值时返回默认折叠摘要，完整文本仍用于展开查看与快照复制/导出 */
+  function previewFoldInfo(payload) {
+    const text = String((payload && payload.text) || '');
+    const markerAt = text.indexOf(LOG_SECTION_MARK);
+    if (markerAt < 0) return null;
+    const tailLines = text.slice(markerAt + LOG_SECTION_MARK.length).split('\n');
+    let logStart = -1;
+    for (let i = 1; i < tailLines.length - 1; i++) {
+      if (tailLines[i] === '' && tailLines[i + 1] === '') { logStart = i + 2; break; }
+    }
+    if (logStart < 0) return null;
+    const bodyLines = tailLines.slice(logStart);
+    if (bodyLines.length && bodyLines[bodyLines.length - 1] === '') bodyLines.pop();
+    const totalLogLines = bodyLines.length;
+    if (totalLogLines <= PREVIEW_FOLD_MIN_LINES) return null;
+    const shown = bodyLines.slice(0, PREVIEW_FOLD_SHOW_LINES);
+    const folded = totalLogLines - shown.length;
+    const head = text.slice(0, markerAt + LOG_SECTION_MARK.length) + tailLines.slice(0, logStart).join('\n');
+    const summary = `${head}${shown.join('\n')}\n… 已折叠其余 ${folded} 行日志（共 ${totalLogLines} 行），点击“展开全部日志”查看；复制/导出仍使用完整快照。`;
+    return { text, summary, totalLogLines, shownLines: shown.length, folded };
+  }
+
   /** 只读预览即将复制/导出的完整报告；预览窗口内可确认后直接复制或导出 */
   function showPreview(payload, baseOpts = {}) {
     const base = {
@@ -179,6 +204,15 @@
       : String((payload && payload.text) || '').length;
     const lines = Number.isFinite(Number(payload && payload.lines)) ? Number(payload.lines) : 0;
     const score = payload && payload.score != null ? payload.score : '-';
+    const fold = previewFoldInfo(payload);
+    const fullText = String((payload && payload.text) || '');
+    const shownText = fold ? fold.summary : fullText;
+    const foldBar = fold
+      ? `<div class="dg-preview-fold" id="dgPreviewFold">
+          <span class="dg-fold-hint" id="dgFoldHint">日志较长，默认展示检查结果、日志头部与前 ${fold.shownLines} 行，已折叠 ${fold.folded} 行。</span>
+          <button class="btn" id="dgPvFold" type="button" aria-expanded="false" aria-controls="dgPreviewText">展开全部日志（${fold.totalLogLines} 行）</button>
+        </div>`
+      : '';
     return PCL.modal({
       title: '诊断与日志报告预览',
       width: 760,
@@ -189,8 +223,9 @@
           <span><b>${chars}</b> 字符</span>
           <span class="dg-preview-scope">${esc((payload && payload.scopeLabel) || '')}</span>
         </div>
-        <div class="dg-preview-note">下面就是即将复制/导出的完整报告（检查结果 + 脱敏日志），复制和导出会原样沿用本次预览快照。请先确认没有不希望公开的信息，再复制或导出。</div>
-        <pre class="dg-preview-text" id="dgPreviewText" tabindex="0">${esc((payload && payload.text) || '')}</pre>
+        <div class="dg-preview-note">下面展示即将复制/导出的报告（检查结果 + 脱敏日志）；日志过长时默认折叠正文，可展开逐行核对，复制和导出始终原样沿用本次完整预览快照。请先确认没有不希望公开的信息，再复制或导出。</div>
+        ${foldBar}
+        <pre class="dg-preview-text" id="dgPreviewText" tabindex="0">${esc(shownText)}</pre>
         <div class="dg-preview-status" id="dgPvStatus">预览为只读文本，关闭本窗口不会发送任何内容。</div>
       </div>`,
       footer: `<button class="btn" id="dgPvCopy">复制到剪贴板</button><button class="btn" id="dgPvExport">导出文件…</button><button class="btn primary" data-close>关闭</button>`,
@@ -199,6 +234,24 @@
         const copyBtn = wrap.querySelector('#dgPvCopy');
         const exportBtn = wrap.querySelector('#dgPvExport');
         const status = wrap.querySelector('#dgPvStatus');
+        const foldBtn = wrap.querySelector('#dgPvFold');
+        const foldHint = wrap.querySelector('#dgFoldHint');
+        const previewText = wrap.querySelector('#dgPreviewText');
+        if (foldBtn && previewText && fold) {
+          const collapseLabel = `展开全部日志（${fold.totalLogLines} 行）`;
+          foldBtn.addEventListener('click', () => {
+            const expanded = foldBtn.getAttribute('aria-expanded') === 'true';
+            previewText.textContent = expanded ? fold.summary : fold.text;
+            foldBtn.setAttribute('aria-expanded', expanded ? 'false' : 'true');
+            foldBtn.textContent = expanded ? collapseLabel : '收起日志正文（仅看摘要）';
+            if (foldHint) {
+              foldHint.textContent = expanded
+                ? `日志较长，默认展示检查结果、日志头部与前 ${fold.shownLines} 行，已折叠 ${fold.folded} 行。`
+                : `当前显示完整日志（共 ${fold.totalLogLines} 行），复制/导出仍使用本次预览快照。`;
+            }
+            previewText.scrollTop = 0;
+          });
+        }
         const setBusy = (on, text) => {
           busy = on;
           for (const b of [copyBtn, exportBtn]) if (b) b.disabled = on;
@@ -326,7 +379,7 @@
       body: `<div class="dg-shell">
         <div id="dgHero"></div>
         <div class="dg-body" id="dgBody"></div>
-        <div class="dg-report-note">反馈问题时可直接复制或导出本页结果：会自动附带最近 5000 行脱敏启动器日志（含轮转历史），令牌、API Key、密码等不会出现在报告中。不确定是否包含敏感信息时，可先“预览报告…”确认内容。</div>
+        <div class="dg-report-note">反馈问题时可直接复制或导出本页结果：会自动附带最近 5000 行脱敏启动器日志（含轮转历史），令牌、API Key、密码与已知本地目录不会出现在报告中，其他未识别的绝对路径统一替换为 &lt;本地路径&gt;。不确定是否包含敏感信息时，可先“预览报告…”确认内容；日志超过 200 行时预览默认折叠正文，复制/导出仍使用完整快照。</div>
         <div class="dg-footer">
           <span class="dg-time" id="dgTime">准备中</span>
           <button class="btn" id="dgPreview" disabled>预览报告…</button>
@@ -359,5 +412,5 @@
     return { modal, wrap: wrapRef };
   }
 
-  PCL.diagnostics = { open, run: () => run(document.querySelector('.dg-shell') || document), previewReport, showPreview };
+  PCL.diagnostics = { open, run: () => run(document.querySelector('.dg-shell') || document), previewReport, showPreview, previewFoldInfo };
 })();
