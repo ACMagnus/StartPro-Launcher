@@ -611,3 +611,28 @@
   - asar 1,555,210 B、87 条目（31 个 core + adm-zip 23 条目），SHA-256 `1d89421ce3d7a119b275d7c77c052e79b9f4e2d76e87fbf7ca1039f61fbb6c83`；Web SHA-256 `d87f46ef6334268864993555d8bce9cf769001c7f8fec040de1715181c770cb0`。
 - 遗留/下轮优先：`logLevel`（一般/详细 debug）仍是只保存无实际效果的装饰性设置，建议下轮实现持久化启动器日志并按级别过滤或移除；启动器窗口尺寸 `launcherWidth/launcherHeight` 仍只读取不持久化；CurseForge 个别未标注加载器的旧项目严格筛选会判不兼容；ZIP64/分卷/特殊 ZIP、NeoForge 实机安装、Windows 实机自更新、macOS 自动安装及分段 `.tmp` 跨进程恢复边界同前；GitHub Pages 仍偶发 503/超时，raw 回退稳定，1.5.20 更新链路因 Pages/Release 网络耗时较长。
 - 本轮结束：2026-12-21 14:34（自 2026-12-21 14:03:53 起实际迭代约 30 分钟，满足不少于 30 分钟约束）。
+
+### 1.5.22：让日志级别设置真正生效、新增启动器日志并持久化窗口尺寸
+
+- 改动：
+  1. 启动器本地日志：新增 `core/logger.js`，在 `<userData>/logs/launcher.log` 持久化日志，按 `logLevel`（info/debug）过滤，单文件约 1 MB 自动轮转并保留 3 份；令牌、API Key、密码、Cookie 与 Bearer 凭据自动脱敏，消息换行压平防止伪造日志行，目录不可写或写入异常时静默跳过，不影响主流程。`main.js` 启动时初始化日志，记录启动环境、窗口创建、设置保存键名（不记录值）、日志级别切换、启动游戏的请求/参数摘要（仅 debug）/进程退出/启动失败/取消、更新检查与下载安装、未捕获异常及渲染层警告/错误；debug 模式额外记录窗口尺寸保存、启动参数摘要与渲染层普通输出。`settings:set` 校验并规范化 `logLevel`，切换后立即对当前日志器生效；`settings:get/set` 增加 `logDir` 与 `logFile` 运行时展示字段；新增 `logs:openDir` IPC，设置 → 启动器新增“打开日志目录”按钮、日志级别提示与当前日志文件路径。
+  2. 窗口尺寸持久化：新增 `core/window-state.js`，`main.js` 的 `createWindow()` 通过 `clampLauncherSize()` 按最小 880×560、最大 10000 与默认 1024×640 规范初始尺寸；监听主窗口 `resize` 防抖 500ms、`close` 立即冲刷，将普通窗口尺寸写入 `launcherWidth`/`launcherHeight`；最大化、全屏、最小化与已销毁窗口不保存，尺寸未变化不重复写入配置；`closed` 时释放监听和待执行定时器。
+  3. 测试与文档：新增 `scripts/logger-test.js`（14 项：级别过滤、单行格式、轮转与保留份数、`tail`、令牌/API Key/密码/Bearer 脱敏、换行注入、循环引用、不可写目录不抛出）与 `scripts/window-state-test.js`（9 项：默认/最小/非法尺寸、resize 防抖、重复尺寸跳过、最大化/全屏/最小化忽略、关闭冲刷、释放取消与已销毁跳过），`package.json` 增加 `test:logger` 与 `test:window`；`main-launch-test.js` 34→43 项（日志文件创建与启动/游戏事件、debug 实时切换、API Key/账号令牌不落盘、非法级别回退、打开日志目录 IPC、主窗口 resize/最大化/最小尺寸/关闭冲刷）；`ui-smoke.js` 的“设置·启动器”步骤扩展为日志级别切换、提示更新、路径展示与打开日志目录按钮验证（仍为 34 步）。版本号与 UA 全部升至 1.5.22，README 新增 `## v1.5.22 修复`、回归命令与目录结构说明，根 README 与 `source/README.md` 同步；`运行说明.txt` 增加“启动器日志与窗口尺寸”章节；`node scripts/build-web.js` 重建 `StartPro-Web.html`（613,375 B）。
+- 验证：
+  - 语法检查：`node --check` 覆盖 `main.js`、`preload.js`、`core`、`renderer/js`、`renderer/js/pages` 与 `scripts` 共 77 个 JS 文件全部通过；`git diff --check` 通过。
+  - 离线回归：24 组在源码目录与 1.5.22 发行 asar 解包副本干净环境（`env -u NODE_PATH -u NODE_OPTIONS`）各完整通过一次——diagnostics（通过）、updater 19、net 41、launch（通过）、config 23、crash 7、installer 13、install 7、saves 6、java 19、accounts 21、version 39、servers 25、packexport 18、content 23、modrinth 3、curseforge 8、repair 31、authlib 4、launch-session 24、main-launch 43、lan 10、logger 14、window-state 9。
+  - 界面冒烟：`ui-smoke.js` 34 步在桌面源码、`StartPro-Web.html` 与发行 asar 解包副本均通过，无 JS 异常；新增“设置·启动器日志级别与目录”步骤通过。
+  - 发行包：`resources/app.asar` 1,571,765 B、89 条目（33 个 core 模块 + `node_modules/adm-zip@0.5.18` 23 条目），SHA-256 `082eb814edeb09093a8f07ce5ad23850403a2f15380f7b2fedf4d89a1721c2ef`；`StartPro-Web.html` 613,375 B、SHA-256 `c4211c3a0cf355ffbea366fd86c2ab0428d4e687ee8067fb2c3a961b279838ea`；README 37,709 B、SHA-256 `3972832778bc1f74c90d440c5f3fcffc0d791517004a4317df3f54b34d27fe8d`；运行说明 5,676 B、SHA-256 `a712da2a2bf4c031f68faa99ce954f7529dd1f2a33dc6861b7deb3cd20914335`。`verify-release.js` 14/14 在发行目录与完整包解压副本均通过；完整包/源码包 `unzip -t` 无错误；源码包 94 个文件、无 `node_modules`，解压后复跑 logger 14/14、window-state 9/9、main-launch 43/43、config 23/23、lan 10/10、curseforge 8/8 均通过。
+  - 真实网络自检（源码目录，全新目录 `/tmp/spl1522-selftest`）：1.21.4 `--full` 44.6 s 通过；客户端 27.0 MB 且 SHA-1 与官方清单一致、依赖库 70/70、资源 4041/4041、classpath 71 项缺失 0、Java 21、Fabric 0.20.1、Modrinth 搜索 39 条首条 Sodium、启动链路与启动器版本 UA 1.5.22 正常。
+  - 更新链路实测：1.5.22 源码 `check` 684 ms，识别 1.5.22（size 105,395,347）且 `hasUpdate=false`；1.5.21 发行 asar 解包副本 `check` 15,696 ms 识别 1.5.22 且 `hasUpdate=true`，`stageUpdate` 38,577 ms（累计约 54.3 s），暂存根 `/tmp/spl1522-stage1521/staging-1.5.22` 的 `resources/app.asar`、`StartPro-Web.html`、`README.md`、`运行说明.txt` 与 1.5.22 发行目录逐字节一致。
+  - 发布后核对：15:25:27–15:32:25 共 17 轮巡检：首页 13/17 次 200（3 次 503、1 次连接异常）、`update.json` 10/17 次 200（3 次 503、4 次连接异常/超时）、`SHA256SUMS.txt` 15/17 次 200（2 次 503）、raw 清单 17/17 次 200、Release 附件范围请求 17/17 次 206:32；15:32:56 带重试最终复核五项均首次通过：首页、`update.json`、`SHA256SUMS.txt`、raw 清单与 Release 范围请求均通过（200/200/200/200/206），前四项与仓库逐字节一致，Release 范围字节与本地 zip 头部一致，Pages 构建 `built`（commit `74a9034`）。
+  - 下载站同步时额外修复：首页下载卡此前仍展示旧版完整包/源码 SHA-256（与清单、Release 不一致），本次已更新为 1.5.22 的实际 SHA-256，并核对线上页面与仓库逐字节一致。
+- 发布：是，已发布 v1.5.22（https://github.com/ACMagnus/StartPro-Launcher/releases/tag/v1.5.22 ，非 draft/非 prerelease，published_at `2026-12-21T07:23:03Z`），tag `v1.5.22` 指向功能提交 `c14d10535bf19ee10bea6edea4ee5636bc170298`，下载站同步提交 `74a9034`；三附件均 `uploaded` 且服务端 digest 与本地一致：
+  - `StartPro-Launcher-1.5.22.zip`：105,395,347 B，SHA-256 `0c97078cdbb9602177aa235f2bc520816b922256ecea1702117ea77e9a0a3f15`。
+  - `StartPro-Launcher-1.5.22-source.zip`：982,280 B，94 个文件、无 node_modules，SHA-256 `d06bdbe343f1ebf6e18c4c1b651c32512bebb904072af59149faed1aeea89969`。
+  - `StartPro-Launcher-1.5.22-SHA256SUMS.txt`：197 B，SHA-256 `f90ff447cca5886f30151b4df66ea77e519dc5eefa7d11bf999abed4e32a6881`。
+- 遗留/下轮优先：
+  - 启动器日志目前只在设置页提供“打开日志目录”，尚未内置日志查看/复制/导出面板；下轮可考虑在“更多 → 百宝箱”增加只读日志查看与最近错误筛选，并让诊断/反馈能一键附带脱敏后的启动器日志。
+  - 窗口尺寸仅保存宽高，未持久化窗口位置与多显示器场景；若用户把窗口移到副屏，下次启动仍按主屏居中的默认位置打开。
+  - 其余历史边界保持不变：CurseForge 个别未标注加载器的旧项目严格筛选会判不兼容；ZIP64/分卷/特殊 ZIP、NeoForge 实机安装、Windows 实机自更新、macOS 自动安装及分段 `.tmp` 跨进程恢复边界同前；GitHub Pages 仍偶发 503/超时，raw 回退稳定，1.5.21→1.5.22 更新链路受 Pages/Release 网络影响耗时约 54 秒。
+- 本轮结束：2026-12-21 15:33（自 2026-12-21 15:03:19 起实际迭代约 30 分钟，满足不少于 30 分钟约束）
