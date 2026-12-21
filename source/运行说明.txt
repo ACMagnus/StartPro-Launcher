@@ -7,12 +7,12 @@ StartPro Launcher（SPL）运行说明
 普通用户请下载「完整 Windows 包」，解压后双击 start.bat 即可，内置 Electron，不需要 Node.js、npm 或联网拉依赖。
 
 一、完整 Windows 包（推荐普通用户）
-1. 解压 StartPro-Launcher-1.5.21.zip。
+1. 解压 StartPro-Launcher-1.5.22.zip。
 2. 双击文件夹里的 start.bat（或直接双击 StartPro Launcher.exe）。
 3. 首次成功启动后，桌面会自动生成「StartPro Launcher」快捷方式；以后直接双击桌面图标即可。
 
 二、源码包（开发/自行构建）
-1. 解压 StartPro-Launcher-1.5.21-source.zip。
+1. 解压 StartPro-Launcher-1.5.22-source.zip。
 2. 安装 Node.js LTS：https://nodejs.org/ （一路下一步即可）。
 3. 进入解压后的 StartPro Launcher 文件夹，双击 start.bat。
 4. 第一次会自动执行 npm install 下载 Electron（约 100 MB），之后会自动打开启动器。
@@ -64,6 +64,12 @@ StartPro Launcher（SPL）运行说明
 - API Key 只保存在本机配置 %APPDATA%\StartPro Launcher\config.json，不会上传到 StartPro 服务器；提问时会把问题、启动器状态和最近 20 行日志发送到你填写的 AI 接口。
 - 在线回复会逐字显示；中途失败会保留已经生成的内容，并在末尾标注中断原因，不会整段消失。
 - 在线 AI 完全失败时自动回退到本地知识库，不会让助手直接“罢工”。
+
+九、启动器日志与窗口尺寸
+- 设置 → 启动器 → 日志级别：一般（info）记录启动、游戏启动/退出、更新与错误；详细（debug）会额外记录启动参数摘要、窗口尺寸保存与渲染层普通输出。
+- 日志写入配置目录下的 logs\launcher.log（Windows 为 %APPDATA%\StartPro Launcher\logs\launcher.log），单文件约 1 MB 自动轮转并保留 3 份；访问令牌、API Key 与密码会自动脱敏。
+- 设置页点“打开日志目录”可直接定位日志；日志目录不可写时不会影响启动器正常使用。
+- 手动调整主窗口大小后会自动记住，下次启动按上次尺寸打开；最大化、全屏和最小化期间的尺寸不会写回配置，最小尺寸为 880×560。
 
 v1.0.3 补充：
 1. 微软正版登录需要先在“设置 → 启动器”填写 Azure Client ID（类型选“移动和桌面应用程序”并允许公共客户端流）。

@@ -2,7 +2,7 @@
 
 StartPro Launcher（简称 SPL）是以 Plain Craft Launcher 2（PCL2）界面为蓝本的开源 Minecraft 启动器：**布局与配色按 PCL2 实机截图逐页对齐**，底层是真实的 Mojang 下载与启动流程，而不是只有外壳的演示页。
 
-Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.21**。
+Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.22**。
 
 作者：**竹下一刀魂**。
 
@@ -88,6 +88,8 @@ StartPro/
 │   ├── install.js       原版安装（客户端 / 依赖库 / natives / assets）
 │   ├── launch.js        启动参数构建、Java 探测、进程与日志
 │   ├── launch-session.js 启动并发门闩与单次启动取消令牌
+│   ├── logger.js        启动器本地日志：info/debug 过滤、轮转与敏感信息脱敏
+│   ├── window-state.js  主窗口尺寸防抖保存与最小尺寸限制
 │   ├── clientjar.js     客户端 jar 解析（启动 / 检查 / 修复 / 诊断共用）
 │   └── assistant.js     小助手：离线知识库 + 在线 AI + 上下文动作
 │   ├── java.js          Java 需求推断、Temurin 下载/解压/安装
@@ -119,6 +121,8 @@ StartPro/
     ├── main-launch-test.js 主进程启动 IPC 集成回归（Electron/Java/Launch 桩）
     ├── modrinth-test.js 资源包/数据包不受 Mod 加载器误过滤离线回归
     ├── authlib-test.js    authlib-injector 下载校验与取消重试回归
+    ├── logger-test.js    启动器日志级别、轮转、脱敏与不可写目录回归
+    ├── window-state-test.js 窗口尺寸持久化防抖与窗口状态忽略回归
     ├── verify-release.js 发行包解包依赖与核心模块加载校验
     └── preview-server.js 纯浏览器预览
 ```
@@ -172,6 +176,12 @@ npm run dist          # 当前系统出安装包；--win / --mac / --linux 可�
 
 `package.json` 里已写好 `build` 配置（Windows NSIS、macOS dmg、Linux AppImage）。
 
+## v1.5.22 修复
+
+- 启动器日志：设置 → 启动器的“日志级别”现在真正生效——`info` 记录启动、窗口创建、设置变更键名、启动游戏的请求/进程/退出/失败、更新检查与下载安装、未捕获异常及渲染层警告/错误；`debug` 额外记录启动参数摘要（账号类型、隔离、内存、窗口大小，不含令牌或完整命令）、窗口尺寸保存和渲染层普通输出。日志写入 `<userData>/logs/launcher.log`，单文件约 1 MB 自动轮转并保留 3 份；令牌、API Key、密码、Cookie 与 Bearer 凭据会自动脱敏，消息换行会被压平避免伪造日志行；目录不可写时静默跳过，不影响主流程。设置页新增“打开日志目录”按钮与日志路径提示。
+- 窗口尺寸持久化：主窗口调整大小后防抖 500ms 保存 `launcherWidth`/`launcherHeight`，关闭窗口前立即冲刷；异常小尺寸限制为最小 880×560，最大化、全屏、最小化期间不写回屏幕尺寸，下次启动按上次保存的普通窗口尺寸恢复。
+- 测试：新增 `logger-test.js`（14 项，覆盖级别过滤、轮转、脱敏、换行注入、不可写目录）与 `window-state-test.js`（9 项，覆盖防抖、最小尺寸、各窗口状态忽略、关闭冲刷与释放）；`main-launch-test.js` 34→43 项，验证主进程日志文件、设置日志级别实时切换、敏感值不落盘、打开日志目录 IPC 与主窗口 resize 持久化；`ui-smoke.js` 同步覆盖设置页日志级别切换、路径展示与打开日志目录按钮。
+
 ## v1.5.21 修复
 
 - 设置保存字段：`settings:set` 现在和 `settings:get` 一样返回完整运行时信息（自动内存默认值、物理内存、下载源地址与配置目录），修复桌面端保存任意设置后内存卡片显示“物理内存未知/0 GB”、自动内存回退到 8192，以及“配置文件”一栏始终误显示“浏览器预览”的问题。
@@ -203,9 +213,11 @@ node scripts/net-test.js           # 下载看门狗、分段回退、断点续�
 node scripts/launch-test.js        # 启动链路：重复依赖库去重、旧版 natives 分类器检查与安装/修复/启动共用标记及自动解压/修复/缓存、Java 16/17/21 兼容、auth_session 与直连参数、参数行引号解析、UTF-8 拆块与日志行拼接
 node scripts/repair-test.js        # 版本修复：缺失/0 字节/截断客户端 jar 自动补全、继承版本回溯底座 jar、独立有效子 jar 复用、损坏子 jar 不遮蔽底座、自建版本不按体积阈值误判、ZIP 中央目录结构与全量本地文件头校验、natives 共享标记与本地库补回（31 项）
 node scripts/launch-session-test.js # 启动并发门闩与取消令牌：并发启动拒绝、取消幂等、已取消旧流程可安全接管、旧取消不污染新启动、运行进程归属（24 项）
-node scripts/main-launch-test.js    # 真实 main.js 启动 IPC 集成：并发拒绝、准备阶段取消、自动 Java 取消与立即接管、微软续期取消失效、任务全局取消后立即新开任务、运行状态清理、全局/版本窗口模式、设置返回运行时字段、联机发现开关与端口、账号 IPC 不返回令牌（34 项）
+node scripts/main-launch-test.js    # 真实 main.js 启动 IPC 集成：并发拒绝、准备阶段取消、自动 Java 取消与立即接管、微软续期取消失效、任务全局取消后立即新开任务、运行状态清理、全局/版本窗口模式、设置返回运行时字段、联机发现开关与端口、账号 IPC 不返回令牌、启动器日志与主窗口尺寸持久化（43 项）
 node scripts/lan-test.js           # 局域网发现：默认/自定义监听端口、非法端口回退、MOTD 解析与颜色清洗、自定义端口实际 UDP 监听收包（10 项）
-NODE_PATH=/tmp/tools/node_modules node scripts/verify-release.js ../StartPro-Launcher-1.5.21  # 发行包完整性：asar 核心文件、生产依赖（adm-zip）与干净环境模块加载校验
+node scripts/logger-test.js         # 启动器日志：info/debug 过滤、1 MB 轮转保留 3 份、令牌/API Key/密码/Bearer 脱敏、换行压平、不可写目录不抛出（14 项）
+node scripts/window-state-test.js   # 主窗口尺寸持久化：880×560 最小限制、resize 防抖、最大化/全屏/最小化忽略、关闭立即冲刷与释放（9 项）
+NODE_PATH=/tmp/tools/node_modules node scripts/verify-release.js ../StartPro-Launcher-1.5.22  # 发行包完整性：asar 核心文件、生产依赖（adm-zip）与干净环境模块加载校验
 NODE_PATH=/tmp/tools/node_modules node scripts/content-test.js  # 内容管理：带版本号/点号的资源包与光影包文件夹启停删除、Mod 元数据与重复检测、重名与路径校验（23 项）
 node scripts/modrinth-test.js      # Modrinth 安装：资源包/数据包忽略 Mod 加载器筛选、Mod 仍严格按加载器校验（3 项）
 node scripts/curseforge-test.js    # CurseForge 安装：搜索索引与显式/自动文件选择的游戏版本、加载器严格校验，无兼容文件不下载（8 项）

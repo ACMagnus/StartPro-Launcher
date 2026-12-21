@@ -34,6 +34,8 @@ function getAdmZip() {
 }
 
 const { Config, MIRROR_HOSTS } = require('./core/config');
+const { createLogger, normalizeLogLevel, redactText } = require('./core/logger');
+const { attachWindowState, clampLauncherSize } = require('./core/window-state');
 const { LaunchGate } = require('./core/launch-session');
 const net = require('./core/net');
 const { fetchJson } = net;
@@ -65,6 +67,7 @@ const serversMod = lazyModule('./core/servers');
 
 let win = null;
 let config = null;
+let launcherLog = null;
 let runningGame = null;
 let runningVersionId = null;
 const launchGate = new LaunchGate();
@@ -72,6 +75,15 @@ let lanScanner = null;
 let taskSeq = 0;
 let manifestCache = null;
 let manifestMirror = null;
+const APP_VERSION = require('./package.json').version;
+
+function logEvent(level, scope, message, meta) {
+  try {
+    if (launcherLog && typeof launcherLog[level] === 'function') launcherLog[level](scope, message, meta);
+  } catch {}
+}
+const logInfo = (scope, message, meta) => logEvent('info', scope, message, meta);
+const logDebug = (scope, message, meta) => logEvent('debug', scope, message, meta);
 
 // 两个启动器实例同时写 config.json 会互相覆盖，必须只允许一个
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
@@ -179,9 +191,10 @@ function effectiveLaunch(id) {
 
 function createWindow() {
   const c = config.get();
+  const initialSize = clampLauncherSize(c.launcherWidth, c.launcherHeight);
   win = new BrowserWindow({
-    width: c.launcherWidth || 1024,
-    height: c.launcherHeight || 640,
+    width: initialSize.width,
+    height: initialSize.height,
     minWidth: 880,
     minHeight: 560,
     frame: false,
@@ -197,6 +210,13 @@ function createWindow() {
       spellcheck: false,
     },
   });
+  attachWindowState(win, {
+    getConfig: () => config.get(),
+    save: (patch) => config.set(patch),
+    delay: 500,
+    onSave: (size) => logDebug('window', '窗口尺寸已保存', size),
+  });
+  logInfo('window', '创建主窗口', { width: initialSize.width, height: initialSize.height });
   try {
     const opacity = Math.max(0.5, Math.min(1, Number(c.windowOpacity || 100) / 100));
     win.setOpacity(opacity);
@@ -227,7 +247,13 @@ function createWindow() {
   win.on('maximize', () => win.webContents.send('win:state', { maximized: true }));
   win.on('unmaximize', () => win.webContents.send('win:state', { maximized: false }));
   win.webContents.on('console-message', (event, level, message) => {
-    if (level >= 2) console.error('[renderer]', message);
+    const text = String(message == null ? '' : message);
+    if (level >= 2) {
+      console.error('[renderer]', text);
+      logEvent(level >= 3 ? 'error' : 'warn', 'renderer', text);
+    } else {
+      logDebug('renderer', text);
+    }
   });
   win.on('closed', () => {
     win = null;
@@ -360,6 +386,8 @@ function publicSettings() {
     defaultMemory: launchMod.defaultMemory(),
     totalMem: Math.round(os.totalmem() / 1024 / 1024),
     mirrorHosts: MIRROR_HOSTS,
+    logDir: launcherLog ? launcherLog.dir : path.join(config.root, 'logs'),
+    logFile: launcherLog ? launcherLog.file : path.join(config.root, 'logs', 'launcher.log'),
     userData,
   };
 }
@@ -402,7 +430,12 @@ function registerIpc() {
   // —— 设置 ——
   handle('settings:get', () => publicSettings());
   handle('settings:set', (e, patch) => {
-    if (patch && typeof patch.gameDir === 'string' && patch.gameDir.trim()) {
+    if (!patch || typeof patch !== 'object' || Array.isArray(patch)) patch = {};
+    if (Object.prototype.hasOwnProperty.call(patch, 'logLevel')) {
+      patch = { ...patch, logLevel: normalizeLogLevel(patch.logLevel) };
+    }
+    const changedKeys = Object.keys(patch);
+    if (typeof patch.gameDir === 'string' && patch.gameDir.trim()) {
       const prevDir = path.resolve(String(config.get('gameDir') || ''));
       const abs = path.resolve(patch.gameDir);
       const folders = Array.isArray(patch.gameFolders) ? patch.gameFolders : config.get('gameFolders') || [];
@@ -415,6 +448,13 @@ function registerIpc() {
       patch = { ...patch, lanPort: Number.isInteger(n) && n >= 1 && n <= 65535 ? n : 4445 };
     }
     config.set(patch);
+    if (changedKeys.includes('logLevel') && launcherLog) {
+      launcherLog.setLevel(config.get('logLevel'));
+      logInfo('settings', '日志级别已切换', { level: launcherLog.level, file: launcherLog.file });
+    }
+    if (changedKeys.length) {
+      logInfo('settings', '保存设置', { keys: changedKeys, logLevel: config.get('logLevel') });
+    }
     if (patch && (patch.lanEnabled === false || Object.prototype.hasOwnProperty.call(patch, 'lanPort')) && lanScanner) {
       // 关闭发现或修改监听端口后，旧的监听 socket 必须立即释放；下次「开始扫描」按新配置重新绑定
       try { lanScanner.close(); } catch {}
@@ -431,6 +471,15 @@ function registerIpc() {
       manifestMirror = null;
     }
     return publicSettings();
+  });
+
+  handle('logs:openDir', async () => {
+    const dir = launcherLog ? launcherLog.dir : path.join(config.root, 'logs');
+    await fsp.mkdir(dir, { recursive: true });
+    logInfo('logs', '打开启动器日志目录', { dir });
+    const err = await shell.openPath(dir);
+    if (err) throw new Error(err);
+    return { ok: true, dir };
   });
 
   handle('task:cancel', () => ({ ok: true, cancelled: net.cancelAllActive() }));
@@ -746,7 +795,7 @@ function registerIpc() {
     if (!acc || acc.type !== 'msa' || !acc.accessToken) return { ok: false };
     try {
       const res = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.21' },
+        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.22' },
         signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) return { ok: false };
@@ -1268,6 +1317,7 @@ function registerIpc() {
   handle('launch:start', async (e, id) => {
     const versionId = id || config.get('version');
     if (!versionId) throw new Error('还没有选择版本');
+    logInfo('launch', '请求启动游戏', { versionId });
     const session = launchGate.begin(versionId);
     let started = false;
     let spawnedProc = null;
@@ -1280,6 +1330,15 @@ function registerIpc() {
       acc = await ensureAccountToken(acc, { signal: session.signal });
       checkCancel();
       const eff = effectiveLaunch(versionId);
+      logDebug('launch', '启动参数摘要', {
+        versionId,
+        accountType: acc.type,
+        isolation: eff.isolation,
+        memory: eff.maxMemory || 'auto',
+        window: `${eff.windowWidth}x${eff.windowHeight}`,
+        fullscreen: eff.fullscreen,
+        javaConfigured: !!eff.javaPath,
+      });
       if (eff.loginMode === 'online' && !['msa', 'authlib'].includes(acc.type)) {
         throw new Error('该版本设置为仅正版登录，请先添加微软或外置账号');
       }
@@ -1413,6 +1472,7 @@ function registerIpc() {
                 runningGame = null;
                 runningVersionId = null;
               }
+              logInfo('launch', '游戏进程已退出', { versionId, pid: spawnedProc.pid, code });
             }
             send('launch:exit', { versionId, code });
           },
@@ -1427,6 +1487,7 @@ function registerIpc() {
       runningGame = result.proc;
       runningVersionId = versionId;
       started = true;
+      logInfo('launch', '游戏进程已启动', { versionId, pid: result.proc.pid, logFile: result.logFile });
       launchPhase('启动游戏进程', '正在等待游戏窗口', 92);
       config.set({ version: versionId, account: acc.id, versionList: touchVersion(versionId) });
       const priority = config.get('processPriority');
@@ -1452,6 +1513,11 @@ function registerIpc() {
         runningGame = null;
         runningVersionId = null;
       }
+      if (outErr && outErr.code === 'LAUNCH_CANCELLED') {
+        logInfo('launch', '启动已取消', { versionId, reason: outErr.message });
+      } else {
+        logEvent('error', 'launch', '启动失败', { versionId, error: String((outErr && outErr.message) || outErr) });
+      }
       throw outErr;
     } finally {
       session.finish();
@@ -1462,6 +1528,7 @@ function registerIpc() {
     const session = launchGate.active;
     if (session) session.cancel('已取消启动');
     if (!runningGame) return { ok: true, cancelled: true };
+    logInfo('launch', '请求停止游戏', { versionId: runningVersionId, pid: runningGame.pid });
     try {
       runningGame.kill();
     } catch {}
@@ -1592,11 +1659,11 @@ function registerIpc() {
 
   handle('update:check', async () => {
     try {
-      return {
-        ok: true,
-        ...(await updater.check(config.get('updateManifestUrl') || updater.DEFAULT_MANIFEST_URL, app.getVersion())),
-      };
+      const info = await updater.check(config.get('updateManifestUrl') || updater.DEFAULT_MANIFEST_URL, app.getVersion());
+      logInfo('update', '检查启动器更新', { current: info.current, latest: info.version, hasUpdate: info.hasUpdate });
+      return { ok: true, ...info };
     } catch (err) {
+      logEvent('error', 'update', '检查启动器更新失败', { error: String(err.message || err) });
       return { ok: false, error: String(err.message || err) };
     }
   });
@@ -1607,9 +1674,11 @@ function registerIpc() {
       const r = await updater.downloadUpdate(info, dir, (current, total) =>
         task.onProgress({ current, total, detail: '正在下载启动器更新包' })
       );
+      logInfo('update', '启动器更新包下载完成', { version: info && info.version, size: r.size });
       task.done({ success: true });
       return { ok: true, file: r.file, size: r.size };
     } catch (err) {
+      logEvent('error', 'update', '下载启动器更新包失败', { version: info && info.version, error: String(err.message || err) });
       task.done({ success: false, error: String(err.message || err) });
       return { ok: false, error: String(err.message || err) };
     }
@@ -1626,11 +1695,13 @@ function registerIpc() {
         onProgress: (current, total) =>
           task.onProgress({ current, total, detail: '正在下载并准备更新包' }),
       });
+      logInfo('update', '启动器更新已准备安装', { version: info && info.version });
       task.done({ success: true });
       // 先让 IPC 应答回到界面，再退出让 PowerShell 替换文件
       setTimeout(() => app.quit(), 900);
       return { ok: true, ...r };
     } catch (err) {
+      logEvent('error', 'update', '安装启动器更新失败', { version: info && info.version, error: String(err.message || err) });
       task.done({ success: false, error: String(err.message || err) });
       return { ok: false, error: String(err.message || err) };
     }
@@ -2126,6 +2197,7 @@ const NEWS = [
 
 process.on('uncaughtException', (err) => {
   console.error('[StartPro] uncaughtException', err);
+  logEvent('error', 'app', 'uncaughtException', { error: redactText((err && err.stack) || String(err)) });
 });
 
 function migrateLegacyData() {
@@ -2205,6 +2277,29 @@ $lnk.Save()
 app.whenReady().then(() => {
   migrateLegacyData();
   config = new Config(app.getPath('userData'));
+  launcherLog = createLogger({
+    dir: path.join(config.root, 'logs'),
+    level: config.get('logLevel'),
+    maxBytes: 1024 * 1024,
+    keep: 3,
+  });
+  logInfo('app', '启动器已启动', {
+    version: app.getVersion ? app.getVersion() : APP_VERSION,
+    platform: process.platform,
+    arch: process.arch,
+    electron: process.versions.electron || '',
+    node: process.versions.node || '',
+    userData: config.root,
+    logLevel: launcherLog.level,
+  });
+  logDebug('app', '启动配置摘要', {
+    gameDir: config.get('gameDir'),
+    version: config.get('version') || '',
+    mirror: config.get('mirror'),
+    versionIsolation: config.get('versionIsolation'),
+    maxMemory: config.get('maxMemory'),
+    launcherSize: `${config.get('launcherWidth')}x${config.get('launcherHeight')}`,
+  });
   // 首次启动不接管已有的 .minecraft，使用独立的空游戏目录，
   // 避免新安装的启动器一打开就显示一堆历史版本。
   // 对从旧版本升级、但还没有选择过版本的配置，也做一次同样的迁移；
@@ -2223,6 +2318,10 @@ app.whenReady().then(() => {
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
+});
+
+app.on('before-quit', () => {
+  logInfo('app', '启动器即将退出', { version: app.getVersion ? app.getVersion() : APP_VERSION });
 });
 
 app.on('window-all-closed', () => {

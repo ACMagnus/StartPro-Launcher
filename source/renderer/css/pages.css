@@ -1135,6 +1135,17 @@
   flex: 0 0 118px;
 }
 
+.log-control {
+  flex-wrap: wrap;
+  row-gap: 5px;
+}
+
+.log-control .hint,
+.log-control #logDir {
+  flex-basis: 100%;
+  line-height: 1.65;
+}
+
 .group-title {
   font-size: 12px;
   font-weight: 700;

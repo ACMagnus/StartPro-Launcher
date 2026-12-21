@@ -39,6 +39,7 @@ contextBridge.exposeInMainWorld('pcl', {
     exportPack: (id, name) => invoke('versions:exportPack', id, name),
     installLoader: (payload) => invoke('versions:installLoader', payload),
   },
+  logs: { openDir: () => invoke('logs:openDir') },
   diagnostics: { run: (logs) => invoke('diagnostics:run', logs) },
   mirror: { test: () => invoke('mirror:test') },
   cleaner: { scan: () => invoke('cleaner:scan'), clean: (keys) => invoke('cleaner:clean', keys) },

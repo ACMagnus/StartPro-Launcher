@@ -40,37 +40,68 @@ const scenario = {
   refreshSignals: [],
   javaTaskMode: false,
   javaTaskCalls: 0,
+  windows: [],
 };
 
 class FakeWebContents {
+  constructor() {
+    this.listeners = {};
+  }
   send(channel, payload) {
     sent.push({ channel, payload });
   }
-  on() {}
+  on(channel, fn) {
+    (this.listeners[channel] || (this.listeners[channel] = [])).push(fn);
+  }
   once() {}
   setWindowOpenHandler() {}
 }
 class FakeWindow {
-  constructor() {
+  constructor(opts = {}) {
+    this.opts = opts;
     this.webContents = new FakeWebContents();
+    this.listeners = {};
+    this.size = [opts.width || 1024, opts.height || 640];
+    this.maximized = false;
+    this.fullscreen = false;
+    this.minimized = false;
+    this.destroyed = false;
+    scenario.windows.push(this);
   }
   loadFile() {}
   setOpacity() {}
   once() {}
-  on() {}
+  on(evt, fn) {
+    (this.listeners[evt] || (this.listeners[evt] = [])).push(fn);
+  }
+  removeListener(evt, fn) {
+    if (this.listeners[evt]) this.listeners[evt] = this.listeners[evt].filter((x) => x !== fn);
+  }
+  emit(evt, ...args) {
+    for (const fn of [...(this.listeners[evt] || [])]) fn(...args);
+  }
+  getNormalBounds() {
+    return { width: this.size[0], height: this.size[1] };
+  }
+  getSize() {
+    return [...this.size];
+  }
   isDestroyed() {
-    return false;
+    return this.destroyed;
   }
   show() {}
   focus() {}
   restore() {}
   isMinimized() {
-    return false;
+    return this.minimized;
+  }
+  isFullScreen() {
+    return this.fullscreen;
   }
   minimize() {}
   close() {}
   isMaximized() {
-    return false;
+    return this.maximized;
   }
   maximize() {}
   unmaximize() {}
@@ -98,7 +129,7 @@ const electronStub = {
     },
     on() {},
   },
-  shell: { openExternal() {} },
+  shell: { openExternal() {}, openPath: async () => '' },
   dialog: { showSaveDialog: async () => ({ canceled: true }), showOpenDialog: async () => ({ canceled: true, filePaths: [] }) },
   nativeImage: {},
 };
@@ -481,6 +512,68 @@ async function main() {
     '联机端口非法值回退 4445，合法自定义端口可保存',
     lanFixed.lanPort === 4445 && lanCustom.lanPort === 25590 && lanCustom.lanEnabled === true
   );
+
+  // 9. 启动器日志真正按 logLevel 落盘，打开日志目录 IPC 可用，敏感信息不进入日志
+  const logDir = path.join(paths.userData, 'logs');
+  const logFile = path.join(logDir, 'launcher.log');
+  const logSettings = await call('settings:get');
+  const startupLog = fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8') : '';
+  ok(
+    'settings:get 返回日志目录，启动时创建 launcher.log 并记录启动与游戏事件',
+    logSettings.logDir === logDir && logSettings.logFile === logFile && startupLog.includes('[app] 启动器已启动')
+      && startupLog.includes('[launch] 游戏进程已启动') && startupLog.includes('[launch] 请求停止游戏')
+      && startupLog.includes('[window] 创建主窗口')
+  );
+  const debugOn = await call('settings:set', { logLevel: 'debug' });
+  const debugLog = fs.readFileSync(logFile, 'utf8');
+  ok(
+    '日志级别保存为 debug 后立即切换并记录切换事件',
+    debugOn.logLevel === 'debug' && debugLog.includes('[settings] 日志级别已切换') && debugLog.includes('"level":"debug"')
+  );
+  const secretSet = await call('settings:set', {
+    aiApiKey: 'SECRET_MAIN_API_KEY_1522',
+    accounts: [{ id: 'log-secret', name: 'LogSecret', type: 'msa', accessToken: 'SECRET_MAIN_ACCESS_1522', msRefreshToken: 'SECRET_MAIN_REFRESH_1522' }],
+  });
+  const secretLog = fs.readFileSync(logFile, 'utf8');
+  ok(
+    '保存设置时只记录变更键名，API Key 与账号令牌不写入日志',
+    secretSet.logLevel === 'debug'
+      && secretLog.includes('"keys":["aiApiKey","accounts"]')
+      && !/SECRET_MAIN_API_KEY_1522|SECRET_MAIN_ACCESS_1522|SECRET_MAIN_REFRESH_1522/.test(secretLog)
+  );
+  const badLevel = await call('settings:set', { logLevel: 'verbose' });
+  const openLogs = await call('logs:openDir');
+  ok(
+    '非法日志级别回退 info，logs:openDir 返回实际目录并记录',
+    badLevel.logLevel === 'info' && openLogs && openLogs.ok === true && openLogs.dir === logDir
+      && fs.readFileSync(logFile, 'utf8').includes('[logs] 打开启动器日志目录')
+  );
+
+  // 10. 主窗口尺寸持久化：防抖保存、最小尺寸、最大化忽略、关闭立即冲刷
+  const mainWin = scenario.windows[0];
+  const initialSettings = await call('settings:get');
+  ok('主窗口按配置默认尺寸 1024×640 创建并已接入尺寸保存', !!mainWin && initialSettings.launcherWidth === 1024 && initialSettings.launcherHeight === 640);
+  mainWin.size = [1280, 720];
+  mainWin.emit('resize');
+  await sleep(700);
+  const savedSize1 = await call('settings:get');
+  ok('主窗口 resize 防抖结束后写入 launcherWidth/launcherHeight', savedSize1.launcherWidth === 1280 && savedSize1.launcherHeight === 720);
+  mainWin.maximized = true;
+  mainWin.size = [1920, 1080];
+  mainWin.emit('resize');
+  await sleep(700);
+  mainWin.maximized = false;
+  const savedSize2 = await call('settings:get');
+  ok('最大化期间不把屏幕尺寸写回配置', savedSize2.launcherWidth === 1280 && savedSize2.launcherHeight === 720);
+  mainWin.size = [300, 200];
+  mainWin.emit('resize');
+  await sleep(700);
+  const savedSize3 = await call('settings:get');
+  ok('异常小尺寸保存前被限制为最小 880×560', savedSize3.launcherWidth === 880 && savedSize3.launcherHeight === 560);
+  mainWin.size = [1320, 760];
+  mainWin.emit('close');
+  const savedSize4 = await call('settings:get');
+  ok('关闭窗口时立即冲刷最新尺寸，不等待防抖', savedSize4.launcherWidth === 1320 && savedSize4.launcherHeight === 760);
 
   console.log(`\n主进程启动 IPC 集成回归：${pass}/${pass} 通过`);
 }

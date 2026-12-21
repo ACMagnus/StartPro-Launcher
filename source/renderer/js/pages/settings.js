@@ -669,11 +669,14 @@
         </div>
         <div class="field">
           <label>日志级别</label>
-          <div class="control">
-            <select class="select" id="setLogLevel" style="max-width:180px">
+          <div class="control log-control">
+            <select class="select" id="setLogLevel" style="max-width:160px">
               <option value="info" ${s.logLevel !== 'debug' ? 'selected' : ''}>一般（info）</option>
               <option value="debug" ${s.logLevel === 'debug' ? 'selected' : ''}>详细（debug）</option>
             </select>
+            <button class="btn small" id="btnOpenLogs">打开日志目录</button>
+            <span class="hint" id="logLevelHint">${s.logLevel === 'debug' ? '详细模式：额外记录窗口尺寸、启动参数摘要等调试信息' : '一般模式：记录启动、游戏进程与错误'}</span>
+            <span class="tiny muted ellipsis" id="logDir" title="${PCL.esc(s.logFile || s.logDir || '浏览器预览不写入本地日志')}">${PCL.esc(s.logFile || s.logDir || '浏览器预览不写入本地日志')}</span>
           </div>
         </div>
         <div class="field">
@@ -867,7 +870,24 @@
         }
       }
     });
-    PCL.$('#setLogLevel', root)?.addEventListener('change', (e) => PCL.saveSettings({ logLevel: e.target.value }));
+    PCL.$('#setLogLevel', root)?.addEventListener('change', async (e) => {
+      const level = e.target.value === 'debug' ? 'debug' : 'info';
+      await PCL.saveSettings({ logLevel: level });
+      const hint = PCL.$('#logLevelHint', root);
+      if (hint) hint.textContent = level === 'debug'
+        ? '详细模式：额外记录窗口尺寸、启动参数摘要等调试信息'
+        : '一般模式：记录启动、游戏进程与错误';
+      PCL.toast(level === 'debug' ? '日志级别已切换为详细（debug）' : '日志级别已切换为一般（info）', 'success', 1800);
+    });
+    PCL.$('#btnOpenLogs', root)?.addEventListener('click', async () => {
+      try {
+        const r = await API.logs.openDir();
+        if (r && r.ok === false) throw new Error(r.error || '打开失败');
+        PCL.toast('已打开启动器日志目录', 'success', 1800);
+      } catch (e) {
+        PCL.toast('打开日志目录失败：' + String(e.message || e).replace(/^Error invoking remote method .*?: /, ''), 'error', 3200);
+      }
+    });
     PCL.$('#setUpdateUrl', root)?.addEventListener('change', (e) => {
       PCL.saveSettings({ updateManifestUrl: e.target.value.trim() });
       PCL.toast('更新清单地址已保存', 'success', 1600);

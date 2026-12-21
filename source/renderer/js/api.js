@@ -200,6 +200,7 @@
       close: async () => toastPreview('浏览器预览中无法关闭窗口'),
       isMaximized: async () => false
     },
+    logs: { openDir: async () => ({ ok: true, dir: '浏览器预览不写入本地日志' }) },
     settings: {
       get: async () => ({ ...settings, accounts }),
       set: async (patch) => {
