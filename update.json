@@ -1,8 +1,8 @@
 {
-  "version": "1.5.21",
-  "notes": "修复设置保存后物理内存/配置目录等运行时字段丢失，内存滑条按物理内存动态放宽并新增全局自动分配开关；让设置中的局域网发现开关与监听端口真正控制联机扫描，关闭时禁用并停止监听，自定义端口只监听指定端口。主进程集成增至 34 项，新增局域网发现回归 10 项，界面冒烟 34 步；22 组离线回归、asar 解包干净环境复跑、桌面/网页版/asar 界面冒烟与 1.21.4 真实网络全量自检全部通过。",
-  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.21/StartPro-Launcher-1.5.21.zip",
-  "sha256": "47b5fc6215ad76841adddd05d1f03e1e2880a9fbed82a43ae806e95cb10fa2b4",
-  "size": 105390512,
+  "version": "1.5.22",
+  "notes": "让“日志级别”设置真正生效并新增本地启动器日志（info/debug 分级、1 MB 自动轮转保留 3 份、令牌/API Key/密码/Bearer 自动脱敏、设置页可打开日志目录）；主窗口调整尺寸后防抖保存并在下次启动恢复，关闭前立即冲刷，最大化/全屏/最小化期间不写回。新增日志 14 项与窗口尺寸 9 项离线回归，主进程集成增至 43 项；24 组离线回归、asar 解包干净环境复跑、桌面/网页版/asar 界面冒烟与 1.21.4 真实网络全量自检全部通过。",
+  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.22/StartPro-Launcher-1.5.22.zip",
+  "sha256": "0c97078cdbb9602177aa235f2bc520816b922256ecea1702117ea77e9a0a3f15",
+  "size": 105395347,
   "publishedAt": "2026-12-21"
 }
