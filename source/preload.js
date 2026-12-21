@@ -45,7 +45,11 @@ contextBridge.exposeInMainWorld('pcl', {
     copy: (text) => invoke('logs:copy', text),
     export: (opts) => invoke('logs:export', opts || {}),
   },
-  diagnostics: { run: (logs) => invoke('diagnostics:run', logs) },
+  diagnostics: {
+    run: (logs) => invoke('diagnostics:run', logs),
+    copyReport: (opts) => invoke('diagnostics:copyReport', opts || {}),
+    exportReport: (opts) => invoke('diagnostics:exportReport', opts || {}),
+  },
   mirror: { test: () => invoke('mirror:test') },
   cleaner: { scan: () => invoke('cleaner:scan'), clean: (keys) => invoke('cleaner:clean', keys) },
   task: { cancel: () => invoke('task:cancel') },

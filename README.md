@@ -2,7 +2,7 @@
 
 StartPro Launcher（简称 SPL）是以 Plain Craft Launcher 2（PCL2）界面为蓝本的开源 Minecraft 启动器：**布局与配色按 PCL2 实机截图逐页对齐**，底层是真实的 Mojang 下载与启动流程，而不是只有外壳的演示页。
 
-Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.25**。
+Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.26**。
 
 作者：**竹下一刀魂**。
 
@@ -58,7 +58,8 @@ npm run selftest     # 命令行跑真实下载链路自检（不启动界面）
 | 崩溃分析 | ✅ | 读取 `crash-reports` / `logs/latest.log`，提取 Description、Suspected Mods、Caused by 并给出排查建议 |
 | 百宝箱 | ✅ | 新增存档管理（备份为 zip、还原为新世界不覆盖原存档、导入 zip 前校验条目并拒绝 ../ 路径穿越 / 绝对路径 / 符号链接、重复导入自动改名不覆盖、移入回收站）、截图管理（本地生成缩略图、大图预览、打开位置、删除）与服务器列表（读写 `servers.dat`，Minecraft Server List Ping 测速、MOTD、版本、在线人数，支持 SRV 解析与增删改，异常条目被忽略时仍保留 `servers.dat` 原始索引，后续修改/删除不会误伤其他服务器）；切换版本或游戏目录后自动刷新服务器、存档与截图列表，不再残留旧目录数据；并新增空间清理（日志 / 崩溃报告 / 回收站）与启动器日志查看（在启动器内只读查看最近 1000 行日志，可在全部日志（含轮转历史）、当前 launcher.log 与历史轮转文件之间切换，按全部 / 问题 / 仅错误筛选、关键词搜索、复制当前结果、按当前文件导出脱敏日志文件或打开日志目录），同时保留崩溃分析、检查更新、全面检查、启动参数预览等入口 |
 | 自动更新 | ✅ Windows | 启动 5 秒后自动检查官方 `update.json`，检查时自带 3 次重试，GitHub Pages 偶发 503/超时时自动回退到仓库 main 分支的 raw 清单；发现新版本可一键下载、SHA-256 校验（GitHub 直连失败自动走 gh-proxy 镜像重试），清单可携带更新包大小，下载时跳过大小探测并把大小与 SHA-256 交给下载层，完整 `.tmp` 校验后直接复用、未完成残片从断点续传；若清单 `size` 与实际包大小不一致会自动去掉大小提示重新探测并重下一次（仍强制校验 SHA-256），不会因清单字段写错而无法更新；退出旧进程后自动替换并重启。配置与存档在 `%APPDATA%`，不会被覆盖；也在「更多 → 检查更新」手动触发 |
-| 全面检查 | ✅ | 一键检查运行环境、游戏目录读写、磁盘余量、版本 JSON/jar/依赖库/资源索引、Java 匹配（与启动选择规则一致：1.17–1.20.4 可用 Java 21）、内存、账号、Mojang/BMCLAPI/Modrinth 连通性、最近日志异常；重复依赖库按唯一项统计；分通过/警告/失败三级，并给出可点击修复动作 |
+| 全面检查 | ✅ | 一键检查运行环境、游戏目录读写、磁盘余量、版本 JSON/jar/依赖库/资源索引、Java 匹配（与启动选择规则一致：1.17–1.20.4 可用 Java 21）、内存、账号、Mojang/BMCLAPI/Modrinth 连通性、最近日志异常；重复依赖库按唯一项统计；分通过/警告/失败三级，并给出可点击修复动作；结果页支持一键「复制反馈信息」或「导出报告…」，自动附带最近 5000 行脱敏启动器日志（含轮转历史）、按检查项重算评分并标注日志范围 |
+| 问题反馈 | ✅ | 更多 → 反馈：自动重新运行全面检查并一键复制或导出诊断与日志报告，或打开 GitHub Issues；报告对令牌、API Key、密码、Cookie、Bearer 与 JSON 敏感键二次脱敏，并把本机用户目录替换为占位符，提交前提示确认无其他敏感信息 |
 | SPL 小助手 | ✅ | 内置离线知识库 + 可配置在线 AI（DeepSeek / OpenAI / Ollama / 任意 OpenAI 兼容接口）。配置后结合版本、Java、镜像、设置和最近日志回答任意问题，回复流式逐字显示；可刷新模型、测试连接，失败保留已生成内容并回退本地知识库；Key 只存本机 |
 | 热门推荐 | ✅ | 下载页的 Mod / 整合包 / 数据包 / 资源包 / 光影包进入即按下载量展示热门内容，不需要先输入关键词；搜索框仍可按关键词筛选。 |
 | 搜索分页 | ✅ | Mod / 数据包 / 资源包 / 光影包搜索和热门列表支持「加载更多」，按 18 条一页继续加载并自动去重，不再只显示第一页。 |
@@ -90,6 +91,8 @@ StartPro/
 │   ├── launch-session.js 启动并发门闩与单次启动取消令牌
 │   ├── logger.js        启动器本地日志：info/debug 过滤、轮转、按文件读取与敏感信息脱敏
 │   ├── log-viewer.js   启动器日志级别识别、筛选、统计、文件范围与脱敏导出文本
+│   ├── diagnostics.js   全面检查：运行环境、文件完整性、Java、网络、账号与日志异常
+│   ├── diagnostics-report.js 诊断与反馈报告：重算评分、合并检查结果与脱敏日志、替换用户目录
 │   ├── window-state.js  主窗口位置/尺寸防抖保存、最小尺寸限制与多显示器安全恢复
 │   ├── clientjar.js     客户端 jar 解析（启动 / 检查 / 修复 / 诊断共用）
 │   └── assistant.js     小助手：离线知识库 + 在线 AI + 上下文动作
@@ -124,6 +127,7 @@ StartPro/
     ├── authlib-test.js    authlib-injector 下载校验与取消重试回归
     ├── logger-test.js    启动器日志级别、轮转、脱敏与不可写目录回归
     ├── log-viewer-test.js 日志级别识别、筛选、统计与脱敏导出回归
+    ├── diagnostics-report-test.js 诊断与反馈报告合并、评分重算、日志脱敏与用户目录替换回归
     ├── window-state-test.js 窗口位置/尺寸恢复、多显示器夹紧、防抖保存与窗口状态忽略回归
     ├── verify-release.js 发行包解包依赖与核心模块加载校验
     └── preview-server.js 纯浏览器预览
@@ -178,6 +182,14 @@ npm run dist          # 当前系统出安装包；--win / --mac / --linux 可�
 
 `package.json` 里已写好 `build` 配置（Windows NSIS、macOS dmg、Linux AppImage）。
 
+## v1.5.26 修复
+
+- 问题反馈入口补齐：更多页新增「反馈」侧栏页（与首次启动提示「更多 → 反馈」一致），提供「复制反馈信息」「导出反馈报告…」「打开 GitHub Issues」三个按钮，另有全面检查与启动器日志快捷入口；反馈页复制/导出时由主进程自动重新运行全面检查，确保报告反映当前真实环境。
+- 全面检查一键附带日志：全面检查弹窗底部新增「复制反馈信息」「导出报告…」按钮，检查完成后可用，复用当前显示的检查结果生成「诊断与日志报告」，自动附带最近 5000 行脱敏启动器日志（含轮转历史与日志范围），内容包含启动器版本、平台、诊断时间、游戏版本、重算后的评分/结论、分组检查明细与建议操作；无有效结果时主进程自动重新检查，尚无日志时仍可生成 0 行日志的报告。增加重查序号与生成中按钮禁用，避免连续点击导致旧检查结果覆盖新结果。
+- 报告脱敏加固：新增纯函数模块 `core/diagnostics-report.js`，对检查结果结构校验并按检查项重算评分与统计（不信任传入分数），对诊断详情与日志逐行二次脱敏，将本机用户目录（含 Windows JSON 反斜杠转义路径）替换为 `<用户目录>`；`core/logger.js` 的 `redactText` 补充识别 JSON 键值形式的 `accessToken`/`apiKey`/`password` 等敏感字段，日志与报告均不会残留原文。
+- 主进程与网页预览：新增 `diagnostics:copyReport` / `diagnostics:exportReport` IPC 与 `preload` 桥接，支持日志范围白名单回退、取消保存、2 MB 剪贴板限制与复制/导出审计日志；`renderer/js/api.js` 网页预览 Mock 同步提供一键复制/导出演示报告；`renderer/css/diagnostics.css` 与 `pages.css` 补充报告说明和反馈页样式及窄屏自适应。
+- 测试与文档：新增 `diagnostics-report-test.js`（9 项，覆盖检查结果规整/评分重算、报告结构、筛选与脱敏、JSON 敏感键、用户目录替换、空日志）；`logger-test.js` 20→21 项（JSON 敏感键脱敏）；`main-launch-test.js` 53→57 项（报告复制、筛选导出与审计范围、取消、无结果自动重查）；`ui-smoke.js` 36→38 步（全面检查弹窗复制/导出、反馈页一键复制/导出/External 链接/日志与检查入口）；README、根目录同步副本与 `运行说明.txt` 升到 1.5.26，`StartPro-Web.html` 重建。
+
 ## v1.5.25 修复
 
 - 日志查看器按文件切换：更多 → 百宝箱 → 启动器日志工具栏新增日志文件下拉框，可在「全部日志（含轮转历史）」、当前 `launcher.log` 与最多两份历史轮转文件（`launcher.1.log`、`launcher.2.log`，带当前/历史标记与文件大小）之间切换；读取、级别筛选、关键词搜索、统计与空结果提示都只针对所选文件，切换后保持当前筛选条件，刷新后若原文件已被轮转清理会自动回到全部日志。
@@ -229,17 +241,18 @@ npm run dist          # 当前系统出安装包；--win / --mac / --linux 可�
 node scripts/selftest.js          # 核心：真实下载 + 参数构建 + 启动链路
 node scripts/ui-smoke.js          # 界面：无头 Chromium 逐页点击，捕获 JS 异常
 node scripts/diagnostics-test.js   # 全面检查：完整版本应通过，缺库版本应报失败
+node scripts/diagnostics-report-test.js # 诊断与反馈报告：结果规整与评分重算、合并报告结构、日志筛选与二次脱敏、用户目录替换（9 项）
 node scripts/updater-test.js       # 更新检查：重试、备用源、坏清单处理、更新包 .tmp 校验复用/损坏重下与清单 size 写错自动重探（19 项）
 node scripts/net-test.js           # 下载看门狗、分段回退、断点续传与独立取消信号（41 项）：断流/卡死中断、备用源切换、校验、超时参数透传、分块失败/卡死快速回退、单连接与分段前缀续传、跨进程分段恢复与块哈希校验、identity 编码、完整 .tmp 复用、单连接/分段/fetchJson 独立取消、同目标合并下载按调用方取消与清理等待、全局取消立即移除控制器与旧作用域隔离回归
 node scripts/launch-test.js        # 启动链路：重复依赖库去重、旧版 natives 分类器检查与安装/修复/启动共用标记及自动解压/修复/缓存、Java 16/17/21 兼容、auth_session 与直连参数、参数行引号解析、UTF-8 拆块与日志行拼接
 node scripts/repair-test.js        # 版本修复：缺失/0 字节/截断客户端 jar 自动补全、继承版本回溯底座 jar、独立有效子 jar 复用、损坏子 jar 不遮蔽底座、自建版本不按体积阈值误判、ZIP 中央目录结构与全量本地文件头校验、natives 共享标记与本地库补回（31 项）
 node scripts/launch-session-test.js # 启动并发门闩与取消令牌：并发启动拒绝、取消幂等、已取消旧流程可安全接管、旧取消不污染新启动、运行进程归属（24 项）
-node scripts/main-launch-test.js    # 真实 main.js 启动 IPC 集成：并发拒绝、准备阶段取消、自动 Java 取消与立即接管、微软续期取消失效、任务全局取消后立即新开任务、运行状态清理、全局/版本窗口模式、设置返回运行时字段、联机发现开关与端口、账号 IPC 不返回令牌、启动器日志与主窗口位置/尺寸持久化（53 项，含日志查看按文件读取/非法回退/单文件导出与审计、多显示器恢复与离屏回退）
+node scripts/main-launch-test.js    # 真实 main.js 启动 IPC 集成：并发拒绝、准备阶段取消、自动 Java 取消与立即接管、微软续期取消失效、任务全局取消后立即新开任务、运行状态清理、全局/版本窗口模式、设置返回运行时字段、联机发现开关与端口、账号 IPC 不返回令牌、启动器日志、诊断报告与主窗口位置/尺寸持久化（57 项，含日志查看按文件读取/非法回退/单文件导出与审计、诊断报告复制/导出/取消/自动重查、多显示器恢复与离屏回退）
 node scripts/lan-test.js           # 局域网发现：默认/自定义监听端口、非法端口回退、MOTD 解析与颜色清洗、自定义端口实际 UDP 监听收包（10 项）
-node scripts/logger-test.js         # 启动器日志：info/debug 过滤、1 MB 轮转保留 3 份、令牌/API Key/密码/Bearer 脱敏、换行压平、不可写目录不抛出、按白名单文件名单独读取轮转文件（20 项）
+node scripts/logger-test.js         # 启动器日志：info/debug 过滤、1 MB 轮转保留 3 份、令牌/API Key/密码/Bearer/JSON 敏感键脱敏、换行压平、不可写目录不抛出、按白名单文件名单独读取轮转文件（21 项）
 node scripts/log-viewer-test.js     # 启动器日志查看辅助：级别识别、问题/仅错误筛选、关键词搜索、统计、日志文件选择与范围、导出头部与二次脱敏（17 项）
 node scripts/window-state-test.js   # 主窗口位置/尺寸持久化：880×560 最小限制、多显示器恢复与夹紧、离屏回退、move/resize 防抖、最大化/全屏/最小化忽略、关闭立即冲刷与释放（19 项）
-NODE_PATH=/tmp/tools/node_modules node scripts/verify-release.js ../StartPro-Launcher-1.5.25  # 发行包完整性：asar 核心文件、生产依赖（adm-zip）与干净环境模块加载校验
+NODE_PATH=/tmp/tools/node_modules node scripts/verify-release.js ../StartPro-Launcher-1.5.26  # 发行包完整性：asar 核心文件、生产依赖（adm-zip）与干净环境模块加载校验
 NODE_PATH=/tmp/tools/node_modules node scripts/content-test.js  # 内容管理：带版本号/点号的资源包与光影包文件夹启停删除、Mod 元数据与重复检测、重名与路径校验（23 项）
 node scripts/modrinth-test.js      # Modrinth 安装：资源包/数据包忽略 Mod 加载器筛选、Mod 仍严格按加载器校验（3 项）
 node scripts/curseforge-test.js    # CurseForge 安装：搜索索引与显式/自动文件选择的游戏版本、加载器严格校验，无兼容文件不下载（8 项）

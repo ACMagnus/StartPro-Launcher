@@ -2111,3 +2111,12 @@
   .ll-search { flex-basis: 100%; order: 3; }
   .ll-view { height: 280px; }
 }
+
+/* 更多 · 问题反馈 */
+.fb-intro { font-size: 12px; line-height: 1.8; color: var(--text-2); margin-bottom: 12px; }
+.fb-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.fb-actions .btn svg { width: 14px; height: 14px; }
+.fb-note { margin-top: 10px; padding: 9px 11px; border: 1px solid #d9e7f6; border-radius: 7px; background: #f5f9ff; color: var(--text-3); font-size: 11px; line-height: 1.7; word-break: break-word; }
+@media (max-width: 720px) {
+  .fb-actions .btn { flex: 1 1 150px; justify-content: center; }
+}

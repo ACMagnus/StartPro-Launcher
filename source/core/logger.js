@@ -22,8 +22,13 @@ function isSecretKey(key) {
 function redactText(value) {
   let text = value == null ? '' : String(value);
   text = text.replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi, '$1***');
+  // 日志/异常中可能直接夹带未解析的 JSON 对象（如 {"apiKey":"..."}）：键名带引号时同样脱敏
   text = text.replace(
-    /((?:access[_-]?token|refresh[_-]?token|msRefreshToken|api[_-]?key|authorization|password|passwd|secret|token)\s*[:=]\s*["']?)[^\s"',;}]+/gi,
+    /("(?:access[_-]?token|refresh[_-]?token|msRefreshToken|client[_-]?secret|api[_-]?key|authorization|password|passwd|secret|token|cookie|credential)"\s*:\s*")(?:[^"\\]|\\.)*(")/gi,
+    '$1***$2'
+  );
+  text = text.replace(
+    /((?:access[_-]?token|refresh[_-]?token|msRefreshToken|client[_-]?secret|api[_-]?key|authorization|password|passwd|secret|token|cookie|credential)\s*[:=]\s*["']?)[^\s"',;}]+/gi,
     '$1***'
   );
   return text;

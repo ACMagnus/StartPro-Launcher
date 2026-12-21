@@ -36,6 +36,7 @@ function getAdmZip() {
 const { Config, MIRROR_HOSTS } = require('./core/config');
 const { createLogger, normalizeLogLevel, redactText } = require('./core/logger');
 const { normalizeFilter, filterLogLines, summarizeLines, normalizeLogFile, describeLogFile, buildLogReport } = require('./core/log-viewer');
+const { normalizeDiagnosticsResult, buildDiagnosticsReport } = require('./core/diagnostics-report');
 const { attachWindowState, restoreLauncherBounds } = require('./core/window-state');
 const { LaunchGate } = require('./core/launch-session');
 const net = require('./core/net');
@@ -630,7 +631,7 @@ function registerIpc() {
   handle('cleaner:scan', () => cleanerMod.scan(config.get('gameDir')));
   handle('cleaner:clean', (e, keys) => cleanerMod.clean(config.get('gameDir'), keys));
 
-  handle('diagnostics:run', async (e, logs) => {
+  const runFullDiagnostics = async (logs) => {
     const gameDir = config.get('gameDir');
     const versionId = config.get('version');
     const eff = effectiveLaunch(versionId);
@@ -647,8 +648,92 @@ function registerIpc() {
       selectedAccount: config.get('account') || '',
       logs: Array.isArray(logs) ? logs : [],
       runtime: { electron: process.versions.electron, platform: process.platform, arch: process.arch },
-      appVersion: app.getVersion(),
+      appVersion: app.getVersion ? app.getVersion() : APP_VERSION,
     });
+  };
+
+  /** 诊断与日志合并报告：优先使用界面当前的检查结果，没有结果时重新执行全面检查 */
+  const buildDiagnosticsReportPayload = async (opts = {}) => {
+    const o = opts && typeof opts === 'object' ? opts : {};
+    let result = normalizeDiagnosticsResult(o.result);
+    if (!result) {
+      result = normalizeDiagnosticsResult(await runFullDiagnostics(o.logs));
+      if (!result) throw new Error('全面检查没有返回有效结果，无法生成报告');
+    }
+    const level = normalizeFilter(o.level);
+    const query = typeof o.query === 'string' ? o.query.slice(0, 200) : '';
+    const files = launcherLog ? launcherLog.listFiles() : [];
+    const selectedFile = normalizeLogFile(o.file, files);
+    const logs = launcherLog
+      ? (selectedFile === 'all' ? launcherLog.readRecent(5000, true) : launcherLog.readFile(selectedFile, 5000))
+      : [];
+    const includedLines = filterLogLines(logs, { level, query }).length;
+    const text = buildDiagnosticsReport({
+      result,
+      logs,
+      file: selectedFile,
+      level,
+      query,
+      appVersion: app.getVersion ? app.getVersion() : APP_VERSION,
+      platform: `${process.platform} ${process.arch} · Electron ${process.versions.electron || ''}`.trim(),
+      generatedAt: new Date().toISOString(),
+      logLevel: launcherLog ? launcherLog.level : normalizeLogLevel(config.get('logLevel')),
+      homeDir: os.homedir ? os.homedir() : '',
+    });
+    return { text, result, level, query, logs, selectedFile, includedLines };
+  };
+
+  handle('diagnostics:run', async (e, logs) => runFullDiagnostics(logs));
+  handle('diagnostics:copyReport', async (e, opts = {}) => {
+    const payload = await buildDiagnosticsReportPayload(opts);
+    const bytes = Buffer.byteLength(payload.text, 'utf8');
+    if (bytes > 2 * 1024 * 1024) throw new Error('诊断报告过大，请改用导出');
+    clipboard.writeText(payload.text);
+    logInfo('diagnostics', '复制诊断与日志报告', {
+      score: payload.result.score,
+      lines: payload.includedLines,
+      scope: payload.selectedFile,
+      version: payload.result.version,
+    });
+    return {
+      ok: true,
+      chars: payload.text.length,
+      bytes,
+      lines: payload.includedLines,
+      score: payload.result.score,
+      selectedFile: payload.selectedFile,
+      scopeLabel: describeLogFile(payload.selectedFile),
+    };
+  });
+  handle('diagnostics:exportReport', async (e, opts = {}) => {
+    const payload = await buildDiagnosticsReportPayload(opts);
+    const now = new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}`;
+    const r = await dialog.showSaveDialog(win, {
+      title: '导出诊断与日志报告',
+      defaultPath: `StartPro-诊断报告-${stamp}.txt`,
+      filters: [{ name: '文本报告', extensions: ['txt', 'log'] }],
+    });
+    if (r.canceled || !r.filePath) return { ok: false, canceled: true };
+    await fsp.writeFile(r.filePath, payload.text, 'utf8');
+    logInfo('diagnostics', '导出诊断与日志报告', {
+      file: r.filePath,
+      score: payload.result.score,
+      lines: payload.includedLines,
+      scope: payload.selectedFile,
+      version: payload.result.version,
+    });
+    return {
+      ok: true,
+      path: r.filePath,
+      chars: payload.text.length,
+      bytes: Buffer.byteLength(payload.text, 'utf8'),
+      lines: payload.includedLines,
+      score: payload.result.score,
+      selectedFile: payload.selectedFile,
+      scopeLabel: describeLogFile(payload.selectedFile),
+    };
   });
 
   // —— 版本 ——
@@ -895,7 +980,7 @@ function registerIpc() {
     if (!acc || acc.type !== 'msa' || !acc.accessToken) return { ok: false };
     try {
       const res = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.25' },
+        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.26' },
         signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) return { ok: false };

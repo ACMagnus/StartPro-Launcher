@@ -48,8 +48,10 @@
   background: #f4faff; color: #2b6ca8; font: 11px/1 "Microsoft YaHei",sans-serif; cursor: pointer; margin-top: 2px;
 }
 .dg-fix:hover { background: #e8f4ff; border-color: #a9cdf0; }
-.dg-footer { display: flex; align-items: center; gap: 8px; }
+.dg-report-note { font-size: 10.5px; color: #8397ab; line-height: 1.65; padding: 1px 2px; }
+.dg-footer { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .dg-footer .dg-time { font-size: 10px; color: #9aabbd; margin-right: auto; }
+.dg-footer .btn { white-space: nowrap; }
 .dg-loading { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 260px; gap: 13px; color: #7089a0; font-size: 12px; }
 .dg-spinner { width: 30px; height: 30px; border-radius: 50%; border: 3px solid #e1effb; border-top-color: #4c9be8; animation: dgspin .8s linear infinite; }
 .dg-steps { font-size: 10.5px; color: #9aabbd; }

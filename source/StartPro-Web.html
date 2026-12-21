@@ -3101,6 +3101,15 @@ body[data-page="version"] .view { padding: 0; display: flex; }
   .ll-view { height: 280px; }
 }
 
+/* 更多 · 问题反馈 */
+.fb-intro { font-size: 12px; line-height: 1.8; color: var(--text-2); margin-bottom: 12px; }
+.fb-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.fb-actions .btn svg { width: 14px; height: 14px; }
+.fb-note { margin-top: 10px; padding: 9px 11px; border: 1px solid #d9e7f6; border-radius: 7px; background: #f5f9ff; color: var(--text-3); font-size: 11px; line-height: 1.7; word-break: break-word; }
+@media (max-width: 720px) {
+  .fb-actions .btn { flex: 1 1 150px; justify-content: center; }
+}
+
 /* ---------------- SPL 小助手 ---------------- */
 .ai-fab {
   position: fixed; right: 18px; bottom: 96px; z-index: 46;
@@ -3238,8 +3247,10 @@ body[data-page="version"] .view { padding: 0; display: flex; }
   background: #f4faff; color: #2b6ca8; font: 11px/1 "Microsoft YaHei",sans-serif; cursor: pointer; margin-top: 2px;
 }
 .dg-fix:hover { background: #e8f4ff; border-color: #a9cdf0; }
-.dg-footer { display: flex; align-items: center; gap: 8px; }
+.dg-report-note { font-size: 10.5px; color: #8397ab; line-height: 1.65; padding: 1px 2px; }
+.dg-footer { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .dg-footer .dg-time { font-size: 10px; color: #9aabbd; margin-right: auto; }
+.dg-footer .btn { white-space: nowrap; }
 .dg-loading { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 260px; gap: 13px; color: #7089a0; font-size: 12px; }
 .dg-spinner { width: 30px; height: 30px; border-radius: 50%; border: 3px solid #e1effb; border-top-color: #4c9be8; animation: dgspin .8s linear infinite; }
 .dg-steps { font-size: 10.5px; color: #9aabbd; }
@@ -3262,7 +3273,7 @@ body:has(.launch-power) .web-note{display:none}
       <div class="brand">
         <span class="brand-mark">SPL</span>
         <span class="brand-logo">StartPro</span>
-        <span class="brand-ver" id="brandVer">1.5.25</span><span class="web-tag">WEB</span>
+        <span class="brand-ver" id="brandVer">1.5.26</span><span class="web-tag">WEB</span>
       </div>
       <div class="vdtb" id="vdBar" hidden>
         <button class="vd-back" id="vdBack" title="返回">
@@ -3548,7 +3559,7 @@ window.Icons = (() => {
   }
 
   const MOCK_LAUNCHER_LOGS = [
-    '2026-12-21T07:30:00.000Z [INFO] [app] 启动器已启动 | {"version":"1.5.25","platform":"linux","logLevel":"info"}',
+    '2026-12-21T07:30:00.000Z [INFO] [app] 启动器已启动 | {"version":"1.5.26","platform":"linux","logLevel":"info"}',
     '2026-12-21T07:30:00.120Z [INFO] [window] 创建主窗口 | {"width":1024,"height":640}',
     '2026-12-21T07:30:01.200Z [INFO] [settings] 保存设置 | {"keys":["logLevel"],"logLevel":"debug"}',
     '2026-12-21T07:30:01.250Z [INFO] [settings] 日志级别已切换 | {"level":"debug","file":"浏览器预览不写入本地日志"}',
@@ -3558,7 +3569,7 @@ window.Icons = (() => {
     '2026-12-21T07:30:15.000Z [INFO] [settings] 保存设置 | {"keys":["aiApiKey"],"aiApiKey":"***"}',
   ];
   const MOCK_LAUNCHER_HISTORY = [
-    '2026-12-21T07:20:00.000Z [INFO] [app] 历史轮转日志：启动器上次运行记录 | {"version":"1.5.25","note":"rotated"}',
+    '2026-12-21T07:20:00.000Z [INFO] [app] 历史轮转日志：启动器上次运行记录 | {"version":"1.5.26","note":"rotated"}',
     '2026-12-21T07:20:02.000Z [INFO] [update] 更新检查完成 | {"hasUpdate":false}',
   ];
   const mockLogSummary = (lines) => {
@@ -3580,6 +3591,64 @@ window.Icons = (() => {
     if (file === 'launcher.log') return MOCK_LAUNCHER_LOGS;
     if (file === 'launcher.1.log') return MOCK_LAUNCHER_HISTORY;
     return MOCK_LAUNCHER_HISTORY.concat(MOCK_LAUNCHER_LOGS);
+  };
+  const buildMockDiagnostics = (logs) => {
+    const checks = [];
+    const add = (group, id, title, status, detail, fix = null) => checks.push({ group, id, title, status, detail, fix });
+    add('runtime', 'runtime', '运行环境', 'pass', 'StartPro 网页版 · 浏览器预览 · 不占用 GPU');
+    add('files', 'gameDir', '游戏目录', 'warn', `网页版无法直接读写本地目录：${settings.gameDir}`, { label: '去设置', act: 'settings', tab: 'game' });
+    add('version', 'count', '已安装版本', 'pass', `演示版本 ${VERSIONS.length} 个。`);
+    add('version', 'selected', '当前版本', 'pass', `当前选中「${settings.version}」。`);
+    add('java', 'detect', 'Java 运行环境', 'pass', '网页预览使用模拟 Java 21；桌面版会做真实检测。');
+    add('settings', 'memory', '内存分配', 'pass', `当前分配 ${settings.maxMemory} MB。`);
+    add('account', 'count', '账号', 'pass', accounts.length ? `当前 ${accounts.length} 个演示账号。` : '还没有账号。');
+    add('network', 'manifest', '网络连通性', 'info', '网页预览不请求 Mojang，真实下载请用桌面版。');
+    const text = (Array.isArray(logs) ? logs : []).slice(-200).join('\n');
+    const bad = /OutOfMemoryError|UnsupportedClassVersionError|NoClassDefFoundError/i.test(text);
+    add('log', 'errors', '最近日志', bad ? 'warn' : 'pass', bad ? '演示日志里有异常关键词。' : '演示日志未发现明显异常。');
+    add('app', 'assistant', 'SPL 小助手', 'pass', '本地离线知识库可用，不联网、不占 GPU。');
+    const counts = { pass: 0, warn: 0, fail: 0, info: 0 };
+    for (const c of checks) counts[c.status] = (counts[c.status] || 0) + 1;
+    return { ok: !counts.fail, score: Math.max(0, Math.min(100, 100 - counts.fail * 20 - counts.warn * 8)), counts, checks, generatedAt: new Date().toISOString(), version: settings.version };
+  };
+  const buildMockDiagnosticsReport = (opts = {}) => {
+    const o = opts && typeof opts === 'object' ? opts : {};
+    const result = o.result && Array.isArray(o.result.checks) && o.result.checks.length ? o.result : buildMockDiagnostics(o.logs || []);
+    const level = o.level === 'issues' || o.level === 'errors' ? o.level : 'all';
+    const query = String(o.query || '').trim().toLowerCase();
+    const requested = String(o.file || 'all');
+    const selectedFile = requested === 'launcher.log' || requested === 'launcher.1.log' ? requested : 'all';
+    const lines = mockLogSource(selectedFile).filter((line) => {
+      if (level !== 'all') {
+        const cls = /\[ERROR\]/i.test(line) || /(?:^|\s)ERROR:\s/.test(line) ? 'error' : /\[WARN(?:ING)?\]/i.test(line) || /(?:^|\s)WARN(?:ING)?:\s/.test(line) ? 'warn' : 'info';
+        if (level === 'issues' && cls !== 'error' && cls !== 'warn') return false;
+        if (level === 'errors' && cls !== 'error') return false;
+      }
+      return !query || line.toLowerCase().includes(query);
+    });
+    const counts = result.counts || { pass: 0, warn: 0, fail: 0, info: 0 };
+    const statusLabel = { pass: '通过', warn: '警告', fail: '失败', info: '提示' };
+    const conclusion = counts.fail ? `发现 ${counts.fail} 个必须处理的问题` : counts.warn ? `发现 ${counts.warn} 个建议优化项` : '全部通过，可以放心启动';
+    const text = [
+      'StartPro Launcher 诊断与日志报告',
+      '启动器版本: 1.5.26',
+      '运行平台: 浏览器预览 · 网页版',
+      `生成时间: ${new Date().toLocaleString('zh-CN', { hour12: false })}`,
+      `诊断时间: ${new Date(result.generatedAt || Date.now()).toLocaleString('zh-CN', { hour12: false })}`,
+      `游戏版本: ${result.version || '（未选择）'}`,
+      `综合评分: ${result.score} / 100（通过 ${counts.pass || 0} · 警告 ${counts.warn || 0} · 失败 ${counts.fail || 0} · 提示 ${counts.info || 0}）`,
+      `检查结论: ${conclusion}`,
+      `日志范围: ${selectedFile === 'all' ? '全部日志（含轮转历史）' : '单文件 ' + selectedFile}`,
+      `附带日志行数: ${lines.length}`,
+      '说明: 浏览器预览只生成演示报告，不会写入本地文件或读取真实日志。',
+      '',
+      '---- 全面检查结果 ----',
+      ...result.checks.map((c) => `[${statusLabel[c.status] || '提示'}] ${c.title}\n  详情: ${c.detail}`),
+      '',
+      '---- 启动器日志（已脱敏） ----',
+      ...lines,
+    ].join('\n');
+    return { text, result, lines: lines.length, selectedFile, query: String(o.query || '').trim() };
   };
 
   window.API = {
@@ -3714,24 +3783,15 @@ window.Icons = (() => {
       })
     },
     diagnostics: {
-      run: async (logs) => {
-        const checks = [];
-        const add = (group, id, title, status, detail, fix = null) => checks.push({ group, id, title, status, detail, fix });
-        add('runtime', 'runtime', '运行环境', 'pass', 'StartPro 网页版 · 浏览器预览 · 不占用 GPU');
-        add('files', 'gameDir', '游戏目录', 'warn', `网页版无法直接读写本地目录：${settings.gameDir}`, { label: '去设置', act: 'settings', tab: 'game' });
-        add('version', 'count', '已安装版本', 'pass', `演示版本 ${VERSIONS.length} 个。`);
-        add('version', 'selected', '当前版本', 'pass', `当前选中「${settings.version}」。`);
-        add('java', 'detect', 'Java 运行环境', 'pass', '网页预览使用模拟 Java 21；桌面版会做真实检测。');
-        add('settings', 'memory', '内存分配', 'pass', `当前分配 ${settings.maxMemory} MB。`);
-        add('account', 'count', '账号', 'pass', accounts.length ? `当前 ${accounts.length} 个演示账号。` : '还没有账号。');
-        add('network', 'manifest', '网络连通性', 'info', '网页预览不请求 Mojang，真实下载请用桌面版。');
-        const lines = (Array.isArray(logs) ? logs : []).slice(-200).join('\n');
-        const bad = /OutOfMemoryError|UnsupportedClassVersionError|NoClassDefFoundError/i.test(lines);
-        add('log', 'errors', '最近日志', bad ? 'warn' : 'pass', bad ? '演示日志里有异常关键词。' : '演示日志未发现明显异常。');
-        add('app', 'assistant', 'SPL 小助手', 'pass', '本地离线知识库可用，不联网、不占 GPU。');
-        const counts = { pass: 0, warn: 0, fail: 0, info: 0 };
-        for (const c of checks) counts[c.status] = (counts[c.status] || 0) + 1;
-        return { ok: !counts.fail, score: Math.max(0, Math.min(100, 100 - counts.fail * 20 - counts.warn * 8)), counts, checks, generatedAt: new Date().toISOString(), version: settings.version };
+      run: async (logs) => buildMockDiagnostics(logs),
+      copyReport: async (opts = {}) => {
+        const r = buildMockDiagnosticsReport(opts);
+        try { if (navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(r.text); } catch (e) {}
+        return { ok: true, chars: r.text.length, bytes: r.text.length, lines: r.lines, score: r.result.score, selectedFile: r.selectedFile };
+      },
+      exportReport: async (opts = {}) => {
+        const r = buildMockDiagnosticsReport(opts);
+        return { ok: true, path: '浏览器预览不会写入本地文件', chars: r.text.length, bytes: r.text.length, lines: r.lines, score: r.result.score, selectedFile: r.selectedFile };
       }
     },
     versions: {
@@ -9765,6 +9825,7 @@ window.Icons = (() => {
 
       const side = [
         ['help', '帮助', 'help'],
+        ['feedback', '反馈', 'alert'],
         ['saves', '存档管理', 'save'],
         ['shots', '截图管理', 'image'],
         ['servers', '服务器列表', 'globe'],
@@ -9823,6 +9884,31 @@ window.Icons = (() => {
             <div class="help-row" data-guide="minecraft">
               <span class="help-ico grass">${Icons.box}</span>
               <div class="help-main"><div class="help-title">版本与安装</div><div class="help-desc">查看已安装版本、安装新版本与导入整合包</div></div>
+              <span class="help-go">${Icons.chevron}</span>
+            </div>
+          </div>`;
+      } else if (tab === 'feedback') {
+        body = `
+          <div class="card more-card">
+            <div class="card-title">问题反馈 <span class="sub" style="margin-left:7px">自动附带脱敏诊断与日志</span></div>
+            <div class="fb-intro">遇到启动失败、界面异常或有改进建议？复制或导出反馈信息后，到 GitHub Issues 描述问题并粘贴/附上报告，能更快定位原因。</div>
+            <div class="fb-actions">
+              <button class="btn primary" data-fb-act="copy">${Icons.copy}复制反馈信息</button>
+              <button class="btn" data-fb-act="export">${Icons.doc}导出反馈报告…</button>
+              <button class="btn" data-fb-act="issues">${Icons.link}打开 GitHub Issues</button>
+            </div>
+            <div class="fb-note" id="fbNote">报告会自动运行全面检查并附带最多 5000 行启动器日志（含轮转历史），令牌、API Key、密码、Cookie 与本机用户目录会自动脱敏；提交前请再确认不含其他敏感信息。</div>
+          </div>
+          <div class="card more-card mt-10">
+            <div class="card-title">先自查</div>
+            <div class="help-row" style="cursor:pointer" data-fb-act="diagnose">
+              <span class="help-ico stone">${Icons.shield}</span>
+              <div class="help-main"><div class="help-title">运行全面检查</div><div class="help-desc">检查 Java、版本文件、网络、内存与账号，并在结果页直接复制或导出反馈报告</div></div>
+              <span class="help-go">${Icons.chevron}</span>
+            </div>
+            <div class="help-row" style="cursor:pointer" data-fb-act="launcherLog">
+              <span class="help-ico faq">${Icons.log}</span>
+              <div class="help-main"><div class="help-title">查看启动器日志</div><div class="help-desc">查看最近日志、按文件筛选并复制具体报错</div></div>
               <span class="help-go">${Icons.chevron}</span>
             </div>
           </div>`;
@@ -9975,6 +10061,10 @@ window.Icons = (() => {
           else if (act === 'goShots') { pd.moreTab = 'shots'; PCL.render(); }
           else if (act === 'goServers') { pd.moreTab = 'servers'; PCL.render(); }
         })
+      );
+
+      PCL.$$('[data-fb-act]', root).forEach((el) =>
+        el.addEventListener('click', () => handleFeedbackAction(el.dataset.fbAct, el))
       );
 
       const tab = pd.moreTab || 'help';
@@ -11063,6 +11153,61 @@ window.Icons = (() => {
     });
   }
 
+  async function handleFeedbackAction(act, btn) {
+    if (act === 'issues') {
+      API.openExternal('https://github.com/ACMagnus/StartPro-Launcher/issues');
+      return;
+    }
+    if (act === 'diagnose') {
+      PCL.diagnostics.open();
+      return;
+    }
+    if (act === 'launcherLog') {
+      showLauncherLog();
+      return;
+    }
+    if (act !== 'copy' && act !== 'export') return;
+    const method = act === 'copy' ? 'copyReport' : 'exportReport';
+    if (!API.diagnostics || typeof API.diagnostics[method] !== 'function') {
+      PCL.toast('当前版本不支持生成反馈报告', 'error', 3600);
+      return;
+    }
+    const note = document.querySelector('#fbNote');
+    const prevNote = note ? note.textContent : '';
+    const buttons = [...document.querySelectorAll('[data-fb-act="copy"],[data-fb-act="export"]')];
+    const original = btn ? btn.textContent : '';
+    buttons.forEach((b) => { b.disabled = true; });
+    if (btn) btn.textContent = act === 'copy' ? '正在检查并复制…' : '正在检查并导出…';
+    if (note) note.textContent = '正在运行全面检查并整理诊断与脱敏日志，请稍候…';
+    try {
+      // 不传 result：由主进程重新运行全面检查，保证反馈报告反映当前真实环境
+      const opts = { file: 'all', level: 'all', query: '', logs: PCL.state.logs || [] };
+      if (act === 'copy') {
+        const r = await API.diagnostics.copyReport(opts);
+        if (!r || r.ok === false) throw new Error((r && r.error) || '复制失败');
+        const lines = Number.isFinite(Number(r.lines)) ? Number(r.lines) : 0;
+        PCL.toast(`已复制诊断与脱敏日志（${lines} 行），可直接粘贴到 GitHub Issue`, 'success', 4500);
+        if (note && note.isConnected) note.textContent = `已复制诊断与脱敏日志（${lines} 行）。打开 GitHub Issues 描述问题后直接粘贴即可。`;
+      } else {
+        const r = await API.diagnostics.exportReport(opts);
+        if (r && r.canceled) {
+          if (note && note.isConnected) note.textContent = prevNote;
+          return;
+        }
+        if (!r || r.ok === false) throw new Error((r && r.error) || '导出失败');
+        const lines = Number.isFinite(Number(r.lines)) ? Number(r.lines) : 0;
+        PCL.toast(`已导出诊断与脱敏日志（${lines} 行）：${r.path || ''}`, 'success', 4800);
+        if (note && note.isConnected) note.textContent = `已导出反馈报告（${lines} 行）：${r.path || ''}。提交 Issue 时可把该文件直接拖入附件。`;
+      }
+    } catch (e) {
+      PCL.toast(safeErr(e, act === 'copy' ? '复制反馈信息失败' : '导出反馈报告失败'), 'error', 4800);
+      if (note && note.isConnected) note.textContent = prevNote;
+    } finally {
+      buttons.forEach((b) => { b.disabled = false; });
+      if (btn && btn.isConnected) btn.textContent = original;
+    }
+  }
+
   function showLog(state) {
     const text = (state.logs || []).join('\n') || '暂无日志：启动一次游戏后会在这里显示输出。';
     PCL.modal({
@@ -11136,8 +11281,30 @@ window.Icons = (() => {
   const DOT = { pass: '✓', warn: '!', fail: '×', info: 'i' };
   let lastResult = null;
   let closeModal = null;
+  let runSeq = 0;
+  let reportBusy = false;
 
   function esc(s) { return PCL.esc(s); }
+
+  function errText(e, fallback) {
+    let msg = (e && e.message) || '';
+    const i = msg.lastIndexOf('Error: ');
+    if (i >= 0) msg = msg.slice(i + 7);
+    msg = msg.trim();
+    return msg || fallback || '操作失败';
+  }
+
+  function syncReportButtons(wrap) {
+    if (!wrap || !wrap.querySelector) return;
+    const copyBtn = wrap.querySelector('#dgCopy');
+    const exportBtn = wrap.querySelector('#dgExport');
+    const disabled = reportBusy || !lastResult;
+    for (const btn of [copyBtn, exportBtn]) {
+      if (!btn) continue;
+      btn.disabled = disabled;
+      btn.title = reportBusy ? '正在生成报告…' : (lastResult ? '自动附带已脱敏的启动器日志' : '检查完成后可用');
+    }
+  }
 
   function hero(result) {
     const cls = result.counts.fail ? 'fail' : result.counts.warn ? 'warn' : '';
@@ -11185,20 +11352,26 @@ window.Icons = (() => {
       <div class="dg-steps">运行环境 → 游戏目录 → 版本文件 → Java → 网络 → 日志</div>
     </div>`;
     wrap.querySelector('#dgTime').textContent = '检查中';
+    syncReportButtons(wrap);
   }
 
   async function run(wrap) {
+    const seq = ++runSeq;
+    reportBusy = false;
     setLoading(wrap);
     try {
       if (!API.diagnostics || typeof API.diagnostics.run !== 'function') {
         throw new Error('当前版本没有接入检查引擎');
       }
       const result = await API.diagnostics.run(PCL.state.logs || []);
+      if (seq !== runSeq || !wrap || wrap.isConnected === false) return;
       lastResult = result;
       wrap.querySelector('#dgHero').innerHTML = hero(result);
       wrap.querySelector('#dgBody').innerHTML = rows(result);
       wrap.querySelector('#dgTime').textContent = '检查于 ' + new Date(result.generatedAt).toLocaleTimeString('zh-CN', { hour12: false });
     } catch (e) {
+      if (seq !== runSeq || !wrap || wrap.isConnected === false) return;
+      lastResult = null;
       wrap.querySelector('#dgHero').innerHTML = `<div class="dg-hero fail">
         <div class="dg-score">0<small>分</small></div>
         <div class="dg-hero-main"><div class="dg-hero-title">检查没有完成</div>
@@ -11210,6 +11383,45 @@ window.Icons = (() => {
         <div class="dg-detail">${esc(e.message || e)}</div></div>
       </div>`;
       wrap.querySelector('#dgTime').textContent = '检查失败';
+    } finally {
+      if (seq === runSeq && wrap && wrap.isConnected !== false) syncReportButtons(wrap);
+    }
+  }
+
+  async function reportAction(kind, wrap) {
+    if (!lastResult || reportBusy) return;
+    const method = kind === 'copy' ? 'copyReport' : 'exportReport';
+    if (!API.diagnostics || typeof API.diagnostics[method] !== 'function') {
+      PCL.toast('当前版本不支持生成诊断报告', 'error', 3600);
+      return;
+    }
+    reportBusy = true;
+    syncReportButtons(wrap);
+    try {
+      const opts = {
+        result: lastResult,
+        file: 'all',
+        level: 'all',
+        query: '',
+        logs: PCL.state.logs || [],
+      };
+      if (kind === 'copy') {
+        const r = await API.diagnostics.copyReport(opts);
+        if (!r || r.ok === false) throw new Error((r && r.error) || '复制失败');
+        const lines = Number.isFinite(Number(r.lines)) ? Number(r.lines) : 0;
+        PCL.toast(`已复制诊断与脱敏日志（${lines} 行）到剪贴板，可直接粘贴到反馈 Issue`, 'success', 4500);
+      } else {
+        const r = await API.diagnostics.exportReport(opts);
+        if (r && r.canceled) return;
+        if (!r || r.ok === false) throw new Error((r && r.error) || '导出失败');
+        const lines = Number.isFinite(Number(r.lines)) ? Number(r.lines) : 0;
+        PCL.toast(`已导出诊断与脱敏日志（${lines} 行）：${r.path || ''}`, 'success', 4800);
+      }
+    } catch (e) {
+      PCL.toast(errText(e, kind === 'copy' ? '复制诊断报告失败' : '导出诊断报告失败'), 'error', 4800);
+    } finally {
+      reportBusy = false;
+      syncReportButtons(wrap);
     }
   }
 
@@ -11260,8 +11472,11 @@ window.Icons = (() => {
       body: `<div class="dg-shell">
         <div id="dgHero"></div>
         <div class="dg-body" id="dgBody"></div>
+        <div class="dg-report-note">反馈问题时可直接复制或导出本页结果：会自动附带最近 5000 行脱敏启动器日志（含轮转历史），令牌、API Key、密码等不会出现在报告中。</div>
         <div class="dg-footer">
           <span class="dg-time" id="dgTime">准备中</span>
+          <button class="btn" id="dgCopy" disabled>复制反馈信息</button>
+          <button class="btn" id="dgExport" disabled>导出报告…</button>
           <button class="btn" data-dg-recheck>重新检查</button>
           <button class="btn primary" data-close>关闭</button>
         </div>
@@ -11270,8 +11485,12 @@ window.Icons = (() => {
         wrapRef = wrap;
         closeModal = close;
         wrap.addEventListener('click', (e) => {
+          const copyBtn = e.target.closest('#dgCopy');
+          if (copyBtn) { reportAction('copy', wrap); return; }
+          const exportBtn = e.target.closest('#dgExport');
+          if (exportBtn) { reportAction('export', wrap); return; }
           const re = e.target.closest('[data-dg-recheck]');
-          if (re) { run(wrap); return; }
+          if (re) { if (!reportBusy) run(wrap); return; }
           const btn = e.target.closest('[data-dg-fix]');
           if (!btn || !lastResult) return;
           const check = lastResult.checks.find((c) => c.id === btn.dataset.dgFix);
@@ -11285,7 +11504,6 @@ window.Icons = (() => {
 
   PCL.diagnostics = { open, run: () => run(document.querySelector('.dg-shell') || document) };
 })();
-
 /* ============================================================
    SPL 小助手：本地离线知识库 + 启动器上下文
    不联网、不调用大模型，回答安装/Java/Mod/登录/报错等问题

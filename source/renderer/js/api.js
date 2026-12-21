@@ -192,7 +192,7 @@
   }
 
   const MOCK_LAUNCHER_LOGS = [
-    '2026-12-21T07:30:00.000Z [INFO] [app] 启动器已启动 | {"version":"1.5.25","platform":"linux","logLevel":"info"}',
+    '2026-12-21T07:30:00.000Z [INFO] [app] 启动器已启动 | {"version":"1.5.26","platform":"linux","logLevel":"info"}',
     '2026-12-21T07:30:00.120Z [INFO] [window] 创建主窗口 | {"width":1024,"height":640}',
     '2026-12-21T07:30:01.200Z [INFO] [settings] 保存设置 | {"keys":["logLevel"],"logLevel":"debug"}',
     '2026-12-21T07:30:01.250Z [INFO] [settings] 日志级别已切换 | {"level":"debug","file":"浏览器预览不写入本地日志"}',
@@ -202,7 +202,7 @@
     '2026-12-21T07:30:15.000Z [INFO] [settings] 保存设置 | {"keys":["aiApiKey"],"aiApiKey":"***"}',
   ];
   const MOCK_LAUNCHER_HISTORY = [
-    '2026-12-21T07:20:00.000Z [INFO] [app] 历史轮转日志：启动器上次运行记录 | {"version":"1.5.25","note":"rotated"}',
+    '2026-12-21T07:20:00.000Z [INFO] [app] 历史轮转日志：启动器上次运行记录 | {"version":"1.5.26","note":"rotated"}',
     '2026-12-21T07:20:02.000Z [INFO] [update] 更新检查完成 | {"hasUpdate":false}',
   ];
   const mockLogSummary = (lines) => {
@@ -224,6 +224,64 @@
     if (file === 'launcher.log') return MOCK_LAUNCHER_LOGS;
     if (file === 'launcher.1.log') return MOCK_LAUNCHER_HISTORY;
     return MOCK_LAUNCHER_HISTORY.concat(MOCK_LAUNCHER_LOGS);
+  };
+  const buildMockDiagnostics = (logs) => {
+    const checks = [];
+    const add = (group, id, title, status, detail, fix = null) => checks.push({ group, id, title, status, detail, fix });
+    add('runtime', 'runtime', '运行环境', 'pass', 'StartPro 网页版 · 浏览器预览 · 不占用 GPU');
+    add('files', 'gameDir', '游戏目录', 'warn', `网页版无法直接读写本地目录：${settings.gameDir}`, { label: '去设置', act: 'settings', tab: 'game' });
+    add('version', 'count', '已安装版本', 'pass', `演示版本 ${VERSIONS.length} 个。`);
+    add('version', 'selected', '当前版本', 'pass', `当前选中「${settings.version}」。`);
+    add('java', 'detect', 'Java 运行环境', 'pass', '网页预览使用模拟 Java 21；桌面版会做真实检测。');
+    add('settings', 'memory', '内存分配', 'pass', `当前分配 ${settings.maxMemory} MB。`);
+    add('account', 'count', '账号', 'pass', accounts.length ? `当前 ${accounts.length} 个演示账号。` : '还没有账号。');
+    add('network', 'manifest', '网络连通性', 'info', '网页预览不请求 Mojang，真实下载请用桌面版。');
+    const text = (Array.isArray(logs) ? logs : []).slice(-200).join('\n');
+    const bad = /OutOfMemoryError|UnsupportedClassVersionError|NoClassDefFoundError/i.test(text);
+    add('log', 'errors', '最近日志', bad ? 'warn' : 'pass', bad ? '演示日志里有异常关键词。' : '演示日志未发现明显异常。');
+    add('app', 'assistant', 'SPL 小助手', 'pass', '本地离线知识库可用，不联网、不占 GPU。');
+    const counts = { pass: 0, warn: 0, fail: 0, info: 0 };
+    for (const c of checks) counts[c.status] = (counts[c.status] || 0) + 1;
+    return { ok: !counts.fail, score: Math.max(0, Math.min(100, 100 - counts.fail * 20 - counts.warn * 8)), counts, checks, generatedAt: new Date().toISOString(), version: settings.version };
+  };
+  const buildMockDiagnosticsReport = (opts = {}) => {
+    const o = opts && typeof opts === 'object' ? opts : {};
+    const result = o.result && Array.isArray(o.result.checks) && o.result.checks.length ? o.result : buildMockDiagnostics(o.logs || []);
+    const level = o.level === 'issues' || o.level === 'errors' ? o.level : 'all';
+    const query = String(o.query || '').trim().toLowerCase();
+    const requested = String(o.file || 'all');
+    const selectedFile = requested === 'launcher.log' || requested === 'launcher.1.log' ? requested : 'all';
+    const lines = mockLogSource(selectedFile).filter((line) => {
+      if (level !== 'all') {
+        const cls = /\[ERROR\]/i.test(line) || /(?:^|\s)ERROR:\s/.test(line) ? 'error' : /\[WARN(?:ING)?\]/i.test(line) || /(?:^|\s)WARN(?:ING)?:\s/.test(line) ? 'warn' : 'info';
+        if (level === 'issues' && cls !== 'error' && cls !== 'warn') return false;
+        if (level === 'errors' && cls !== 'error') return false;
+      }
+      return !query || line.toLowerCase().includes(query);
+    });
+    const counts = result.counts || { pass: 0, warn: 0, fail: 0, info: 0 };
+    const statusLabel = { pass: '通过', warn: '警告', fail: '失败', info: '提示' };
+    const conclusion = counts.fail ? `发现 ${counts.fail} 个必须处理的问题` : counts.warn ? `发现 ${counts.warn} 个建议优化项` : '全部通过，可以放心启动';
+    const text = [
+      'StartPro Launcher 诊断与日志报告',
+      '启动器版本: 1.5.26',
+      '运行平台: 浏览器预览 · 网页版',
+      `生成时间: ${new Date().toLocaleString('zh-CN', { hour12: false })}`,
+      `诊断时间: ${new Date(result.generatedAt || Date.now()).toLocaleString('zh-CN', { hour12: false })}`,
+      `游戏版本: ${result.version || '（未选择）'}`,
+      `综合评分: ${result.score} / 100（通过 ${counts.pass || 0} · 警告 ${counts.warn || 0} · 失败 ${counts.fail || 0} · 提示 ${counts.info || 0}）`,
+      `检查结论: ${conclusion}`,
+      `日志范围: ${selectedFile === 'all' ? '全部日志（含轮转历史）' : '单文件 ' + selectedFile}`,
+      `附带日志行数: ${lines.length}`,
+      '说明: 浏览器预览只生成演示报告，不会写入本地文件或读取真实日志。',
+      '',
+      '---- 全面检查结果 ----',
+      ...result.checks.map((c) => `[${statusLabel[c.status] || '提示'}] ${c.title}\n  详情: ${c.detail}`),
+      '',
+      '---- 启动器日志（已脱敏） ----',
+      ...lines,
+    ].join('\n');
+    return { text, result, lines: lines.length, selectedFile, query: String(o.query || '').trim() };
   };
 
   window.API = {
@@ -358,24 +416,15 @@
       })
     },
     diagnostics: {
-      run: async (logs) => {
-        const checks = [];
-        const add = (group, id, title, status, detail, fix = null) => checks.push({ group, id, title, status, detail, fix });
-        add('runtime', 'runtime', '运行环境', 'pass', 'StartPro 网页版 · 浏览器预览 · 不占用 GPU');
-        add('files', 'gameDir', '游戏目录', 'warn', `网页版无法直接读写本地目录：${settings.gameDir}`, { label: '去设置', act: 'settings', tab: 'game' });
-        add('version', 'count', '已安装版本', 'pass', `演示版本 ${VERSIONS.length} 个。`);
-        add('version', 'selected', '当前版本', 'pass', `当前选中「${settings.version}」。`);
-        add('java', 'detect', 'Java 运行环境', 'pass', '网页预览使用模拟 Java 21；桌面版会做真实检测。');
-        add('settings', 'memory', '内存分配', 'pass', `当前分配 ${settings.maxMemory} MB。`);
-        add('account', 'count', '账号', 'pass', accounts.length ? `当前 ${accounts.length} 个演示账号。` : '还没有账号。');
-        add('network', 'manifest', '网络连通性', 'info', '网页预览不请求 Mojang，真实下载请用桌面版。');
-        const lines = (Array.isArray(logs) ? logs : []).slice(-200).join('\n');
-        const bad = /OutOfMemoryError|UnsupportedClassVersionError|NoClassDefFoundError/i.test(lines);
-        add('log', 'errors', '最近日志', bad ? 'warn' : 'pass', bad ? '演示日志里有异常关键词。' : '演示日志未发现明显异常。');
-        add('app', 'assistant', 'SPL 小助手', 'pass', '本地离线知识库可用，不联网、不占 GPU。');
-        const counts = { pass: 0, warn: 0, fail: 0, info: 0 };
-        for (const c of checks) counts[c.status] = (counts[c.status] || 0) + 1;
-        return { ok: !counts.fail, score: Math.max(0, Math.min(100, 100 - counts.fail * 20 - counts.warn * 8)), counts, checks, generatedAt: new Date().toISOString(), version: settings.version };
+      run: async (logs) => buildMockDiagnostics(logs),
+      copyReport: async (opts = {}) => {
+        const r = buildMockDiagnosticsReport(opts);
+        try { if (navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(r.text); } catch (e) {}
+        return { ok: true, chars: r.text.length, bytes: r.text.length, lines: r.lines, score: r.result.score, selectedFile: r.selectedFile };
+      },
+      exportReport: async (opts = {}) => {
+        const r = buildMockDiagnosticsReport(opts);
+        return { ok: true, path: '浏览器预览不会写入本地文件', chars: r.text.length, bytes: r.text.length, lines: r.lines, score: r.result.score, selectedFile: r.selectedFile };
       }
     },
     versions: {

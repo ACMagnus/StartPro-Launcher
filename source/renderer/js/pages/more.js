@@ -47,6 +47,7 @@
 
       const side = [
         ['help', '帮助', 'help'],
+        ['feedback', '反馈', 'alert'],
         ['saves', '存档管理', 'save'],
         ['shots', '截图管理', 'image'],
         ['servers', '服务器列表', 'globe'],
@@ -105,6 +106,31 @@
             <div class="help-row" data-guide="minecraft">
               <span class="help-ico grass">${Icons.box}</span>
               <div class="help-main"><div class="help-title">版本与安装</div><div class="help-desc">查看已安装版本、安装新版本与导入整合包</div></div>
+              <span class="help-go">${Icons.chevron}</span>
+            </div>
+          </div>`;
+      } else if (tab === 'feedback') {
+        body = `
+          <div class="card more-card">
+            <div class="card-title">问题反馈 <span class="sub" style="margin-left:7px">自动附带脱敏诊断与日志</span></div>
+            <div class="fb-intro">遇到启动失败、界面异常或有改进建议？复制或导出反馈信息后，到 GitHub Issues 描述问题并粘贴/附上报告，能更快定位原因。</div>
+            <div class="fb-actions">
+              <button class="btn primary" data-fb-act="copy">${Icons.copy}复制反馈信息</button>
+              <button class="btn" data-fb-act="export">${Icons.doc}导出反馈报告…</button>
+              <button class="btn" data-fb-act="issues">${Icons.link}打开 GitHub Issues</button>
+            </div>
+            <div class="fb-note" id="fbNote">报告会自动运行全面检查并附带最多 5000 行启动器日志（含轮转历史），令牌、API Key、密码、Cookie 与本机用户目录会自动脱敏；提交前请再确认不含其他敏感信息。</div>
+          </div>
+          <div class="card more-card mt-10">
+            <div class="card-title">先自查</div>
+            <div class="help-row" style="cursor:pointer" data-fb-act="diagnose">
+              <span class="help-ico stone">${Icons.shield}</span>
+              <div class="help-main"><div class="help-title">运行全面检查</div><div class="help-desc">检查 Java、版本文件、网络、内存与账号，并在结果页直接复制或导出反馈报告</div></div>
+              <span class="help-go">${Icons.chevron}</span>
+            </div>
+            <div class="help-row" style="cursor:pointer" data-fb-act="launcherLog">
+              <span class="help-ico faq">${Icons.log}</span>
+              <div class="help-main"><div class="help-title">查看启动器日志</div><div class="help-desc">查看最近日志、按文件筛选并复制具体报错</div></div>
               <span class="help-go">${Icons.chevron}</span>
             </div>
           </div>`;
@@ -257,6 +283,10 @@
           else if (act === 'goShots') { pd.moreTab = 'shots'; PCL.render(); }
           else if (act === 'goServers') { pd.moreTab = 'servers'; PCL.render(); }
         })
+      );
+
+      PCL.$$('[data-fb-act]', root).forEach((el) =>
+        el.addEventListener('click', () => handleFeedbackAction(el.dataset.fbAct, el))
       );
 
       const tab = pd.moreTab || 'help';
@@ -1343,6 +1373,61 @@
         load();
       },
     });
+  }
+
+  async function handleFeedbackAction(act, btn) {
+    if (act === 'issues') {
+      API.openExternal('https://github.com/ACMagnus/StartPro-Launcher/issues');
+      return;
+    }
+    if (act === 'diagnose') {
+      PCL.diagnostics.open();
+      return;
+    }
+    if (act === 'launcherLog') {
+      showLauncherLog();
+      return;
+    }
+    if (act !== 'copy' && act !== 'export') return;
+    const method = act === 'copy' ? 'copyReport' : 'exportReport';
+    if (!API.diagnostics || typeof API.diagnostics[method] !== 'function') {
+      PCL.toast('当前版本不支持生成反馈报告', 'error', 3600);
+      return;
+    }
+    const note = document.querySelector('#fbNote');
+    const prevNote = note ? note.textContent : '';
+    const buttons = [...document.querySelectorAll('[data-fb-act="copy"],[data-fb-act="export"]')];
+    const original = btn ? btn.textContent : '';
+    buttons.forEach((b) => { b.disabled = true; });
+    if (btn) btn.textContent = act === 'copy' ? '正在检查并复制…' : '正在检查并导出…';
+    if (note) note.textContent = '正在运行全面检查并整理诊断与脱敏日志，请稍候…';
+    try {
+      // 不传 result：由主进程重新运行全面检查，保证反馈报告反映当前真实环境
+      const opts = { file: 'all', level: 'all', query: '', logs: PCL.state.logs || [] };
+      if (act === 'copy') {
+        const r = await API.diagnostics.copyReport(opts);
+        if (!r || r.ok === false) throw new Error((r && r.error) || '复制失败');
+        const lines = Number.isFinite(Number(r.lines)) ? Number(r.lines) : 0;
+        PCL.toast(`已复制诊断与脱敏日志（${lines} 行），可直接粘贴到 GitHub Issue`, 'success', 4500);
+        if (note && note.isConnected) note.textContent = `已复制诊断与脱敏日志（${lines} 行）。打开 GitHub Issues 描述问题后直接粘贴即可。`;
+      } else {
+        const r = await API.diagnostics.exportReport(opts);
+        if (r && r.canceled) {
+          if (note && note.isConnected) note.textContent = prevNote;
+          return;
+        }
+        if (!r || r.ok === false) throw new Error((r && r.error) || '导出失败');
+        const lines = Number.isFinite(Number(r.lines)) ? Number(r.lines) : 0;
+        PCL.toast(`已导出诊断与脱敏日志（${lines} 行）：${r.path || ''}`, 'success', 4800);
+        if (note && note.isConnected) note.textContent = `已导出反馈报告（${lines} 行）：${r.path || ''}。提交 Issue 时可把该文件直接拖入附件。`;
+      }
+    } catch (e) {
+      PCL.toast(safeErr(e, act === 'copy' ? '复制反馈信息失败' : '导出反馈报告失败'), 'error', 4800);
+      if (note && note.isConnected) note.textContent = prevNote;
+    } finally {
+      buttons.forEach((b) => { b.disabled = false; });
+      if (btn && btn.isConnected) btn.textContent = original;
+    }
   }
 
   function showLog(state) {

@@ -23,7 +23,7 @@ try {
   const dir = path.join(root, 'logs');
   const fixedTime = new Date('2026-12-21T07:30:00.000Z');
   const logger = createLogger({ dir, level: 'info', now: () => fixedTime, maxBytes: 1024 * 1024 });
-  ok('日志目录不存在时自动创建', !fs.existsSync(dir) && logger.info('app', '启动器已启动', { version: '1.5.25' }) === true && fs.existsSync(logger.file));
+  ok('日志目录不存在时自动创建', !fs.existsSync(dir) && logger.info('app', '启动器已启动', { version: '1.5.26' }) === true && fs.existsSync(logger.file));
   ok('默认 info 级别写入 info，debug 被过滤', logger.debug('window', '不应出现') === false && logger.info('settings', '保存设置', { keys: ['mirror'] }) === true);
   const first = fs.readFileSync(logger.file, 'utf8');
   const firstLines = first.trim().split('\n');
@@ -65,6 +65,14 @@ try {
     '脱敏工具可独立处理字符串与循环引用',
     redactText('api_key=abc123&x=1').includes('api_key=***')
       && sanitizeMeta((() => { const x = { token: 'abc' }; x.self = x; return x; })()).self === '[循环引用]'
+  );
+  const jsonSecret = '{"apiKey":"SECRET_JSON_KEY","nested":{"accessToken":"SECRET_JSON_TOKEN"},"refresh_token":"SECRET_JSON_REFRESH","safe":"visible"}';
+  const jsonRedacted = redactText(jsonSecret);
+  ok(
+    'JSON 键值形式的 API Key、访问令牌与刷新令牌同样脱敏，普通字段保持不变',
+    !/SECRET_JSON_KEY|SECRET_JSON_TOKEN|SECRET_JSON_REFRESH/.test(jsonRedacted)
+      && jsonRedacted.includes('"apiKey":"***"') && jsonRedacted.includes('"accessToken":"***"')
+      && jsonRedacted.includes('"refresh_token":"***"') && jsonRedacted.includes('"safe":"visible"')
   );
 
   // 轮转：maxBytes 最小 512，keep=3 表示 launcher.log + .1 + .2

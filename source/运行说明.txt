@@ -7,12 +7,12 @@ StartPro Launcher（SPL）运行说明
 普通用户请下载「完整 Windows 包」，解压后双击 start.bat 即可，内置 Electron，不需要 Node.js、npm 或联网拉依赖。
 
 一、完整 Windows 包（推荐普通用户）
-1. 解压 StartPro-Launcher-1.5.25.zip。
+1. 解压 StartPro-Launcher-1.5.26.zip。
 2. 双击文件夹里的 start.bat（或直接双击 StartPro Launcher.exe）。
 3. 首次成功启动后，桌面会自动生成「StartPro Launcher」快捷方式；以后直接双击桌面图标即可。
 
 二、源码包（开发/自行构建）
-1. 解压 StartPro-Launcher-1.5.25-source.zip。
+1. 解压 StartPro-Launcher-1.5.26-source.zip。
 2. 安装 Node.js LTS：https://nodejs.org/ （一路下一步即可）。
 3. 进入解压后的 StartPro Launcher 文件夹，双击 start.bat。
 4. 第一次会自动执行 npm install 下载 Electron（约 100 MB），之后会自动打开启动器。
@@ -67,9 +67,10 @@ StartPro Launcher（SPL）运行说明
 
 九、启动器日志与窗口尺寸
 - 设置 → 启动器 → 日志级别：一般（info）记录启动、游戏启动/退出、更新与错误；详细（debug）会额外记录启动参数摘要、窗口尺寸保存与渲染层普通输出。
-- 日志写入配置目录下的 logs\launcher.log（Windows 为 %APPDATA%\StartPro Launcher\logs\launcher.log），单文件约 1 MB 自动轮转并保留 3 份；访问令牌、API Key 与密码会自动脱敏。
+- 日志写入配置目录下的 logs\launcher.log（Windows 为 %APPDATA%\StartPro Launcher\logs\launcher.log），单文件约 1 MB 自动轮转并保留 3 份；访问令牌、API Key、密码、Bearer 与 JSON 敏感键会自动脱敏。
 - 设置页点“打开日志目录”可直接定位日志；日志目录不可写时不会影响启动器正常使用。
-- 更多 → 百宝箱 → 启动器日志：在启动器内只读查看最近 1000 行日志，支持在「全部日志（含轮转历史）」、当前 launcher.log 与历史轮转文件之间切换；支持“全部 / 问题 / 仅错误”筛选、关键词搜索、复制当前结果、按当前文件导出脱敏日志文件与打开日志目录；导出文件可直接随反馈发送。
+- 更多 → 百宝箱 → 启动器日志：在启动器内只读查看最近 1000 行日志，支持在「全部日志（含轮转历史）」、当前 launcher.log 与历史轮转文件之间切换；支持“全部 / 问题 / 仅错误”筛选、关键词搜索、复制当前结果、按当前文件导出脱敏日志文件与打开日志目录；导出文件可直接随反馈发送，报告头部会标注日志范围。
+- 更多 → 反馈：点击“复制反馈信息”或“导出反馈报告…”会自动重新运行全面检查并附带最近 5000 行脱敏启动器日志（含轮转历史），本机用户目录会替换为 <用户目录>；也可直接打开 GitHub Issues 并粘贴报告。提交前请再确认报告中不含其他个人敏感信息。
 - 手动调整主窗口大小或位置后会自动记住，下次启动按上次位置与尺寸恢复；支持多显示器与负坐标副屏，窗口超出当前显示器工作区时会夹回可见范围，原显示器被拔掉或坐标失效时回退主屏居中；最大化、全屏和最小化期间的位置/尺寸不会写回配置，最小尺寸为 880×560。
 
 v1.0.3 补充：

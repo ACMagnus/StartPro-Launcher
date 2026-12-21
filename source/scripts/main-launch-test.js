@@ -646,6 +646,87 @@ async function main() {
   );
   delete scenario.saveDialogPath;
 
+  // 9c. 诊断与反馈报告 IPC：一键复制/导出时附带脱敏启动器日志、重算评分、目录脱敏与无结果自动重查
+  const fakeDiagResult = {
+    score: 77,
+    counts: { pass: 99, warn: 0, fail: 0, info: 0 },
+    generatedAt: '2026-12-21T08:00:00.000Z',
+    version: '1.21.4',
+    checks: [
+      {
+        group: 'runtime', id: 'runtime', title: '运行环境', status: 'pass',
+        detail: `StartPro 1.5.26 · 配置目录 ${paths.userData} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
+      },
+      {
+        group: 'java', id: 'match', title: 'Java 版本匹配', status: 'warn', detail: '当前版本需要 Java 21',
+        fix: { label: '去安装 Java 21', act: 'settings', tab: 'game' },
+      },
+    ],
+  };
+  scenario.clipboardText = '';
+  const diagCopy = await call('diagnostics:copyReport', { result: fakeDiagResult, file: 'all', level: 'all', query: '' });
+  const diagClip = scenario.clipboardText || '';
+  ok(
+    'diagnostics:copyReport 重算评分并把脱敏诊断与全部启动器日志写入剪贴板',
+    diagCopy && diagCopy.ok === true && diagCopy.score === 92 && diagCopy.lines >= 3 && diagCopy.selectedFile === 'all'
+      && diagCopy.scopeLabel === '全部日志（含轮转历史）' && diagCopy.bytes === Buffer.byteLength(diagClip, 'utf8')
+      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.26')
+      && diagClip.includes('综合评分: 92 / 100（通过 1 · 警告 1 · 失败 0 · 提示 0）')
+      && diagClip.includes('检查结论: 发现 1 个建议优化项')
+      && diagClip.includes('日志范围: 全部日志（含轮转历史）') && diagClip.includes('附带日志行数: ')
+      && diagClip.includes('[通过] 运行环境') && diagClip.includes('建议操作: 去安装 Java 21')
+      && diagClip.includes('历史轮转告警') && diagClip.includes('最旧轮转') && diagClip.includes('[app] 启动器已启动')
+      && diagClip.includes('accessToken=***') && !diagClip.includes('SECRET_DIAG_COPY_1526')
+      && diagClip.includes('<用户目录>/spl-diag') && !diagClip.includes(`${os.homedir()}/spl-diag`)
+      && fs.readFileSync(logFile, 'utf8').includes('[diagnostics] 复制诊断与日志报告')
+  );
+  scenario.saveDialogPath = path.join(tmp, 'diag-report-export.txt');
+  const diagExport = await call('diagnostics:exportReport', {
+    result: fakeDiagResult, file: '../config.json', level: 'issues', query: '历史轮转',
+  });
+  const diagExportText = fs.existsSync(scenario.saveDialogPath) ? fs.readFileSync(scenario.saveDialogPath, 'utf8') : '';
+  ok(
+    'diagnostics:exportReport 按筛选导出诊断报告，未知文件名回退全部日志并记录审计范围',
+    diagExport && diagExport.ok === true && diagExport.path === scenario.saveDialogPath && diagExport.score === 92
+      && diagExport.lines === 1 && diagExport.selectedFile === 'all' && diagExport.scopeLabel === '全部日志（含轮转历史）'
+      && diagExportText.includes('日志范围: 全部日志（含轮转历史）') && diagExportText.includes('附带日志行数: 1')
+      && diagExportText.includes('筛选条件: 问题（警告与错误） / 搜索「历史轮转」')
+      && diagExportText.includes('历史轮转告警') && !diagExportText.includes('历史轮转一')
+      && !diagExportText.includes('[app] 启动器已启动') && !diagExportText.includes('SECRET_RENDERER_1523')
+      && fs.readFileSync(logFile, 'utf8').includes('[diagnostics] 导出诊断与日志报告')
+      && fs.readFileSync(logFile, 'utf8').includes('"scope":"all"')
+  );
+  delete scenario.saveDialogPath;
+  fs.unlinkSync(path.join(tmp, 'diag-report-export.txt'));
+  const diagExportCanceled = await call('diagnostics:exportReport', { result: fakeDiagResult, level: 'all' });
+  ok(
+    'diagnostics:exportReport 取消保存返回 canceled 且不写文件',
+    diagExportCanceled && diagExportCanceled.ok === false && diagExportCanceled.canceled === true
+      && !fs.existsSync(path.join(tmp, 'diag-report-export.txt'))
+  );
+  const origFetch = global.fetch;
+  let diagPingCalls = 0;
+  global.fetch = async () => {
+    diagPingCalls++;
+    return { ok: true, status: 200, body: { cancel: async () => {} } };
+  };
+  try {
+    const diagAuto = await call('diagnostics:copyReport', {
+      result: { checks: [] }, file: 'all', level: 'all', query: '', logs: ['OutOfMemoryError: Java heap space'],
+    });
+    const diagAutoText = scenario.clipboardText || '';
+    ok(
+      'diagnostics:copyReport 在缺少有效检查结果时自动重新执行全面检查并附带日志',
+      diagAuto && diagAuto.ok === true && diagPingCalls === 3 && diagAuto.selectedFile === 'all'
+        && diagAutoText.includes('StartPro Launcher 诊断与日志报告') && diagAutoText.includes('---- 全面检查结果 ----')
+        && diagAutoText.includes('[失败] 最近日志') && diagAutoText.includes('OutOfMemoryError: Java heap space')
+        && diagAutoText.includes('日志范围: 全部日志（含轮转历史）') && diagAutoText.includes('---- 启动器日志（已脱敏） ----')
+        && /综合评分: \d+ \/ 100/.test(diagAutoText)
+    );
+  } finally {
+    global.fetch = origFetch;
+  }
+
   // 10. 主窗口位置与尺寸持久化：主屏居中、防抖保存、最小尺寸、最大化忽略、关闭冲刷、恢复与离屏回退
   const mainWin = scenario.windows[0];
   const initialSettings = await call('settings:get');
