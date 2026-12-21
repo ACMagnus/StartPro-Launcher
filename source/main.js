@@ -35,7 +35,7 @@ function getAdmZip() {
 
 const { Config, MIRROR_HOSTS } = require('./core/config');
 const { createLogger, normalizeLogLevel, redactText } = require('./core/logger');
-const { normalizeFilter, filterLogLines, summarizeLines, buildLogReport } = require('./core/log-viewer');
+const { normalizeFilter, filterLogLines, summarizeLines, normalizeLogFile, describeLogFile, buildLogReport } = require('./core/log-viewer');
 const { attachWindowState, restoreLauncherBounds } = require('./core/window-state');
 const { LaunchGate } = require('./core/launch-session');
 const net = require('./core/net');
@@ -516,13 +516,18 @@ function registerIpc() {
   handle('logs:read', (e, opts = {}) => {
     const o = opts && typeof opts === 'object' ? opts : {};
     const maxLines = Math.max(50, Math.min(5000, Math.round(Number(o.maxLines) || 1000)));
-    const lines = launcherLog ? launcherLog.readRecent(maxLines, true) : [];
     const files = launcherLog ? launcherLog.listFiles() : [];
+    const selectedFile = normalizeLogFile(o.file, files);
+    const lines = launcherLog
+      ? (selectedFile === 'all' ? launcherLog.readRecent(maxLines, true) : launcherLog.readFile(selectedFile, maxLines))
+      : [];
     return {
       ok: true,
       lines,
       summary: summarizeLines(lines),
       files,
+      selectedFile,
+      scopeLabel: describeLogFile(selectedFile),
       maxLines,
       dir: launcherLog ? launcherLog.dir : path.join(config.root, 'logs'),
       file: launcherLog ? launcherLog.file : path.join(config.root, 'logs', 'launcher.log'),
@@ -540,9 +545,19 @@ function registerIpc() {
     const o = opts && typeof opts === 'object' ? opts : {};
     const level = normalizeFilter(o.level);
     const query = typeof o.query === 'string' ? o.query.slice(0, 200) : '';
-    const lines = launcherLog ? launcherLog.readRecent(5000, true) : [];
+    const files = launcherLog ? launcherLog.listFiles() : [];
+    const selectedFile = normalizeLogFile(o.file, files);
+    const lines = launcherLog
+      ? (selectedFile === 'all' ? launcherLog.readRecent(5000, true) : launcherLog.readFile(selectedFile, 5000))
+      : [];
     const filtered = filterLogLines(lines, { level, query });
-    if (!filtered.length) return { ok: false, empty: true, error: lines.length ? '当前筛选条件下没有可导出的日志' : '还没有启动器日志' };
+    if (!filtered.length) {
+      return {
+        ok: false,
+        empty: true,
+        error: lines.length ? '当前筛选条件下没有可导出的日志' : (selectedFile === 'all' ? '还没有启动器日志' : `所选日志文件 ${selectedFile} 为空或已被轮转清理`),
+      };
+    }
     const now = new Date();
     const pad = (n) => String(n).padStart(2, '0');
     const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}`;
@@ -559,11 +574,12 @@ function registerIpc() {
       logLevel: launcherLog ? launcherLog.level : normalizeLogLevel(config.get('logLevel')),
       level,
       query,
+      file: selectedFile,
       lines,
     });
     await fsp.writeFile(r.filePath, report, 'utf8');
-    logInfo('logs', '导出启动器日志', { file: r.filePath, lines: filtered.length, level, hasQuery: !!query.trim() });
-    return { ok: true, path: r.filePath, lines: filtered.length, bytes: Buffer.byteLength(report, 'utf8') };
+    logInfo('logs', '导出启动器日志', { file: r.filePath, lines: filtered.length, level, hasQuery: !!query.trim(), scope: selectedFile });
+    return { ok: true, path: r.filePath, lines: filtered.length, bytes: Buffer.byteLength(report, 'utf8'), selectedFile };
   });
 
   handle('task:cancel', () => ({ ok: true, cancelled: net.cancelAllActive() }));
@@ -879,7 +895,7 @@ function registerIpc() {
     if (!acc || acc.type !== 'msa' || !acc.accessToken) return { ok: false };
     try {
       const res = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.24' },
+        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.25' },
         signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) return { ok: false };

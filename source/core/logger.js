@@ -136,6 +136,26 @@ function createLogger(opts = {}) {
       return [];
     }
   };
+  const currentName = path.basename(file);
+  // 只接受当前日志与已配置的历史轮转文件名，拒绝任何路径或未知名称
+  const resolveLogName = (name) => {
+    const wanted = String(name == null ? '' : name);
+    if (!wanted) return null;
+    if (wanted === currentName) return currentName;
+    for (let i = 1; i < keep; i++) {
+      const base = path.basename(backupPath(i));
+      if (wanted === base) return wanted;
+    }
+    return null;
+  };
+  /** 读取指定日志文件（launcher.log 或 launcher.N.log）的尾部行；未知/缺失文件安全返回空数组 */
+  const readFile = (name, maxLines = 5000) => {
+    const target = resolveLogName(name);
+    if (!target) return [];
+    const limit = Math.max(1, Math.min(5000, Math.round(Number(maxLines) || 5000)));
+    const targetPath = target === currentName ? file : path.join(dir, target);
+    return readLines(targetPath).slice(-limit);
+  };
   const readRecent = (maxLines = 200, includeRotated = true) => {
     const limit = Math.max(1, Math.min(5000, Math.round(Number(maxLines) || 200)));
     const lines = [];
@@ -177,6 +197,8 @@ function createLogger(opts = {}) {
     },
     /** 读取最近日志行（含轮转历史，按时间升序），供内置日志查看器与导出使用 */
     readRecent,
+    /** 按文件名单独读取当前日志或某份历史轮转日志（白名单校验，未知名称返回空数组） */
+    readFile,
     /** 列出当前日志与历史轮转文件的大小/修改时间（当前日志排在最前） */
     listFiles,
   };

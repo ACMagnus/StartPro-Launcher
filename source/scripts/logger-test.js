@@ -23,7 +23,7 @@ try {
   const dir = path.join(root, 'logs');
   const fixedTime = new Date('2026-12-21T07:30:00.000Z');
   const logger = createLogger({ dir, level: 'info', now: () => fixedTime, maxBytes: 1024 * 1024 });
-  ok('日志目录不存在时自动创建', !fs.existsSync(dir) && logger.info('app', '启动器已启动', { version: '1.5.24' }) === true && fs.existsSync(logger.file));
+  ok('日志目录不存在时自动创建', !fs.existsSync(dir) && logger.info('app', '启动器已启动', { version: '1.5.25' }) === true && fs.existsSync(logger.file));
   ok('默认 info 级别写入 info，debug 被过滤', logger.debug('window', '不应出现') === false && logger.info('settings', '保存设置', { keys: ['mirror'] }) === true);
   const first = fs.readFileSync(logger.file, 'utf8');
   const firstLines = first.trim().split('\n');
@@ -105,6 +105,26 @@ try {
     'listFiles 返回当前日志与历史轮转文件、当前日志置顶',
     listed.length === 3 && listed[0].current === true && listed[0].name === 'launcher.log' && listed.map((f) => f.name).join(',') === 'launcher.log,launcher.1.log,launcher.2.log'
       && listed.every((f) => f.current === (f.name === 'launcher.log') && f.bytes > 0 && f.bytes <= 512 && !isNaN(new Date(f.mtime)) && f.mtime.endsWith('Z'))
+  );
+  const lineNo = (line) => Number((line.match(/line-(\d+)/) || [])[1]);
+  const curLines = rot.readFile('launcher.log', 100);
+  const old1Lines = rot.readFile('launcher.1.log', 100);
+  const old2Lines = rot.readFile('launcher.2.log', 100);
+  const curNos = curLines.map(lineNo).filter(Number.isFinite);
+  const old1Nos = old1Lines.map(lineNo).filter(Number.isFinite);
+  const old2Nos = old2Lines.map(lineNo).filter(Number.isFinite);
+  ok(
+    'readFile 可按文件名单独读取当前日志与历史轮转文件',
+    curLines.length > 0 && old1Lines.length > 0 && old2Lines.length > 0
+      && curNos[curNos.length - 1] === 29 && Math.min(...curNos) > Math.max(...old1Nos) && Math.min(...old1Nos) > Math.max(...old2Nos)
+      && curLines.join('\n') === rot.tail(100).join('\n')
+  );
+  ok(
+    'readFile 仅返回所请求文件的尾部行数，未知名称与路径穿越安全返回空',
+    rot.readFile('launcher.log', 2).length === 2 && rot.readFile('launcher.log', 2).join('\n') === rot.tail(2).join('\n')
+      && rot.readFile('launcher.1.log', 1).length === 1
+      && rot.readFile('../launcher.log', 50).length === 0 && rot.readFile('launcher.9.log', 50).length === 0
+      && rot.readFile('launcher.3.log', 50).length === 0 && rot.readFile('', 50).length === 0 && rot.readFile(null, 50).length === 0
   );
 
   console.log(`\n启动器日志回归：${pass}/${pass} 通过`);

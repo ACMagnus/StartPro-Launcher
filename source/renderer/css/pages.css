@@ -2095,6 +2095,7 @@
 .ll-filter-group .ll-level { height: 26px; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; box-shadow: none; color: var(--text-2); font-weight: 500; }
 .ll-filter-group .ll-level:hover { color: var(--theme); background: rgba(255, 255, 255, .55); }
 .ll-filter-group .ll-level.on { color: var(--theme); background: #fff; font-weight: 700; box-shadow: 0 1px 3px rgba(31, 95, 168, .16); }
+.ll-file { flex: none; width: auto; max-width: 252px; height: 32px; padding: 0 28px 0 9px; border-color: var(--line); border-radius: 8px; background-position: right 9px center; font-size: 12px; }
 .ll-search { flex: 1; min-width: 190px; display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 9px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
 .ll-search:focus-within { border-color: var(--theme); box-shadow: 0 0 0 2px rgba(30, 111, 217, .1); }
 .ll-search-ico { display: inline-flex; flex: none; color: var(--text-3); }
@@ -2106,6 +2107,7 @@
 .ll-view { margin: 0; height: 360px; overflow: auto; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: #f6f9fc; color: #26364a; font: 12px/1.65 'Cascadia Mono', Consolas, monospace; white-space: pre-wrap; word-break: break-all; user-select: text; }
 .ll-foot-note { margin-top: 7px; font-size: 11px; line-height: 1.65; color: var(--text-3); word-break: break-all; }
 @media (max-width: 720px) {
+  .ll-file { max-width: 100%; flex: 1 1 180px; }
   .ll-search { flex-basis: 100%; order: 3; }
   .ll-view { height: 280px; }
 }

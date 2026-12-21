@@ -31,6 +31,19 @@ function normalizeQuery(value) {
   return String(value == null ? '' : value).replace(/[\r\n\t]+/g, ' ').trim().slice(0, 200);
 }
 
+/** 日志文件选择：只接受已列出的文件名；空值、all、未知名称或路径一律回退为全部日志 */
+function normalizeLogFile(value, files) {
+  const v = String(value == null ? '' : value);
+  if (!v || v === 'all') return 'all';
+  const list = Array.isArray(files) ? files : [];
+  return list.some((f) => f && String(f.name) === v) ? v : 'all';
+}
+
+function describeLogFile(file) {
+  const v = String(file == null ? '' : file).replace(/[\r\n]+/g, ' ').trim().slice(0, 120);
+  return !v || v === 'all' ? '全部日志（含轮转历史）' : `单文件 ${v}`;
+}
+
 function filterLogLines(lines, opts = {}) {
   const list = Array.isArray(lines) ? lines : [];
   const level = normalizeFilter(opts.level);
@@ -84,6 +97,7 @@ function buildLogReport(opts = {}) {
     `当前日志级别: ${String(opts.logLevel || 'info').replace(/[\r\n]+/g, ' ')}`,
     `筛选条件: ${describe}`,
     `导出日志行数: ${lines.length}`,
+    `日志范围: ${describeLogFile(opts.file)}`,
     '说明: 令牌、API Key、密码、Cookie 等敏感字段已在写入与导出时脱敏；本文件仅保存在本机。',
     '',
     '',
@@ -98,5 +112,7 @@ module.exports = {
   normalizeQuery,
   filterLogLines,
   summarizeLines,
+  normalizeLogFile,
+  describeLogFile,
   buildLogReport,
 };

@@ -1174,6 +1174,7 @@
             <button class="btn small ll-level" data-ll-level="issues">问题</button>
             <button class="btn small ll-level" data-ll-level="errors">仅错误</button>
           </div>
+          <select class="select ll-file" id="llFile" aria-label="选择日志文件"><option value="all">全部日志（含轮转历史）</option></select>
           <div class="ll-search"><span class="ll-search-ico">${Icons.search}</span><input id="llSearch" maxlength="200" placeholder="搜索日志内容，例如版本号、错误或 Mod 名称" /></div>
           <button class="btn small" id="llRefresh" title="重新读取日志">${Icons.refresh}</button>
         </div>
@@ -1186,6 +1187,7 @@
         const meta = wrap.querySelector('#llMeta');
         const pathNote = wrap.querySelector('#llPath');
         const search = wrap.querySelector('#llSearch');
+        const fileSelect = wrap.querySelector('#llFile');
         const copyBtn = wrap.querySelector('#llCopy');
         const exportBtn = wrap.querySelector('#llExport');
         const refreshBtn = wrap.querySelector('#llRefresh');
@@ -1194,7 +1196,33 @@
         let info = {};
         let level = 'all';
         let query = '';
+        let selectedFile = 'all';
         let reqSeq = 0;
+
+        const formatBytes = (n) => {
+          const b = Number(n) || 0;
+          if (b < 1024) return `${b} B`;
+          if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`;
+          return `${(b / 1024 / 1024).toFixed(2)} MB`;
+        };
+
+        const renderFileOptions = (files) => {
+          const list = Array.isArray(files) ? files : [];
+          fileSelect.innerHTML = '';
+          const allOpt = document.createElement('option');
+          allOpt.value = 'all';
+          allOpt.textContent = '全部日志（含轮转历史）';
+          fileSelect.appendChild(allOpt);
+          for (const f of list) {
+            if (!f || !f.name) continue;
+            const opt = document.createElement('option');
+            opt.value = f.name;
+            opt.textContent = `${f.name}（${f.current ? '当前' : '历史'} · ${formatBytes(f.bytes)}）`;
+            fileSelect.appendChild(opt);
+          }
+          if (selectedFile !== 'all' && !list.some((f) => f && f.name === selectedFile)) selectedFile = 'all';
+          fileSelect.value = selectedFile;
+        };
 
         const visibleLines = () => {
           const q = query.trim().toLowerCase();
@@ -1211,11 +1239,13 @@
           const counts = { error: 0, warn: 0, info: 0, debug: 0 };
           for (const line of lines) counts[launcherLogLevel(line)]++;
           const visible = visibleLines();
-          meta.textContent = `显示 ${visible.length} / ${lines.length} 行 · 错误 ${counts.error} · 警告 ${counts.warn} · 日志文件 ${(info.files || []).length} 个 · 当前级别 ${info.logLevel || 'info'}`;
+          meta.textContent = `显示 ${visible.length} / ${lines.length} 行 · 错误 ${counts.error} · 警告 ${counts.warn} · 日志文件 ${(info.files || []).length} 个 · 范围 ${selectedFile === 'all' ? '全部' : selectedFile} · 当前级别 ${info.logLevel || 'info'}`;
           view.textContent = visible.length
             ? visible.join('\n')
             : lines.length
             ? '当前筛选条件下没有匹配的日志。可以切换为「全部」或清空搜索关键词。'
+            : selectedFile !== 'all'
+            ? `所选日志文件 ${selectedFile} 为空或已被轮转清理。可以刷新，或切换为「全部日志（含轮转历史）」。`
             : '还没有启动器日志。启动游戏、保存设置或检查更新后，这里会出现新的记录。';
           copyBtn.disabled = !visible.length;
           exportBtn.disabled = !visible.length;
@@ -1227,15 +1257,20 @@
           copyBtn.disabled = true;
           exportBtn.disabled = true;
           refreshBtn.disabled = true;
+          fileSelect.disabled = true;
           meta.textContent = '正在读取启动器日志…';
-          view.textContent = '正在读取最近日志…';
+          view.textContent = selectedFile === 'all' ? '正在读取最近日志…' : `正在读取 ${selectedFile}…`;
           try {
-            const r = await API.logs.read({ maxLines: 1000 });
+            const r = await API.logs.read({ maxLines: 1000, file: selectedFile });
             if (seq !== reqSeq || !wrap.isConnected) return;
             if (!r || r.ok === false) throw new Error((r && r.error) || '读取日志失败');
             info = r;
             lines = Array.isArray(r.lines) ? r.lines : [];
-            pathNote.textContent = `日志文件：${r.file || r.dir || '未知路径'} · 只读展示最近 ${lines.length} 行（含轮转历史）；敏感字段已自动脱敏，不会上传。`;
+            selectedFile = r.selectedFile || selectedFile;
+            renderFileOptions(r.files || []);
+            pathNote.textContent = selectedFile === 'all'
+              ? `日志目录：${r.dir || r.file || '未知路径'} · 只读展示最近 ${lines.length} 行（含轮转历史）；敏感字段已自动脱敏，不会上传。`
+              : `当前查看：${selectedFile}（仅显示该文件最近 ${lines.length} 行）· 日志目录：${r.dir || r.file || '未知路径'} · 敏感字段已自动脱敏，不会上传。`;
             draw(true);
           } catch (e) {
             if (seq !== reqSeq || !wrap.isConnected) return;
@@ -1243,11 +1278,14 @@
             info = {};
             meta.textContent = '读取启动器日志失败';
             view.textContent = safeErr(e, '无法读取启动器日志');
-            pathNote.textContent = '可以点击左下角「打开日志目录」手动查看 launcher.log。';
+            pathNote.textContent = '可以点击左下角「打开日志目录」手动查看日志文件。';
             copyBtn.disabled = true;
             exportBtn.disabled = true;
           } finally {
-            if (seq === reqSeq && wrap.isConnected) refreshBtn.disabled = false;
+            if (seq === reqSeq && wrap.isConnected) {
+              refreshBtn.disabled = false;
+              fileSelect.disabled = false;
+            }
           }
         };
 
@@ -1265,6 +1303,10 @@
         search.addEventListener('input', () => {
           query = search.value;
           draw(true);
+        });
+        fileSelect.addEventListener('change', () => {
+          selectedFile = fileSelect.value || 'all';
+          load();
         });
         refreshBtn.addEventListener('click', load);
         wrap.querySelector('#llOpenDir').addEventListener('click', () => {
@@ -1288,10 +1330,10 @@
           if (!visible.length) return;
           exportBtn.disabled = true;
           try {
-            const r = await API.logs.export({ level, query: query.trim() });
+            const r = await API.logs.export({ level, query: query.trim(), file: selectedFile });
             if (r && r.canceled) return;
             if (!r || r.ok === false) throw new Error((r && r.error) || '导出失败');
-            PCL.toast(`已导出 ${r.lines} 行日志：${r.path || ''}`, 'success', 4800);
+            PCL.toast(`已导出 ${r.lines} 行日志（${selectedFile === 'all' ? '全部日志' : selectedFile}）：${r.path || ''}`, 'success', 4800);
           } catch (e) {
             PCL.toast(safeErr(e, '导出日志失败'), 'error', 4800);
           } finally {

@@ -11,6 +11,8 @@ const {
   normalizeQuery,
   filterLogLines,
   summarizeLines,
+  normalizeLogFile,
+  describeLogFile,
   buildLogReport,
 } = require('../core/log-viewer');
 
@@ -22,7 +24,7 @@ const ok = (name, cond) => {
 };
 
 const SAMPLE = [
-  '2026-12-21T07:30:00.000Z [INFO] [app] 启动器已启动 | {"version":"1.5.24"}',
+  '2026-12-21T07:30:00.000Z [INFO] [app] 启动器已启动 | {"version":"1.5.25"}',
   '2026-12-21T07:30:01.000Z [DEBUG] [renderer] 普通调试输出',
   '2026-12-21T07:30:02.000Z [INFO] [renderer] WARN: 截图缩略图读取失败',
   '2026-12-21T07:30:03.000Z [WARN] [net] 镜像请求较慢',
@@ -56,7 +58,7 @@ const summary = summarizeLines(SAMPLE);
 ok('日志统计正确区分错误、警告、调试与普通信息', summary.total === 6 && summary.error === 2 && summary.warn === 2 && summary.info === 1 && summary.debug === 1 && summary.issues === 4 && summarizeLines(null).total === 0);
 
 const report = buildLogReport({
-  appVersion: '1.5.24',
+  appVersion: '1.5.25',
   platform: 'linux x64 · Electron 30.0.0',
   generatedAt: '2026-12-21T07:35:00.000Z',
   logLevel: 'debug',
@@ -64,17 +66,37 @@ const report = buildLogReport({
   query: '[renderer]\nWARN',
   lines: SAMPLE,
 });
-ok('导出文本包含版本、平台、导出时间、日志级别与筛选条件', report.startsWith('StartPro Launcher 启动器日志导出\n') && report.includes('启动器版本: 1.5.24') && report.includes('运行平台: linux x64') && report.includes('当前日志级别: debug') && report.includes('问题（警告与错误）') && report.includes('搜索「[renderer] WARN」') && report.includes('导出日志行数: 1'));
+ok('导出文本包含版本、平台、导出时间、日志级别、筛选条件与日志范围', report.startsWith('StartPro Launcher 启动器日志导出\n') && report.includes('启动器版本: 1.5.25') && report.includes('运行平台: linux x64') && report.includes('当前日志级别: debug') && report.includes('问题（警告与错误）') && report.includes('搜索「[renderer] WARN」') && report.includes('导出日志行数: 1') && report.includes('日志范围: 全部日志（含轮转历史）'));
 ok('导出文本仅包含筛选结果', report.includes('WARN: 截图缩略图读取失败') && !report.includes('普通调试输出') && !report.includes('启动器已启动') && !report.includes('[ERROR] [update]'));
 
 const dirty = [
   '2026-12-21T07:30:00.000Z [INFO] [auth] login accessToken=SECRET_ACCESS Bearer SECRET_BEARER',
   '2026-12-21T07:30:01.000Z [INFO] [ai] ERROR: failed api_key=SECRET_KEY password=SECRET_PASS',
 ];
-const redacted = buildLogReport({ appVersion: '1.5.24', platform: 'linux', generatedAt: '2026-12-21T07:35:00.000Z', logLevel: 'info', level: 'all', query: '2026-12-21', lines: dirty });
-const redactedBody = redacted.split('\n').slice(9).join('\n');
+const redacted = buildLogReport({ appVersion: '1.5.25', platform: 'linux', generatedAt: '2026-12-21T07:35:00.000Z', logLevel: 'info', level: 'all', query: '2026-12-21', lines: dirty });
+const redactedBody = redacted.split('\n').slice(10).join('\n');
 ok('导出时再次脱敏令牌、Bearer、API Key 与密码', !/SECRET_ACCESS|SECRET_BEARER|SECRET_KEY|SECRET_PASS/.test(redactedBody) && redactedBody.includes('accessToken=***') && redactedBody.includes('Bearer ***') && redactedBody.includes('api_key=***') && redactedBody.includes('password=***') && redacted.includes('导出日志行数: 2'));
-const headerQueryReport = buildLogReport({ appVersion: '1.5.24', platform: 'linux', generatedAt: '2026-12-21T07:35:00.000Z', logLevel: 'info', level: 'all', query: 'token=SECRET_ACCESS', lines: dirty });
-ok('导出头部中的搜索词同样脱敏且不会注入额外行', headerQueryReport.split('\n')[5].startsWith('筛选条件: 全部 / 搜索「') && !headerQueryReport.split('\n')[5].includes('SECRET_ACCESS') && headerQueryReport.split('\n')[5].includes('token=***') && headerQueryReport.split('\n').length === 11 && headerQueryReport.includes('导出日志行数: 1'));
+const headerQueryReport = buildLogReport({ appVersion: '1.5.25', platform: 'linux', generatedAt: '2026-12-21T07:35:00.000Z', logLevel: 'info', level: 'all', query: 'token=SECRET_ACCESS', lines: dirty });
+ok('导出头部中的搜索词同样脱敏且不会注入额外行', headerQueryReport.split('\n')[5].startsWith('筛选条件: 全部 / 搜索「') && !headerQueryReport.split('\n')[5].includes('SECRET_ACCESS') && headerQueryReport.split('\n')[5].includes('token=***') && headerQueryReport.split('\n').length === 12 && headerQueryReport.includes('导出日志行数: 1') && headerQueryReport.includes('日志范围: 全部日志（含轮转历史）'));
+
+const FILES = [
+  { name: 'launcher.log', bytes: 100, current: true },
+  { name: 'launcher.1.log', bytes: 80, current: false },
+];
+ok('日志文件选择只接受已列出的文件名，全部/空值/未知名称与路径穿越回退 all',
+  normalizeLogFile('all', FILES) === 'all' && normalizeLogFile('', FILES) === 'all' && normalizeLogFile(null, FILES) === 'all'
+    && normalizeLogFile('launcher.log', FILES) === 'launcher.log' && normalizeLogFile('launcher.1.log', FILES) === 'launcher.1.log'
+    && normalizeLogFile('../launcher.log', FILES) === 'all' && normalizeLogFile('launcher.9.log', FILES) === 'all'
+    && normalizeLogFile('launcher.1.log', null) === 'all' && normalizeLogFile('launcher.1.log', []) === 'all');
+ok('日志范围描述区分全部日志与单文件并压平换行',
+  describeLogFile('all').includes('全部日志') && describeLogFile('').includes('全部日志') && describeLogFile(null).includes('全部日志')
+    && describeLogFile('launcher.1.log') === '单文件 launcher.1.log' && !describeLogFile('x\n伪造范围').includes('\n'));
+const singleReport = buildLogReport({
+  appVersion: '1.5.25', platform: 'linux x64 · Electron 30.0.0', generatedAt: '2026-12-21T07:35:00.000Z',
+  logLevel: 'info', level: 'all', query: '', file: 'launcher.1.log', lines: SAMPLE.slice(0, 2),
+});
+ok('按单文件导出时报告标注日志范围且仅包含所选文件行',
+  singleReport.includes('日志范围: 单文件 launcher.1.log') && singleReport.includes('导出日志行数: 2')
+    && singleReport.includes(SAMPLE[0]) && singleReport.includes(SAMPLE[1]) && !singleReport.includes('启动失败') && !singleReport.includes('更新检查异常'));
 
 console.log(`\n启动器日志查看辅助回归：${pass}/${pass} 通过`);

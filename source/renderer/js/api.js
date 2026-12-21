@@ -192,7 +192,7 @@
   }
 
   const MOCK_LAUNCHER_LOGS = [
-    '2026-12-21T07:30:00.000Z [INFO] [app] 启动器已启动 | {"version":"1.5.24","platform":"linux","logLevel":"info"}',
+    '2026-12-21T07:30:00.000Z [INFO] [app] 启动器已启动 | {"version":"1.5.25","platform":"linux","logLevel":"info"}',
     '2026-12-21T07:30:00.120Z [INFO] [window] 创建主窗口 | {"width":1024,"height":640}',
     '2026-12-21T07:30:01.200Z [INFO] [settings] 保存设置 | {"keys":["logLevel"],"logLevel":"debug"}',
     '2026-12-21T07:30:01.250Z [INFO] [settings] 日志级别已切换 | {"level":"debug","file":"浏览器预览不写入本地日志"}',
@@ -200,6 +200,10 @@
     '2026-12-21T07:30:09.800Z [INFO] [renderer] WARN: 截图缩略图读取失败 | {"file":"2026-12-21_01.20.00.png"}',
     '2026-12-21T07:30:12.300Z [INFO] [launch] ERROR: 启动失败 | {"versionId":"1.21.4","error":"Java 21 不可用"}',
     '2026-12-21T07:30:15.000Z [INFO] [settings] 保存设置 | {"keys":["aiApiKey"],"aiApiKey":"***"}',
+  ];
+  const MOCK_LAUNCHER_HISTORY = [
+    '2026-12-21T07:20:00.000Z [INFO] [app] 历史轮转日志：启动器上次运行记录 | {"version":"1.5.25","note":"rotated"}',
+    '2026-12-21T07:20:02.000Z [INFO] [update] 更新检查完成 | {"hasUpdate":false}',
   ];
   const mockLogSummary = (lines) => {
     const out = { total: lines.length, error: 0, warn: 0, info: 0, debug: 0 };
@@ -211,6 +215,15 @@
     }
     out.issues = out.error + out.warn;
     return out;
+  };
+  const mockLogFiles = () => [
+    { name: 'launcher.log', bytes: MOCK_LAUNCHER_LOGS.join('\n').length + 1, mtime: new Date().toISOString(), current: true },
+    { name: 'launcher.1.log', bytes: MOCK_LAUNCHER_HISTORY.join('\n').length + 1, mtime: new Date(Date.now() - 3600 * 1000).toISOString(), current: false },
+  ];
+  const mockLogSource = (file) => {
+    if (file === 'launcher.log') return MOCK_LAUNCHER_LOGS;
+    if (file === 'launcher.1.log') return MOCK_LAUNCHER_HISTORY;
+    return MOCK_LAUNCHER_HISTORY.concat(MOCK_LAUNCHER_LOGS);
   };
 
   window.API = {
@@ -226,12 +239,16 @@
       openDir: async () => ({ ok: true, dir: '浏览器预览不写入本地日志' }),
       read: async (opts = {}) => {
         const maxLines = Math.max(50, Math.min(5000, Math.round(Number(opts && opts.maxLines) || 1000)));
-        const lines = MOCK_LAUNCHER_LOGS.slice(-maxLines);
+        const requested = String((opts && opts.file) || 'all');
+        const selectedFile = requested === 'launcher.log' || requested === 'launcher.1.log' ? requested : 'all';
+        const lines = mockLogSource(selectedFile).slice(-maxLines);
         return {
           ok: true,
           lines,
           summary: mockLogSummary(lines),
-          files: [{ name: 'launcher.log', bytes: 2048, mtime: new Date().toISOString(), current: true }],
+          files: mockLogFiles(),
+          selectedFile,
+          scopeLabel: selectedFile === 'all' ? '全部日志（含轮转历史）' : `单文件 ${selectedFile}`,
           maxLines,
           dir: '浏览器预览不写入本地日志',
           file: '浏览器预览不写入本地日志',
@@ -243,7 +260,9 @@
       export: async (opts = {}) => {
         const level = opts && (opts.level === 'issues' || opts.level === 'errors') ? opts.level : 'all';
         const query = String((opts && opts.query) || '').trim().toLowerCase();
-        const lines = MOCK_LAUNCHER_LOGS.filter((line) => {
+        const requested = String((opts && opts.file) || 'all');
+        const selectedFile = requested === 'launcher.log' || requested === 'launcher.1.log' ? requested : 'all';
+        const lines = mockLogSource(selectedFile).filter((line) => {
           if (level !== 'all') {
             const cls = /\[ERROR\]/i.test(line) || /(?:^|\s)ERROR:\s/.test(line) ? 'error' : /\[WARN(?:ING)?\]/i.test(line) || /(?:^|\s)WARN(?:ING)?:\s/.test(line) ? 'warn' : 'info';
             if (level === 'issues' && cls !== 'error' && cls !== 'warn') return false;
@@ -252,7 +271,7 @@
           return !query || line.toLowerCase().includes(query);
         });
         if (!lines.length) return { ok: false, empty: true, error: '当前筛选条件下没有可导出的日志' };
-        return { ok: true, path: '浏览器预览不会写入本地文件', lines: lines.length, bytes: lines.join('\n').length };
+        return { ok: true, path: '浏览器预览不会写入本地文件', lines: lines.length, bytes: lines.join('\n').length, selectedFile };
       }
     },
     settings: {

@@ -567,6 +567,8 @@ async function main() {
   );
 
   // 9b. 内置日志查看器 IPC：读取最近日志与统计、复制到剪贴板、按筛选条件导出脱敏报告
+  fs.writeFileSync(path.join(logDir, 'launcher.1.log'), '2026-12-21T07:00:00.000Z [INFO] [app] 历史轮转一\n2026-12-21T07:00:01.000Z [WARN] [net] 历史轮转告警\n', 'utf8');
+  fs.writeFileSync(path.join(logDir, 'launcher.2.log'), '2026-12-21T06:00:00.000Z [INFO] [app] 最旧轮转\n', 'utf8');
   const logWinContents = scenario.windows[0].webContents;
   for (const fn of logWinContents.listeners['console-message'] || []) fn({}, 2, '渲染层警告 WARN 1523');
   for (const fn of logWinContents.listeners['console-message'] || []) fn({}, 3, '渲染层异常 ERROR token=SECRET_RENDERER_1523');
@@ -577,9 +579,31 @@ async function main() {
     logRead && logRead.ok === true && Array.isArray(logRead.lines) && logRead.maxLines === 500
       && logReadText.includes('[app] 启动器已启动') && logReadText.includes('WARN: 渲染层警告 WARN 1523')
       && logReadText.includes('ERROR: 渲染层异常 ERROR token=***') && !logReadText.includes('SECRET_RENDERER_1523')
-      && logRead.summary && logRead.summary.error >= 1 && logRead.summary.warn >= 1 && logRead.summary.issues === logRead.summary.error + logRead.summary.warn
-      && Array.isArray(logRead.files) && logRead.files.length >= 1 && logRead.files[0].name === 'launcher.log' && logRead.files[0].current === true
+      && logReadText.includes('历史轮转告警') && logReadText.includes('最旧轮转')
+      && logRead.summary && logRead.summary.error >= 1 && logRead.summary.warn >= 2 && logRead.summary.issues === logRead.summary.error + logRead.summary.warn
+      && Array.isArray(logRead.files) && logRead.files.length === 3 && logRead.files[0].name === 'launcher.log' && logRead.files[0].current === true
+      && logRead.files.map((f) => f.name).join(',') === 'launcher.log,launcher.1.log,launcher.2.log'
+      && logRead.selectedFile === 'all' && logRead.scopeLabel === '全部日志（含轮转历史）'
       && logRead.dir === logDir && logRead.file === logFile && logRead.logLevel === 'info'
+  );
+  const logReadRotated = await call('logs:read', { maxLines: 500, file: 'launcher.1.log' });
+  const rotatedLogText = (logReadRotated.lines || []).join('\n');
+  ok(
+    'logs:read 可按所选轮转文件单独读取并只统计该文件',
+    logReadRotated && logReadRotated.ok === true && logReadRotated.selectedFile === 'launcher.1.log'
+      && logReadRotated.scopeLabel === '单文件 launcher.1.log'
+      && rotatedLogText.includes('历史轮转一') && rotatedLogText.includes('历史轮转告警')
+      && !rotatedLogText.includes('最旧轮转') && !rotatedLogText.includes('[app] 启动器已启动')
+      && logReadRotated.summary && logReadRotated.summary.total === 2 && logReadRotated.summary.warn === 1 && logReadRotated.summary.error === 0
+      && logReadRotated.files.length === 3
+  );
+  const logReadFallback = await call('logs:read', { maxLines: 500, file: '../config.json' });
+  const fallbackLogText = (logReadFallback.lines || []).join('\n');
+  ok(
+    'logs:read 对未知文件名与路径穿越回退全部日志',
+    logReadFallback && logReadFallback.ok === true && logReadFallback.selectedFile === 'all'
+      && logReadFallback.scopeLabel === '全部日志（含轮转历史）'
+      && fallbackLogText.includes('[app] 启动器已启动') && fallbackLogText.includes('历史轮转告警') && fallbackLogText.includes('最旧轮转')
   );
   const copyLogRes = await call('logs:copy', 'line-a\nline-b');
   const tooBigCopy = await settle(Promise.resolve().then(() => call('logs:copy', 'x'.repeat(2 * 1024 * 1024 + 1))));
@@ -595,9 +619,11 @@ async function main() {
     'logs:export 按筛选条件导出脱敏报告并记录导出审计日志',
     exportIssues && exportIssues.ok === true && exportIssues.lines === 2 && exportIssues.path === scenario.saveDialogPath
       && exportedText.includes('StartPro Launcher 启动器日志导出') && exportedText.includes('问题（警告与错误）') && exportedText.includes('搜索「渲染层」')
-      && exportedText.includes('导出日志行数: 2') && exportedText.includes('WARN: 渲染层警告 WARN 1523') && exportedText.includes('ERROR: 渲染层异常 ERROR token=***')
+      && exportedText.includes('导出日志行数: 2') && exportedText.includes('日志范围: 全部日志（含轮转历史）')
+      && exportedText.includes('WARN: 渲染层警告 WARN 1523') && exportedText.includes('ERROR: 渲染层异常 ERROR token=***')
       && !exportedText.includes('SECRET_RENDERER_1523') && !exportedText.includes('[app] 启动器已启动')
-      && fs.readFileSync(logFile, 'utf8').includes('[logs] 导出启动器日志')
+      && exportIssues.selectedFile === 'all'
+      && fs.readFileSync(logFile, 'utf8').includes('[logs] 导出启动器日志') && fs.readFileSync(logFile, 'utf8').includes('"scope":"all"')
   );
   scenario.saveDialogPath = path.join(tmp, 'launcher-export-empty.log');
   const exportEmpty = await call('logs:export', { level: 'errors', query: 'nothing-match-xyz' });
@@ -608,6 +634,17 @@ async function main() {
     exportEmpty && exportEmpty.ok === false && exportEmpty.empty === true && !fs.existsSync(path.join(tmp, 'launcher-export-empty.log'))
       && exportCanceled && exportCanceled.ok === false && exportCanceled.canceled === true
   );
+  scenario.saveDialogPath = path.join(tmp, 'launcher-export-rotated.log');
+  const exportRotated = await call('logs:export', { level: 'issues', query: '', file: 'launcher.1.log' });
+  const rotatedExportText = fs.existsSync(scenario.saveDialogPath) ? fs.readFileSync(scenario.saveDialogPath, 'utf8') : '';
+  ok(
+    'logs:export 可按所选轮转文件导出并在报告与审计中记录范围',
+    exportRotated && exportRotated.ok === true && exportRotated.lines === 1 && exportRotated.selectedFile === 'launcher.1.log'
+      && rotatedExportText.includes('日志范围: 单文件 launcher.1.log') && rotatedExportText.includes('历史轮转告警')
+      && !rotatedExportText.includes('历史轮转一') && !rotatedExportText.includes('渲染层警告') && !rotatedExportText.includes('[app] 启动器已启动')
+      && fs.readFileSync(logFile, 'utf8').includes('"scope":"launcher.1.log"')
+  );
+  delete scenario.saveDialogPath;
 
   // 10. 主窗口位置与尺寸持久化：主屏居中、防抖保存、最小尺寸、最大化忽略、关闭冲刷、恢复与离屏回退
   const mainWin = scenario.windows[0];
