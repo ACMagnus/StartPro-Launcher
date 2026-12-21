@@ -73,6 +73,16 @@ function libraryArtifact(lib) {
   return null;
 }
 
+/** 老版本 natives 分类器 jar：按当前系统与架构选中 classifiers 中的实际文件 */
+function nativeArtifact(lib) {
+  if (!rulesAllow(lib) || !lib.natives || !lib.downloads || !lib.downloads.classifiers) return null;
+  const key = lib.natives[osName()];
+  if (!key) return null;
+  const clsKey = String(key).replace('${arch}', process.arch === 'ia32' ? '32' : '64');
+  const cls = lib.downloads.classifiers[clsKey];
+  return cls && cls.url && cls.path ? cls : null;
+}
+
 /**
  * @param {string} versionId
  * @param {object} ctx { gameDir, mirror, onProgress }
@@ -166,16 +176,15 @@ async function installVersion(versionId, ctx) {
         await downloadFile(applyMirror(art.url, mirror), dest, { sha1: art.sha1 || null, size: art.size || 0, fallbackUrls: mirror === 'bmclapi' ? [art.url] : [] });
       }
       // 老版本 natives（分类器 jar 解压）
-      if (lib.natives) {
-        const key = lib.natives[osName()];
-        if (key && lib.downloads && lib.downloads.classifiers) {
-          const cls = lib.downloads.classifiers[key.replace('${arch}', process.arch === 'ia32' ? '32' : '64')];
-          if (cls && cls.url) {
-            const dest = path.join(gameDir, 'libraries', cls.path);
-            await downloadFile(applyMirror(cls.url, mirror), dest, { sha1: cls.sha1, size: cls.size, fallbackUrls: mirror === 'bmclapi' ? [cls.url] : [] });
-            extractNatives(dest, nativesDir);
-          }
-        }
+      const nativeArt = nativeArtifact(lib);
+      if (nativeArt) {
+        const dest = path.join(gameDir, 'libraries', nativeArt.path);
+        await downloadFile(applyMirror(nativeArt.url, mirror), dest, {
+          sha1: nativeArt.sha1,
+          size: nativeArt.size,
+          fallbackUrls: mirror === 'bmclapi' ? [nativeArt.url] : [],
+        });
+        extractNatives(dest, nativesDir);
       }
     },
     (done) => {
@@ -370,4 +379,4 @@ async function ensureLibraries(libraries, { gameDir, mirror = 'official', onProg
   return libs.length;
 }
 
-module.exports = { installVersion, rulesAllow, libraryArtifact, osName, archName, extractNatives, ensureLibraries, uniqLibraries };
+module.exports = { installVersion, rulesAllow, libraryArtifact, nativeArtifact, osName, archName, extractNatives, ensureLibraries, uniqLibraries };

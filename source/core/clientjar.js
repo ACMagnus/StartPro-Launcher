@@ -12,14 +12,24 @@ const { versionDir, readVersionJson } = require('./version');
 
 function readExact(fd, length, position) {
   const buf = Buffer.alloc(length);
-  const n = fs.readSync(fd, buf, 0, length, position);
-  return n === length ? buf : null;
+  let off = 0;
+  while (off < length) {
+    let n = 0;
+    try {
+      n = fs.readSync(fd, buf, off, length - off, position + off);
+    } catch {
+      return null;
+    }
+    if (!n) return null;
+    off += n;
+  }
+  return buf;
 }
 
 /**
  * 校验 EOCD 指向的中央目录结构，避免仅凭文件尾恰好出现 PK\x05\x06 就误判为独立客户端 jar。
  * 仅接受标准单卷 ZIP（不支持 ZIP64 / 分卷）：磁盘号必须为 0，中央目录必须紧邻 EOCD，
- * 每个中央目录项签名/长度都必须自洽，且首尾条目的本地文件头签名必须存在。
+ * 每个中央目录项签名/长度都必须自洽，并逐项核对本地文件头签名与边界。
  */
 function validateZipStructure(fd, size, eocdPos, eocd) {
   const disk = eocd.readUInt16LE(4);
@@ -37,8 +47,7 @@ function validateZipStructure(fd, size, eocdPos, eocd) {
   const cd = readExact(fd, cdSize, cdOffset);
   if (!cd) return false;
   let p = 0;
-  let firstLocal = -1;
-  let lastLocal = -1;
+  const localOffsets = new Set();
   for (let idx = 0; idx < totalEntries; idx++) {
     if (p + 46 > cdSize || cd.readUInt32LE(p) !== 0x02014b50) return false;
     const nameLen = cd.readUInt16LE(p + 28);
@@ -46,16 +55,19 @@ function validateZipStructure(fd, size, eocdPos, eocd) {
     const commentLen = cd.readUInt16LE(p + 32);
     const localOffset = cd.readUInt32LE(p + 42);
     if (localOffset >= cdOffset) return false;
-    if (idx === 0) firstLocal = localOffset;
-    lastLocal = localOffset;
+    localOffsets.add(localOffset);
     p += 46 + nameLen + extraLen + commentLen;
     if (p > cdSize) return false;
   }
   if (p !== cdSize) return false;
-  for (const offset of new Set([firstLocal, lastLocal])) {
+  // 全量核对每个条目的本地文件头：签名正确、固定头完整、文件名/扩展区不越过中央目录起点
+  for (const offset of localOffsets) {
     if (offset + 30 > cdOffset) return false;
-    const sig = readExact(fd, 4, offset);
-    if (!sig || sig.readUInt32LE(0) !== 0x04034b50) return false;
+    const header = readExact(fd, 30, offset);
+    if (!header || header.readUInt32LE(0) !== 0x04034b50) return false;
+    const localNameLen = header.readUInt16LE(26);
+    const localExtraLen = header.readUInt16LE(28);
+    if (offset + 30 + localNameLen + localExtraLen > cdOffset) return false;
   }
   return true;
 }

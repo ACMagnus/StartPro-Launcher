@@ -7,8 +7,57 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const assert = require('assert');
-const { buildLaunch, launchGame, checkLaunchFiles, javaFits, serverLaunchArgs, parseServerAddress, offlineUuid, splitArgLine } = require('../core/launch');
+const { buildLaunch, launchGame, prepareNatives, checkLaunchFiles, javaFits, serverLaunchArgs, parseServerAddress, offlineUuid, splitArgLine } = require('../core/launch');
 const { repairVersion } = require('../core/repair');
+
+/** 生成最小标准 ZIP（单个 store 条目），避免测试依赖 adm-zip 是否安装 */
+function buildStoredZip(entries) {
+  const crcTable = [];
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    crcTable[n] = c >>> 0;
+  }
+  const locals = [];
+  const centrals = [];
+  let offset = 0;
+  for (const { name, data } of entries) {
+    const nameBuf = Buffer.from(name, 'utf8');
+    const dataBuf = Buffer.from(data || '');
+    let crc = 0xffffffff;
+    for (const b of dataBuf) crc = crcTable[(crc ^ b) & 0xff] ^ (crc >>> 8);
+    crc = (crc ^ 0xffffffff) >>> 0;
+    const local = Buffer.alloc(30 + nameBuf.length);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt32LE(crc, 14);
+    local.writeUInt32LE(dataBuf.length, 18);
+    local.writeUInt32LE(dataBuf.length, 22);
+    local.writeUInt16LE(nameBuf.length, 26);
+    nameBuf.copy(local, 30);
+    const central = Buffer.alloc(46 + nameBuf.length);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt32LE(crc, 16);
+    central.writeUInt32LE(dataBuf.length, 20);
+    central.writeUInt32LE(dataBuf.length, 24);
+    central.writeUInt16LE(nameBuf.length, 28);
+    central.writeUInt32LE(offset, 42);
+    nameBuf.copy(central, 46);
+    locals.push(local, dataBuf);
+    centrals.push(central);
+    offset += local.length + dataBuf.length;
+  }
+  const cd = Buffer.concat(centrals);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(cd.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, cd, eocd]);
+}
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'spl-launch-test-'));
 const gameDir = path.join(root, 'game');
@@ -145,6 +194,62 @@ fs.writeFileSync(path.join(gameDir, 'libraries', 'com', 'example', 'a', '1.0', '
   try { buildLaunch({ versionId: '1.24.0', gameDir, isolation: true, account: { name: 'Steve', type: 'offline' }, javaPath: '/fake/java', maxMemory: 1024, serverAddress: 'host:70000' }); } catch { badLaunchThrew = true; }
   check('buildLaunch 遇到非法直连地址明确报错而不是静默忽略', badLaunchThrew);
 
+  // 2.7 旧版 natives：启动前检查覆盖分类器 jar；启动时自动解压/修复缺失的 natives 且二次启动复用标记
+  const legacyNativeDir = path.join(gameDir, 'versions', '1.8.9');
+  fs.mkdirSync(legacyNativeDir, { recursive: true });
+  const osKey = process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'osx' : 'linux';
+  const nativeKey = 'natives-${arch}';
+  const clsKey = 'natives-' + (process.arch === 'ia32' ? '32' : '64');
+  const nativeEntry = process.platform === 'win32' ? 'lwjgl.dll' : process.platform === 'darwin' ? 'liblwjgl.dylib' : 'liblwjgl.so';
+  const nativePayload = Buffer.from('NATIVE-LIB-PAYLOAD-' + process.platform, 'utf8');
+  const nativeZip = buildStoredZip([{ name: nativeEntry, data: nativePayload }, { name: 'META-INF/MANIFEST.MF', data: 'x' }]);
+  const nativeArtifactPath = 'com/example/natives/1.0/natives-1.0-' + clsKey + '.jar';
+  const nativeArtifactUrl = 'https://example.invalid/' + nativeArtifactPath;
+  fs.mkdirSync(path.join(gameDir, 'libraries', 'com', 'example', 'natives', '1.0'), { recursive: true });
+  fs.writeFileSync(path.join(gameDir, 'libraries', 'com', 'example', 'natives', '1.0', 'natives-1.0.jar'), 'artifact');
+  fs.writeFileSync(path.join(legacyNativeDir, '1.8.9.json'), JSON.stringify({
+    id: '1.8.9',
+    type: 'release',
+    mainClass: 'net.minecraft.client.main.Main',
+    releaseTime: '2015-12-09T12:00:00+00:00',
+    assetIndex: { id: 'legacy' },
+    assets: 'legacy',
+    libraries: [
+      libA,
+      {
+        name: 'com.example:natives:1.0',
+        natives: { [osKey]: nativeKey },
+        downloads: {
+          artifact: { path: 'com/example/natives/1.0/natives-1.0.jar', url: 'https://example.invalid/natives-1.0.jar', size: 8 },
+          classifiers: { [clsKey]: { path: nativeArtifactPath, url: nativeArtifactUrl, size: nativeZip.length } },
+        },
+      },
+    ],
+    minecraftArguments: '--username ${auth_player_name} --version ${version_name}',
+    downloads: { client: { size: 3 } },
+  }, null, 2));
+  fs.writeFileSync(path.join(legacyNativeDir, '1.8.9.jar'), 'jar');
+  const nativeCheckMissing = checkLaunchFiles('1.8.9', gameDir);
+  check('启动前检查能发现缺失的 natives 分类器 jar',
+    nativeCheckMissing.ok === false && nativeCheckMissing.missingLibraries.includes(nativeArtifactPath)
+      && nativeCheckMissing.totalLibraries === 3);
+  fs.writeFileSync(path.join(gameDir, 'libraries', nativeArtifactPath), nativeZip);
+  const nativeCheckReady = checkLaunchFiles('1.8.9', gameDir);
+  check('补齐 natives 分类器 jar 后启动前检查通过', nativeCheckReady.ok === true);
+  const nativeDir = path.join(legacyNativeDir, 'natives');
+  const nativeFile = path.join(nativeDir, nativeEntry);
+  const prep1 = prepareNatives('1.8.9', gameDir);
+  check('启动前准备阶段自动解压旧版 natives 本地库',
+    prep1.ok && prep1.extracted === true && prep1.files === 1 && fs.existsSync(nativeFile)
+      && fs.readFileSync(nativeFile).equals(nativePayload));
+  const prep2 = prepareNatives('1.8.9', gameDir);
+  check('natives 完整时二次准备直接复用标记，不重复解压',
+    prep2.ok && prep2.cached === true && prep2.extracted === false && fs.existsSync(nativeFile));
+  fs.unlinkSync(nativeFile);
+  const prep3 = prepareNatives('1.8.9', gameDir);
+  check('natives 文件被误删后再次准备会从分类器 jar 自动恢复',
+    prep3.ok && prep3.extracted === true && fs.existsSync(nativeFile) && fs.readFileSync(nativeFile).equals(nativePayload));
+
   const fakeJava = path.join(root, 'fake-java.sh');
   const nodeCode = 'const out=process.stdout;out.write(Buffer.from("e4b8","hex"));setTimeout(()=>{out.write(Buffer.from("ad0a41","hex"));setTimeout(()=>{out.write("B\\n");process.stderr.write("错误\\n");},30);},30);';
   fs.writeFileSync(fakeJava, `#!/bin/sh\n"${process.execPath}" -e '${nodeCode}'\n`);
@@ -167,6 +272,22 @@ fs.writeFileSync(path.join(gameDir, 'libraries', 'com', 'example', 'a', '1.0', '
   check('退出提示写入日志回调', lines.some((l) => l.includes('游戏进程退出，代码 0')));
   const logText = fs.readFileSync(result.logFile, 'utf8');
   check('日志文件包含完整中文与退出提示', logText.includes('中\nAB\n错误\n') && logText.includes('游戏进程退出，代码 0'));
+
+  // 启动流程本身也负责补齐缺失的原生库，并在日志里留下可排查提示
+  fs.unlinkSync(nativeFile);
+  const nativeLines = [];
+  let nativeExit = null;
+  const nativeRun = launchGame({
+    versionId: '1.8.9', gameDir, isolation: true,
+    account: { name: 'Steve', type: 'offline' }, javaPath: fakeJava, maxMemory: 1024,
+  }, {
+    onLog: (line) => nativeLines.push(line),
+    onExit: (code) => { nativeExit = code; },
+  });
+  await new Promise((resolve) => nativeRun.proc.once('close', () => setTimeout(resolve, 80)));
+  check('启动旧版时自动补齐缺失 natives 并写入日志，进程正常退出',
+    nativeExit === 0 && fs.existsSync(nativeFile) && fs.readFileSync(nativeFile).equals(nativePayload)
+      && nativeLines.some((l) => l.includes('已准备 1 个本地库（natives）')));
 
   fs.rmSync(root, { recursive: true, force: true });
   if (failed) {

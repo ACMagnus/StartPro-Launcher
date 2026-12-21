@@ -36,6 +36,7 @@ async function main() {
     ['resources/app.asar', 'asar'],
     ['start.bat', 'bat'],
   ]);
+  manifest.size = goodPkg.buf.length;
   // AdmZip.addFile 会自动清洗 ../，这里手写最小 store zip 才能构造真实的路径穿越包
   const crcTable = (() => {
     const t = [];
@@ -100,6 +101,12 @@ async function main() {
       res.end(typeof obj === 'string' ? obj : JSON.stringify(obj));
     };
     if (req.url === '/ok') return json(200, manifest);
+    if (req.url === '/ok-nosize') { const m = { ...manifest }; delete m.size; return json(200, m); }
+    if (req.url === '/pkg-resume.zip') {
+      res.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Length': goodPkg.buf.length });
+      res.end(goodPkg.buf);
+      return;
+    }
     if (req.url === '/pkg-ok.zip') {
       res.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Length': goodPkg.buf.length });
       res.end(goodPkg.buf);
@@ -131,6 +138,7 @@ async function main() {
     // 1. 正常清单与版本判断
     const a = await updater.check(`${base}/ok`, '1.5.0', fast);
     ok('正常获取清单', a.version === '9.9.9' && a.notes === 'test manifest' && a.url === manifest.url && a.sha256 === manifest.sha256);
+    ok('清单可携带更新包大小，缺省时回退为 0', a.size === goodPkg.buf.length && (await updater.check(`${base}/ok-nosize`, '1.5.0', fast)).size === 0);
     ok('旧版本提示可更新', a.hasUpdate === true);
     const b = await updater.check(`${base}/ok`, '9.9.9', fast);
     ok('同版本不提示更新', b.hasUpdate === false);
@@ -198,6 +206,27 @@ async function main() {
     // 6.6 缺少 SHA-256 的更新清单一律拒绝暂存
     await assert.rejects(() => updater.stageUpdate({ version: '9.9.8', url: `${base}/pkg-ok.zip`, sha256: '' }, path.join(tmpRoot, 'stage-nosha')), /缺少 SHA-256/);
     ok('缺少 SHA-256 的更新包在下载前被拒绝', !fs.existsSync(path.join(tmpRoot, 'stage-nosha')));
+
+    // 6.7 更新包已知大小与 SHA-256：完整 .tmp 校验后直接复用，损坏残片重新下载
+    const resumeDir = path.join(tmpRoot, 'update-resume');
+    fs.mkdirSync(resumeDir, { recursive: true });
+    const resumeInfo = { version: '9.9.9', url: `${base}/pkg-resume.zip`, sha256: goodPkg.sha, size: goodPkg.buf.length };
+    fs.writeFileSync(path.join(resumeDir, 'StartPro-9.9.9.zip.tmp'), goodPkg.buf);
+    counts['/pkg-resume.zip'] = 0;
+    const resumed = await updater.downloadUpdate(resumeInfo, resumeDir);
+    ok('完整更新包 .tmp 通过 SHA-256 校验后直接复用，不再重新下载整包',
+      resumed.size === goodPkg.buf.length && counts['/pkg-resume.zip'] === 0
+        && fs.readFileSync(resumed.file).equals(goodPkg.buf)
+        && !fs.existsSync(path.join(resumeDir, 'StartPro-9.9.9.zip.tmp')));
+
+    const corruptDir = path.join(tmpRoot, 'update-corrupt-tmp');
+    fs.mkdirSync(corruptDir, { recursive: true });
+    fs.writeFileSync(path.join(corruptDir, 'StartPro-9.9.9.zip.tmp'), Buffer.alloc(goodPkg.buf.length, 0x5a));
+    counts['/pkg-resume.zip'] = 0;
+    const redownloaded = await updater.downloadUpdate(resumeInfo, corruptDir);
+    ok('大小相同但 SHA-256 不符的更新包残片会丢弃并重新下载',
+      redownloaded.size === goodPkg.buf.length && counts['/pkg-resume.zip'] === 1
+        && fs.readFileSync(redownloaded.file).equals(goodPkg.buf));
 
     // 7. 默认清单带 raw GitHub 回退源，自定义清单不注入默认源
     ok('默认清单配置 raw 回退源', updater.DEFAULT_MANIFEST_FALLBACKS.some((u) => /raw\.githubusercontent\.com\/ACMagnus\/StartPro-Launcher\/main\/update\.json$/.test(u)));

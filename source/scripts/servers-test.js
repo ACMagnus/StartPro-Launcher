@@ -11,7 +11,7 @@ const net = require('net');
 const zlib = require('zlib');
 const assert = require('assert');
 const servers = require('../core/servers');
-const { readNbt } = require('../core/nbt');
+const { readNbt, writeServersNbt } = require('../core/nbt');
 
 let passed = 0;
 function ok(name, cond) {
@@ -77,6 +77,27 @@ function statusFrame(obj) {
     const rem = await servers.removeServer(isoDir, 0);
     ok('删除服务器后列表与文件同步', rem.ok && rem.servers.length === 1 && rem.servers[0].name === 'Hypixel'
       && (await servers.listServers(isoDir)).length === 1);
+
+    // 2.5 servers.dat 异常条目（空地址）被列出时忽略，但保留原始索引，后续修改不能误伤其他服务器
+    const dirtyDir = path.join(root, 'dirty-servers');
+    await fsp.mkdir(dirtyDir, { recursive: true });
+    fs.writeFileSync(
+      servers.serversDatPath(dirtyDir),
+      writeServersNbt([
+        { name: '第一台', ip: 'one.example.com', acceptTextures: false },
+        { name: '损坏条目', ip: '', acceptTextures: false },
+        { name: '第三台', ip: 'three.example.com', acceptTextures: false },
+      ])
+    );
+    const dirtyList = await servers.listServers(dirtyDir);
+    ok('异常服务器条目被过滤但其余条目保留 servers.dat 原始索引',
+      dirtyList.length === 2 && dirtyList[0].index === 0 && dirtyList[0].name === '第一台'
+        && dirtyList[1].index === 2 && dirtyList[1].name === '第三台');
+    const dirtyRem = await servers.removeServer(dirtyDir, dirtyList[1].index);
+    const dirtyRaw = readNbt(zlib.gunzipSync(fs.readFileSync(servers.serversDatPath(dirtyDir)))).data.servers;
+    ok('按原始索引删除会移除第三台并保留第一台与中间异常条目的位置',
+      dirtyRem.ok && dirtyRem.servers.length === 1 && dirtyRem.servers[0].name === '第一台'
+        && dirtyRaw.length === 2 && dirtyRaw[0].name === '第一台' && dirtyRaw[1].name === '损坏条目');
 
     // 3. 地址解析与 MOTD 清洗
     const a1 = servers.parseAddress('play.example.com');

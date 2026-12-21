@@ -42,6 +42,29 @@ fs.writeFileSync(path.join(badDir, '2.0.json'), JSON.stringify({
 }));
 fs.writeFileSync(path.join(badDir, '2.0.jar'), 'jar');
 
+// 主依赖存在但旧版 natives 分类器 jar 缺失
+const nativeMissingDir = path.join(gameDir, 'versions', '1.8.9-diag');
+fs.mkdirSync(nativeMissingDir, { recursive: true });
+const osKey = process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'osx' : 'linux';
+const clsKey = 'natives-' + (process.arch === 'ia32' ? '32' : '64');
+const nativeArtifactPath = 'com/example/natives/1.0/natives-1.0-' + clsKey + '.jar';
+fs.mkdirSync(path.join(gameDir, 'libraries', 'com', 'example', 'natives', '1.0'), { recursive: true });
+fs.writeFileSync(path.join(gameDir, 'libraries', 'com', 'example', 'natives', '1.0', 'natives-1.0.jar'), 'artifact');
+fs.writeFileSync(path.join(nativeMissingDir, '1.8.9-diag.json'), JSON.stringify({
+  id: '1.8.9-diag', type: 'release', mainClass: 'net.minecraft.client.main.Main',
+  assetIndex: { id: 'test' }, assets: 'test', javaVersion: { majorVersion: 8 },
+  downloads: { client: { size: validJar.length } },
+  libraries: [{
+    name: 'com.example:natives:1.0',
+    natives: { [osKey]: 'natives-${arch}' },
+    downloads: {
+      artifact: { path: 'com/example/natives/1.0/natives-1.0.jar', url: 'https://example.invalid/a.jar', size: 8 },
+      classifiers: { [clsKey]: { path: nativeArtifactPath, url: 'https://example.invalid/b.jar', size: 128 } },
+    },
+  }],
+}));
+fs.writeFileSync(path.join(nativeMissingDir, '1.8.9-diag.jar'), validJar);
+
 (async () => {
   const common = {
     gameDir, javaPath: java, maxMemory: 2048, totalMem: 16384, freeMem: 9000,
@@ -66,6 +89,8 @@ fs.writeFileSync(path.join(badDir, '2.0.jar'), 'jar');
     libraries: [], downloads: { client: { size: validJar.length } },
   }));
   fs.writeFileSync(path.join(oldDir, '1.17.1.jar'), validJar);
+  const nativeDiag = await runDiagnostics({ ...common, versionId: '1.8.9-diag', javaPath: java });
+  const nativeDiagLib = nativeDiag.checks.find((c) => c.id === 'libraries');
   const legacy = await runDiagnostics({ ...common, versionId: '1.17.1' });
   const legacyJava = legacy.checks.find((c) => c.id === 'match');
   console.log('Java 17 版本 + Java 21 环境：', legacy.ok, legacy.score, legacyJava && legacyJava.status, legacyJava && legacyJava.detail);
@@ -80,6 +105,10 @@ fs.writeFileSync(path.join(badDir, '2.0.jar'), 'jar');
   }
   if (bad.ok) { console.error('缺库版本不应通过'); failed++; }
   if (!legacyJava || legacyJava.status !== 'pass') { console.error('Java 17 版本使用 Java 21 时不应误报 Java 不匹配'); failed++; }
+  if (!nativeDiagLib || nativeDiagLib.status !== 'fail' || !nativeDiagLib.detail.includes(path.basename(nativeArtifactPath))) {
+    console.error('未识别缺失的 natives 分类器 jar：', nativeDiagLib && nativeDiagLib.detail);
+    failed++;
+  }
   fs.rmSync(root, { recursive: true, force: true });
   if (failed) process.exit(1);
   console.log('全面检查引擎测试通过');

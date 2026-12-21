@@ -65,7 +65,12 @@ function parseAddress(input) {
   return { host, port, explicitPort };
 }
 
-async function listServers(gameDir) {
+function isValidServer(s) {
+  return !!s && typeof s === 'object' && typeof s.ip === 'string' && !!s.ip.trim();
+}
+
+/** 读取 servers.dat 中的原始数组（保留异常条目的位置，修改/删除按原始索引定位） */
+async function readServersRaw(gameDir) {
   const file = serversDatPath(gameDir);
   let raw;
   try {
@@ -83,10 +88,17 @@ async function listServers(gameDir) {
   } catch (e) {
     throw new Error('servers.dat 解析失败：' + (e.message || e));
   }
-  const list = Array.isArray(data.servers) ? data.servers : [];
+  return Array.isArray(data && data.servers) ? data.servers : [];
+}
+
+async function listServers(gameDir) {
+  const list = await readServersRaw(gameDir);
+  // index 必须是 servers.dat 中的原始位置，异常条目被过滤后不能导致后续索引前移，
+  // 否则界面上的更新/删除操作会改错服务器。
   return list
-    .filter((s) => s && typeof s === 'object' && typeof s.ip === 'string')
-    .map((s, i) => ({
+    .map((s, i) => ({ s, i }))
+    .filter(({ s }) => isValidServer(s))
+    .map(({ s, i }) => ({
       index: i,
       name: String(s.name || s.ip || '未命名服务器'),
       ip: String(s.ip || ''),
@@ -111,16 +123,18 @@ function cleanName(name, ip) {
 async function addServer(gameDir, payload = {}) {
   const parsed = parseAddress(payload.ip);
   const ip = payload.ip.trim();
-  const servers = await listServers(gameDir);
+  const servers = await readServersRaw(gameDir);
   servers.push({ name: cleanName(payload.name, ip), ip, acceptTextures: false });
   await saveServers(gameDir, servers);
   return { ok: true, servers: await listServers(gameDir), host: parsed };
 }
 
 async function updateServer(gameDir, index, patch = {}) {
-  const servers = await listServers(gameDir);
+  const servers = await readServersRaw(gameDir);
   const i = Number(index);
-  if (!Number.isInteger(i) || i < 0 || i >= servers.length) throw new Error('服务器不存在或已被删除');
+  if (!Number.isInteger(i) || i < 0 || i >= servers.length || !isValidServer(servers[i])) {
+    throw new Error('服务器不存在或已被删除');
+  }
   const nextIp = patch.ip !== undefined ? String(patch.ip).trim() : servers[i].ip;
   parseAddress(nextIp);
   servers[i] = {
@@ -133,9 +147,11 @@ async function updateServer(gameDir, index, patch = {}) {
 }
 
 async function removeServer(gameDir, index) {
-  const servers = await listServers(gameDir);
+  const servers = await readServersRaw(gameDir);
   const i = Number(index);
-  if (!Number.isInteger(i) || i < 0 || i >= servers.length) throw new Error('服务器不存在或已被删除');
+  if (!Number.isInteger(i) || i < 0 || i >= servers.length || !isValidServer(servers[i])) {
+    throw new Error('服务器不存在或已被删除');
+  }
   servers.splice(i, 1);
   await saveServers(gameDir, servers);
   return { ok: true, servers: await listServers(gameDir) };

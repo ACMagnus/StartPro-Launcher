@@ -8,7 +8,7 @@ const fsp = fs.promises;
 const path = require('path');
 const os = require('os');
 const { listLocalVersions, versionDir, readVersionJson, mergeVersionJson, baseVersionId } = require('./version');
-const { rulesAllow, libraryArtifact, uniqLibraries } = require('./install');
+const { rulesAllow, libraryArtifact, nativeArtifact, uniqLibraries } = require('./install');
 const { detectJavaList, probeJava, resolveClientJar, javaFits } = require('./launch');
 
 function nowIso() { return new Date().toISOString(); }
@@ -40,7 +40,7 @@ async function checkDisk(dir) {
 async function ping(url) {
   const started = Date.now();
   try {
-    const res = await fetch(url, { headers: { 'User-Agent': 'StartPro/1.5.16' }, signal: AbortSignal.timeout(6000) });
+    const res = await fetch(url, { headers: { 'User-Agent': 'StartPro/1.5.17' }, signal: AbortSignal.timeout(6000) });
     try { if (res.body && res.body.cancel) await res.body.cancel(); } catch {}
     return { ok: res.ok, status: res.status, ms: Date.now() - started };
   } catch (e) {
@@ -145,10 +145,14 @@ async function runDiagnostics(opts = {}) {
       const libs = uniqLibraries((merged.libraries || []).filter((l) => rulesAllow(l)));
       const missing = [];
       const missingSeen = new Set();
-      for (const lib of libs) {
-        const art = libraryArtifact(lib);
-        if (!art || !art.path) continue;
+      const checkedSeen = new Set();
+      let checkedFiles = 0;
+      const checkFile = (art) => {
+        if (!art || !art.path) return;
         const p = path.join(gameDir, 'libraries', art.path);
+        if (checkedSeen.has(p)) return;
+        checkedSeen.add(p);
+        checkedFiles++;
         let absent = false;
         try {
           if (!fs.statSync(p).isFile()) absent = true;
@@ -157,9 +161,13 @@ async function runDiagnostics(opts = {}) {
           missingSeen.add(p);
           missing.push(path.basename(art.path));
         }
+      };
+      for (const lib of libs) {
+        checkFile(libraryArtifact(lib));
+        checkFile(nativeArtifact(lib));
       }
       add('version', 'libraries', '依赖库', missing.length ? 'fail' : 'pass',
-        missing.length ? `缺少 ${missing.length}/${libs.length} 个依赖库：${missing.slice(0, 4).join('、')}${missing.length > 4 ? '…' : ''}` : `${libs.length} 个依赖库全部存在。`,
+        missing.length ? `缺少 ${missing.length}/${checkedFiles} 个依赖库：${missing.slice(0, 4).join('、')}${missing.length > 4 ? '…' : ''}` : `${checkedFiles} 个依赖库全部存在。`,
         missing.length ? { label: '重新安装', act: 'page', page: 'download' } : null);
 
       const assetId = merged.assetIndex && merged.assetIndex.id ? merged.assetIndex.id : merged.assets || 'legacy';

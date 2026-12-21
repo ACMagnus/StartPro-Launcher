@@ -257,6 +257,37 @@ function ok(name, cond) {
         && !isZipFile(badCountFile, badCount.length)
     );
 
+    // 9.5 三条目 ZIP 中间条目的本地文件头损坏也必须被拒绝（不能只核对首尾条目）
+    const threeZip = buildZip([
+      { name: 'a.txt', data: 'alpha' },
+      { name: 'b.txt', data: 'bravo' },
+      { name: 'c.txt', data: 'charlie' },
+    ]);
+    const threeGoodFile = path.join(zipDir, 'three-good.zip');
+    fs.writeFileSync(threeGoodFile, threeZip);
+    const threeEocdPos = threeZip.length - 22;
+    const threeCdOffset = threeZip.readUInt32LE(threeEocdPos + 16);
+    let threeCdPos = threeCdOffset;
+    const threeLocals = [];
+    for (let i = 0; i < 3; i++) {
+      threeLocals.push(threeZip.readUInt32LE(threeCdPos + 42));
+      threeCdPos += 46 + threeZip.readUInt16LE(threeCdPos + 28) + threeZip.readUInt16LE(threeCdPos + 30) + threeZip.readUInt16LE(threeCdPos + 32);
+    }
+    const badMiddleLocal = Buffer.from(threeZip);
+    badMiddleLocal.writeUInt32LE(0, threeLocals[1]);
+    const badMiddleLocalFile = path.join(zipDir, 'bad-middle-local.zip');
+    fs.writeFileSync(badMiddleLocalFile, badMiddleLocal);
+    const badLocalBounds = Buffer.from(threeZip);
+    badLocalBounds.writeUInt16LE(0xffff, threeLocals[1] + 26);
+    const badLocalBoundsFile = path.join(zipDir, 'bad-local-bounds.zip');
+    fs.writeFileSync(badLocalBoundsFile, badLocalBounds);
+    ok(
+      '三条目 ZIP 通过校验；中间条目本地文件头签名损坏或文件名长度越界会被拒绝',
+      isZipFile(threeGoodFile, threeZip.length)
+        && !isZipFile(badMiddleLocalFile, badMiddleLocal.length)
+        && !isZipFile(badLocalBoundsFile, badLocalBounds.length)
+    );
+
     // 10. 子版本伪造 EOCD 尾部的残片不能冒充独立 jar：回退底座并在修复时补全底座
     const game7 = path.join(root, 'game7');
     const baseDir7 = writeJson(game7, '1.19.2', {

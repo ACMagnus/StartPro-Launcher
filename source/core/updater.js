@@ -72,12 +72,14 @@ async function check(url, currentVersion, opts = {}) {
     }
   }
   if (!data) throw new Error(`更新清单请求失败：${lastErr && lastErr.message ? lastErr.message : lastErr || '未知错误'}`);
+  const manifestSize = Number(data.size);
   return {
     current: currentVersion,
     version: String(data.version),
     notes: String(data.notes || data.changelog || ''),
     url: String(data.url || ''),
     sha256: String(data.sha256 || ''),
+    size: Number.isFinite(manifestSize) && manifestSize > 0 ? manifestSize : 0,
     hasUpdate: compareVersion(data.version, currentVersion) > 0,
     checkedAt: new Date().toISOString(),
   };
@@ -93,16 +95,18 @@ async function downloadUpdate(info, destDir, onProgress = null) {
   if (/^https:\/\/github\.com\//i.test(info.url)) candidates.push('https://gh-proxy.com/' + info.url);
   let lastErr = null;
   let ok = false;
+  const expectedSize = Number(info.size) > 0 ? Number(info.size) : 0;
   for (const url of candidates) {
     await fsp.rm(file, { force: true }).catch(() => {});
     try {
-      await downloadFile(url, file, { retries: 2, onProgress });
-      if (info.sha256) {
-        const h = await sha256File(file);
-        if (h.toLowerCase() !== info.sha256.toLowerCase()) {
-          throw new Error('更新包 SHA-256 校验失败');
-        }
-      }
+      // 把清单大小与 SHA-256 直接交给下载层：已知大小时跳过 1 字节探测，
+      // 完整残留 .tmp 可在校验后直接复用，未完成的残片也能从断点续传而不是整包重下。
+      await downloadFile(url, file, {
+        retries: 2,
+        onProgress,
+        sha256: info.sha256 || null,
+        size: expectedSize,
+      });
       ok = true;
       break;
     } catch (e) {

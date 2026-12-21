@@ -9,7 +9,7 @@ const fsp = fs.promises;
 const path = require('path');
 const { fetchJson, downloadFile, pool, applyMirror } = require('./net');
 const { versionDir, mergeVersionJson, baseVersionId } = require('./version');
-const { rulesAllow, libraryArtifact, osName, extractNatives, uniqLibraries } = require('./install');
+const { rulesAllow, libraryArtifact, nativeArtifact, extractNatives, uniqLibraries } = require('./install');
 const { inspectClientJar } = require('./clientjar');
 
 const ASSET_CONCURRENCY = Number(process.env.SPL_ASSET_CONCURRENCY) || 96;
@@ -75,17 +75,12 @@ async function repairVersion(versionId, opts = {}) {
       const st = await sizeOf(dest);
       if (st < 0 || (art.size && st !== art.size)) queueMissing({ lib, art, dest });
     }
-    if (lib.natives) {
-      const key = lib.natives[osName()];
-      const cls = key && lib.downloads && lib.downloads.classifiers
-        ? lib.downloads.classifiers[key.replace('${arch}', process.arch === 'ia32' ? '32' : '64')]
-        : null;
-      if (cls && cls.url && cls.path) {
-        const dest = path.join(gameDir, 'libraries', cls.path);
-        const st = await sizeOf(dest);
-        if (st < 0 || (cls.size && st !== cls.size)) {
-          queueMissing({ lib, art: cls, dest, native: true });
-        }
+    const nativeArt = nativeArtifact(lib);
+    if (nativeArt) {
+      const dest = path.join(gameDir, 'libraries', nativeArt.path);
+      const st = await sizeOf(dest);
+      if (st < 0 || (nativeArt.size && st !== nativeArt.size)) {
+        queueMissing({ lib, art: nativeArt, dest, native: true });
       }
     }
   }
