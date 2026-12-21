@@ -12,8 +12,22 @@ function parseAnnounce(text) {
   return { motd: motd[1].replace(/§[0-9a-fk-or]/g, '').trim(), port: Number(port[1]), raw: text };
 }
 
-function startLanScan(onServer) {
+function normalizePort(value) {
+  const n = Number(value);
+  return Number.isInteger(n) && n >= 1 && n <= 65535 ? n : 0;
+}
+
+/** 端口列表：默认端口 4445 保留 4445/4446 双端口兼容；设置自定义端口后只监听该端口 */
+function lanPorts(port) {
+  const n = normalizePort(port);
+  if (!n || n === 4445) return [4445, 4446];
+  return [n];
+}
+
+function startLanScan(onServer, opts = {}) {
   const sockets = [];
+  const portArg = opts && typeof opts === 'object' ? opts.port : opts;
+  const ports = lanPorts(portArg);
 
   const listen = (port) => {
     const socket = dgram.createSocket({ type: 'udp4', reuseAddr: true });
@@ -30,12 +44,12 @@ function startLanScan(onServer) {
     sockets.push(socket);
   };
 
-  listen(4445);
-  listen(4446);
+  ports.forEach(listen);
 
   return {
+    ports: ports.slice(),
     close: () => sockets.forEach((s) => { try { s.close(); } catch {} }),
   };
 }
 
-module.exports = { startLanScan, parseAnnounce };
+module.exports = { startLanScan, parseAnnounce, lanPorts, normalizePort };

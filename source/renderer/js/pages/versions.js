@@ -547,6 +547,7 @@
         const freeMB = info.freeMem || Math.round(totalMB * 0.55);
         const usedMB = Math.max(0, totalMB - freeMB);
         const allocMB = memMode === 'custom' && Number(vc.maxMemory) ? Number(vc.maxMemory) : s.maxMemory || s.defaultMemory || totalMB;
+        const memMax = PCL.memSliderMax(totalMB, allocMB);
         const fmtGB = (mb) => (mb >= 1024 ? (mb / 1024).toFixed(1) + ' GB' : Math.round(mb) + ' MB');
         const usedPct = Math.min(100, (usedMB / totalMB) * 100);
         const allocPct = Math.min(100, (allocMB / totalMB) * 100);
@@ -593,7 +594,7 @@
               <label class="skin-radio ${memMode === 'custom' ? 'on' : ''}" data-memmode="custom"><span class="radio-dot"></span>自定义</label>
             </div>
             <div class="vd-mem-slider ${memMode === 'custom' ? '' : 'hidden'}">
-              <input class="mem-range" id="vdMemRange" type="range" min="512" max="8192" step="256" value="${allocMB}" />
+              <input class="mem-range" id="vdMemRange" type="range" min="512" max="${memMax}" step="256" value="${allocMB}" title="可分配上限 ${memMax} MB（按物理内存约 75%，至少 8 GB）" />
               <span class="vd-mem-val" id="vdMemVal">${fmtGB(allocMB)}</span>
             </div>
             <div class="set-row vd-row mt-8"><label>启动游戏前进行内存优化</label>

@@ -2562,12 +2562,16 @@ body[data-page="version"] .view { padding: 0; display: flex; }
 .set-java .select { flex: 1; min-width: 0; height: 26px; font-size: 12px; }
 .set-java .btn { flex: 0 0 auto; height: 26px; font-size: 11.5px; }
 
-.mem-head { display: flex; justify-content: space-between; align-items: center; font-size: 12px; margin-bottom: 9px; }
-.mem-value { color: var(--accent); font-weight: 600; }
+.mem-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 12px; margin-bottom: 9px; }
+.mem-title { display: inline-flex; align-items: center; gap: 10px; min-width: 0; }
+.mem-auto { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 400; color: var(--text-2); cursor: pointer; white-space: nowrap; }
+.mem-auto input { margin: 0; accent-color: var(--accent); }
+.mem-value { color: var(--accent); font-weight: 600; white-space: nowrap; }
 .mem-range {
   width: 100%; height: 4px; appearance: none; border-radius: 3px; outline: none;
   background: linear-gradient(90deg, #5aa7ef 0%, #a9cdf3 55%, #e2edf9 100%);
 }
+.mem-range:disabled { opacity: 0.45; cursor: not-allowed; }
 .mem-range::-webkit-slider-thumb {
   appearance: none; width: 12px; height: 12px; border-radius: 50%;
   background: #fff; border: 1px solid #2f86dd; box-shadow: 0 1px 2px rgba(20, 50, 90, 0.25);
@@ -3224,7 +3228,7 @@ body:has(.launch-power) .web-note{display:none}
       <div class="brand">
         <span class="brand-mark">SPL</span>
         <span class="brand-logo">StartPro</span>
-        <span class="brand-ver" id="brandVer">1.5.20</span><span class="web-tag">WEB</span>
+        <span class="brand-ver" id="brandVer">1.5.21</span><span class="web-tag">WEB</span>
       </div>
       <div class="vdtb" id="vdBar" hidden>
         <button class="vd-back" id="vdBack" title="返回">
@@ -4175,6 +4179,16 @@ window.Icons = (() => {
       i++;
     }
     return `${v.toFixed(v >= 10 || i === 0 ? 0 : 1)} ${u[i]}`;
+  };
+
+  // 内存滑条上限：至少保留原有 8 GB 兼容范围，物理内存更大时放宽到约 75%（按 256 MB 对齐），
+  // 并保证已保存的自定义值不会被滑条截断。
+  PCL.memSliderMax = (totalMB, currentMB = 0) => {
+    const step = 256;
+    const total = Number(totalMB) > 0 ? Number(totalMB) : 8192;
+    const cap = Math.max(8192, Math.floor((total * 0.75) / step) * step);
+    const current = Math.max(0, Number(currentMB) || 0);
+    return Math.max(cap, Math.ceil(current / step) * step);
   };
 
   PCL.fmtTime = (iso) => {
@@ -6467,6 +6481,7 @@ window.Icons = (() => {
         const freeMB = info.freeMem || Math.round(totalMB * 0.55);
         const usedMB = Math.max(0, totalMB - freeMB);
         const allocMB = memMode === 'custom' && Number(vc.maxMemory) ? Number(vc.maxMemory) : s.maxMemory || s.defaultMemory || totalMB;
+        const memMax = PCL.memSliderMax(totalMB, allocMB);
         const fmtGB = (mb) => (mb >= 1024 ? (mb / 1024).toFixed(1) + ' GB' : Math.round(mb) + ' MB');
         const usedPct = Math.min(100, (usedMB / totalMB) * 100);
         const allocPct = Math.min(100, (allocMB / totalMB) * 100);
@@ -6513,7 +6528,7 @@ window.Icons = (() => {
               <label class="skin-radio ${memMode === 'custom' ? 'on' : ''}" data-memmode="custom"><span class="radio-dot"></span>自定义</label>
             </div>
             <div class="vd-mem-slider ${memMode === 'custom' ? '' : 'hidden'}">
-              <input class="mem-range" id="vdMemRange" type="range" min="512" max="8192" step="256" value="${allocMB}" />
+              <input class="mem-range" id="vdMemRange" type="range" min="512" max="${memMax}" step="256" value="${allocMB}" title="可分配上限 ${memMax} MB（按物理内存约 75%，至少 8 GB）" />
               <span class="vd-mem-val" id="vdMemVal">${fmtGB(allocMB)}</span>
             </div>
             <div class="set-row vd-row mt-8"><label>启动游戏前进行内存优化</label>
@@ -8526,7 +8541,10 @@ window.Icons = (() => {
   P.multiplayer = {
     render(state) {
       const srv = state.lanServers || [];
-      const scanning = !!state.pageData.lanScanning;
+      const enabled = state.settings.lanEnabled !== false;
+      const scanning = enabled && !!state.pageData.lanScanning;
+      const portRaw = Number(state.settings.lanPort);
+      const watchPorts = portRaw >= 1 && portRaw <= 65535 && portRaw !== 4445 ? String(portRaw) : '4445 / 4446';
 
       const list = srv.length
         ? srv
@@ -8542,7 +8560,11 @@ window.Icons = (() => {
             )
             .join('')
         : `<div class="empty">${
-            scanning ? '正在监听局域网广播…<br/><span class="tiny">请在游戏内按 Esc → 对局域网开放</span>' : '尚未发现局域网房间'
+            !enabled
+              ? '已在「设置 → 联机」关闭局域网发现<br/><span class="tiny">重新开启后返回本页即可开始扫描</span>'
+              : scanning
+                ? '正在监听局域网广播…<br/><span class="tiny">请在游戏内按 Esc → 对局域网开放</span>'
+                : '尚未发现局域网房间'
           }</div>`;
 
       return `
@@ -8551,13 +8573,13 @@ window.Icons = (() => {
           <div class="dl-head" style="margin:0">
             <div>
               <div class="title">局域网联机</div>
-              <div class="desc">监听 Minecraft 的 UDP 4445 广播，自动发现同一网络内「对局域网开放」的世界。</div>
+              <div class="desc">监听 Minecraft 的 UDP ${watchPorts} 广播，自动发现同一网络内「对局域网开放」的世界。</div>
             </div>
           </div>
         </div>
         <div class="flex gap-8 center">
-          <span class="lan-status"><span class="dot" style="background:${scanning ? 'var(--success)' : '#c3cedb'};box-shadow:${scanning ? '0 0 0 3px rgba(47,160,96,.15)' : 'none'}"></span>${scanning ? '监听中' : '未开启'}</span>
-          <button class="btn ${scanning ? '' : 'primary'}" id="btnLan">${scanning ? '停止监听' : '开始扫描'}</button>
+          <span class="lan-status"><span class="dot" style="background:${scanning ? 'var(--success)' : '#c3cedb'};box-shadow:${scanning ? '0 0 0 3px rgba(47,160,96,.15)' : 'none'}"></span>${!enabled ? '已在设置中关闭' : scanning ? '监听中' : '未开启'}</span>
+          <button class="btn ${scanning || !enabled ? '' : 'primary'}" id="btnLan" ${enabled ? '' : 'disabled title="可在 设置 → 联机 中重新开启"'}>${scanning ? '停止监听' : '开始扫描'}</button>
         </div>
       </div>
 
@@ -8591,12 +8613,28 @@ window.Icons = (() => {
       const btn = PCL.$('#btnLan', root);
       if (btn)
         btn.addEventListener('click', async () => {
-          state.pageData.lanScanning = !state.pageData.lanScanning;
-          if (state.pageData.lanScanning) {
-            await API.lan.start();
+          if (state.settings.lanEnabled === false) {
+            PCL.toast('局域网发现已在设置中关闭', 'error', 2400);
+            return;
+          }
+          if (!state.pageData.lanScanning) {
+            let r = { ok: true };
+            try {
+              r = await API.lan.start();
+            } catch (e) {
+              r = { ok: false, error: String((e && e.message) || e) };
+            }
+            if (!r || r.ok === false) {
+              state.pageData.lanScanning = false;
+              PCL.toast((r && r.error) || '无法开始监听局域网广播', 'error', 3200);
+              PCL.render();
+              return;
+            }
+            state.pageData.lanScanning = true;
             PCL.toast('已开始监听局域网广播', 'success', 1800);
           } else {
-            await API.lan.stop();
+            await API.lan.stop().catch(() => {});
+            state.pageData.lanScanning = false;
             state.lanServers = [];
           }
           PCL.render();
@@ -8707,9 +8745,12 @@ window.Icons = (() => {
       )
       .join('');
     const winCustom = s.windowMode === 'custom';
-    const autoMem = s.defaultMemory || 8192;
-    const memVal = s.maxMemory || autoMem;
-    const memText = s.maxMemory ? `${s.maxMemory} MB` : `自动（${autoMem} MB）`;
+    const autoMem = Number(s.defaultMemory) || 8192;
+    const memAuto = !(Number(s.maxMemory) > 0);
+    const memVal = memAuto ? autoMem : Number(s.maxMemory);
+    const totalMem = Number(s.totalMem) || 0;
+    const memMax = PCL.memSliderMax(totalMem, memVal);
+    const memText = memAuto ? `自动（${autoMem} MB）` : `${memVal} MB`;
 
     const skin = [
       ['random', '随机'],
@@ -8823,9 +8864,15 @@ window.Icons = (() => {
 
       <div class="card settings-card mt-12">
         <div class="card-title">内存</div>
-        <div class="mem-head"><span>分配给游戏的内存</span><span id="memLabel" class="mem-value">${memText}</span></div>
-        <input class="mem-range" id="setMemRange" type="range" min="512" max="8192" step="256" value="${memVal}" />
-        <div class="mem-scale"><span>512 MB</span><span>物理内存 ${Math.round((s.totalMem || 0) / 1024)} GB</span><span>8192 MB</span></div>
+        <div class="mem-head">
+          <span class="mem-title">分配给游戏的内存
+            <label class="mem-auto"><input type="checkbox" id="setMemAuto" ${memAuto ? 'checked' : ''} />自动分配</label>
+          </span>
+          <span id="memLabel" class="mem-value">${memText}</span>
+        </div>
+        <input class="mem-range" id="setMemRange" type="range" min="512" max="${memMax}" step="256" value="${memVal}" ${memAuto ? 'disabled' : ''} />
+        <div class="mem-scale"><span>512 MB</span><span>物理内存 ${totalMem ? (totalMem / 1024).toFixed(1) + ' GB' : '未知'}</span><span>${memMax} MB</span></div>
+        <div class="tiny muted mt-6" id="memHint">${memAuto ? '当前自动按物理内存的 1/4 分配并封顶 8 GB；取消勾选“自动分配”后可手动调整。' : `当前手动分配 ${memVal} MB；重新勾选“自动分配”可恢复自动模式。`}</div>
       </div>`;
   }
 
@@ -8884,10 +8931,26 @@ window.Icons = (() => {
     PCL.$('#setH', root)?.addEventListener('change', (e) => PCL.saveSettings({ gameHeight: Number(e.target.value) || 480 }));
 
     const range = PCL.$('#setMemRange', root);
+    const memAutoBox = PCL.$('#setMemAuto', root);
+    if (memAutoBox)
+      memAutoBox.addEventListener('change', async () => {
+        if (memAutoBox.checked) {
+          await PCL.saveSettings({ maxMemory: 0 });
+          PCL.toast('已恢复自动分配内存', 'success', 1600);
+        } else {
+          const cur = Math.max(512, Number(range && range.value) || Number(state.settings.defaultMemory) || 8192);
+          await PCL.saveSettings({ maxMemory: cur });
+          PCL.toast(`已切换为手动分配 ${cur} MB`, 'success', 1600);
+        }
+        PCL.render();
+      });
     if (range) {
       const label = PCL.$('#memLabel', root);
+      const hint = PCL.$('#memHint', root);
       range.addEventListener('input', () => {
-        if (label) label.textContent = `${range.value} MB`;
+        const mb = Number(range.value) || 0;
+        if (label) label.textContent = `${mb} MB`;
+        if (hint && !memAutoBox?.checked) hint.textContent = `当前手动分配 ${mb} MB；重新勾选“自动分配”可恢复自动模式。`;
       });
       range.addEventListener('change', () => PCL.saveSettings({ maxMemory: Number(range.value) || 0 }));
     }
@@ -8988,25 +9051,40 @@ window.Icons = (() => {
 
   /* ---------------------- 联机 ---------------------- */
   function networkHtml(state, s) {
+    const lanEnabled = s.lanEnabled !== false;
+    const lanPort = Number(s.lanPort) >= 1 && Number(s.lanPort) <= 65535 ? Number(s.lanPort) : 4445;
     return `
       <div class="card settings-card">
         <div class="card-title">联机</div>
         <div class="set-row">
           <label>局域网发现</label>
-          <div class="control"><div class="switch ${s.lanEnabled !== false ? 'on' : ''}" data-switch="lanEnabled"></div>
-          <span class="hint">监听 UDP 4445，自动发现「对局域网开放」的房间</span></div>
+          <div class="control"><div class="switch ${lanEnabled ? 'on' : ''}" data-switch="lanEnabled"></div>
+          <span class="hint">${lanEnabled ? `监听 UDP ${lanPort === 4445 ? '4445 / 4446' : lanPort}，自动发现「对局域网开放」的房间` : '已关闭：联机页不会启动监听，也不会接收房间广播'}</span></div>
         </div>
         <div class="set-row">
           <label>监听端口</label>
-          <input class="input" id="setLanPort" type="number" value="${s.lanPort || 4445}" style="max-width:120px" />
+          <input class="input" id="setLanPort" type="number" min="1" max="65535" value="${lanPort}" style="max-width:120px" ${lanEnabled ? '' : 'disabled title="请先开启局域网发现"'} />
         </div>
-        <div class="tiny muted mt-8">联机页只负责发现与复制地址，进入游戏后仍需在「多人游戏」中粘贴连接。</div>
+        <div class="tiny muted mt-8">默认端口 4445 会同时兼容游戏广播的 4445 / 4446；改成其他端口后只监听自定义端口。修改开关或端口会停止当前监听，需要回到「联机」页重新点“开始扫描”。进入游戏后仍需在「多人游戏」中粘贴连接。</div>
       </div>`;
   }
 
-  function mountNetwork(root) {
-    bindSwitch(root, 'lanEnabled', PCL.state);
-    PCL.$('#setLanPort', root)?.addEventListener('change', (e) => PCL.saveSettings({ lanPort: Number(e.target.value) || 4445 }));
+  function mountNetwork(root, state) {
+    bindSwitch(root, 'lanEnabled', state);
+    PCL.$('#setLanPort', root)?.addEventListener('change', async (e) => {
+      const raw = Math.round(Number(e.target.value));
+      const port = Number.isInteger(raw) && raw >= 1 && raw <= 65535 ? raw : 4445;
+      const wasScanning = !!state.pageData.lanScanning;
+      e.target.value = port;
+      if (wasScanning) {
+        await API.lan.stop().catch(() => {});
+        state.pageData.lanScanning = false;
+        state.lanServers = [];
+      }
+      await PCL.saveSettings({ lanPort: port });
+      PCL.toast(wasScanning ? '监听端口已更新，请重新开始扫描' : '监听端口已保存', 'success', 2000);
+      PCL.render();
+    });
   }
 
   /* ---------------------- 个性化 ---------------------- */
@@ -9495,6 +9573,15 @@ window.Icons = (() => {
         if (key === 'versionIsolation') {
           state.settings.versionIsolation = el.classList.contains('on');
           PCL.$$(`[data-switch="versionIsolation"]`, root).forEach((x) => x.classList.toggle('on', el.classList.contains('on')));
+        }
+        if (key === 'lanEnabled') {
+          if (!on) {
+            // 主进程在 settings:set 里会关闭正在监听的 socket；这里同步清掉界面里的扫描状态
+            state.pageData.lanScanning = false;
+            state.lanServers = [];
+          }
+          // 重新渲染以更新提示文案与端口输入框的禁用状态
+          PCL.render();
         }
       })
     );

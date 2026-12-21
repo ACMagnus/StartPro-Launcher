@@ -348,12 +348,19 @@ function publicAccounts() {
 
 function publicSettings() {
   const data = config.get();
+  // 这些是只存在于运行时/系统环境的展示字段，不写入 config.json；
+  // settings:get 与 settings:set 必须返回同一套结构，否则保存任意设置后界面会丢掉内存/配置目录等信息。
+  let userData = config.root;
+  try {
+    if (app.getPath) userData = app.getPath('userData') || config.root;
+  } catch {}
   return {
     ...data,
     accounts: publicAccounts(),
     defaultMemory: launchMod.defaultMemory(),
-    totalMem: Math.round(require('os').totalmem() / 1024 / 1024),
+    totalMem: Math.round(os.totalmem() / 1024 / 1024),
     mirrorHosts: MIRROR_HOSTS,
+    userData,
   };
 }
 
@@ -403,7 +410,16 @@ function registerIpc() {
       // 手动换到另一个游戏目录时，旧版本的名称在新目录通常无效；未显式指定版本就清空，避免诊断/启动读到悬空版本
       if (abs !== prevDir && !Object.prototype.hasOwnProperty.call(patch, 'version')) patch.version = '';
     }
-    const data = config.set(patch);
+    if (patch && Object.prototype.hasOwnProperty.call(patch, 'lanPort')) {
+      const n = Math.round(Number(patch.lanPort));
+      patch = { ...patch, lanPort: Number.isInteger(n) && n >= 1 && n <= 65535 ? n : 4445 };
+    }
+    config.set(patch);
+    if (patch && (patch.lanEnabled === false || Object.prototype.hasOwnProperty.call(patch, 'lanPort')) && lanScanner) {
+      // 关闭发现或修改监听端口后，旧的监听 socket 必须立即释放；下次「开始扫描」按新配置重新绑定
+      try { lanScanner.close(); } catch {}
+      lanScanner = null;
+    }
     if (patch && patch.windowOpacity != null && win && !win.isDestroyed()) {
       try {
         win.setOpacity(Math.max(0.5, Math.min(1, Number(patch.windowOpacity || 100) / 100)));
@@ -414,7 +430,7 @@ function registerIpc() {
       manifestCache = null;
       manifestMirror = null;
     }
-    return { ...data, accounts: publicAccounts() };
+    return publicSettings();
   });
 
   handle('task:cancel', () => ({ ok: true, cancelled: net.cancelAllActive() }));
@@ -730,7 +746,7 @@ function registerIpc() {
     if (!acc || acc.type !== 'msa' || !acc.accessToken) return { ok: false };
     try {
       const res = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.20' },
+        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.21' },
         signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) return { ok: false };
@@ -1861,9 +1877,12 @@ function registerIpc() {
 
   // —— 联机 ——
   handle('lan:start', async () => {
-    if (lanScanner) return { ok: true };
-    lanScanner = lanscan.startLanScan((server) => send('lan:server', server));
-    return { ok: true };
+    if (config.get('lanEnabled') === false) {
+      return { ok: false, error: '局域网发现在设置中被关闭，可在 设置 → 联机 中重新开启' };
+    }
+    if (lanScanner) return { ok: true, ports: lanScanner.ports || [] };
+    lanScanner = lanscan.startLanScan((server) => send('lan:server', server), { port: config.get('lanPort') });
+    return { ok: true, ports: lanScanner.ports || [] };
   });
   handle('lan:stop', () => {
     if (lanScanner) {

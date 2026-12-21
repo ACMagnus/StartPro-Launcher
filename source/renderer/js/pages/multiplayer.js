@@ -6,7 +6,10 @@
   P.multiplayer = {
     render(state) {
       const srv = state.lanServers || [];
-      const scanning = !!state.pageData.lanScanning;
+      const enabled = state.settings.lanEnabled !== false;
+      const scanning = enabled && !!state.pageData.lanScanning;
+      const portRaw = Number(state.settings.lanPort);
+      const watchPorts = portRaw >= 1 && portRaw <= 65535 && portRaw !== 4445 ? String(portRaw) : '4445 / 4446';
 
       const list = srv.length
         ? srv
@@ -22,7 +25,11 @@
             )
             .join('')
         : `<div class="empty">${
-            scanning ? '正在监听局域网广播…<br/><span class="tiny">请在游戏内按 Esc → 对局域网开放</span>' : '尚未发现局域网房间'
+            !enabled
+              ? '已在「设置 → 联机」关闭局域网发现<br/><span class="tiny">重新开启后返回本页即可开始扫描</span>'
+              : scanning
+                ? '正在监听局域网广播…<br/><span class="tiny">请在游戏内按 Esc → 对局域网开放</span>'
+                : '尚未发现局域网房间'
           }</div>`;
 
       return `
@@ -31,13 +38,13 @@
           <div class="dl-head" style="margin:0">
             <div>
               <div class="title">局域网联机</div>
-              <div class="desc">监听 Minecraft 的 UDP 4445 广播，自动发现同一网络内「对局域网开放」的世界。</div>
+              <div class="desc">监听 Minecraft 的 UDP ${watchPorts} 广播，自动发现同一网络内「对局域网开放」的世界。</div>
             </div>
           </div>
         </div>
         <div class="flex gap-8 center">
-          <span class="lan-status"><span class="dot" style="background:${scanning ? 'var(--success)' : '#c3cedb'};box-shadow:${scanning ? '0 0 0 3px rgba(47,160,96,.15)' : 'none'}"></span>${scanning ? '监听中' : '未开启'}</span>
-          <button class="btn ${scanning ? '' : 'primary'}" id="btnLan">${scanning ? '停止监听' : '开始扫描'}</button>
+          <span class="lan-status"><span class="dot" style="background:${scanning ? 'var(--success)' : '#c3cedb'};box-shadow:${scanning ? '0 0 0 3px rgba(47,160,96,.15)' : 'none'}"></span>${!enabled ? '已在设置中关闭' : scanning ? '监听中' : '未开启'}</span>
+          <button class="btn ${scanning || !enabled ? '' : 'primary'}" id="btnLan" ${enabled ? '' : 'disabled title="可在 设置 → 联机 中重新开启"'}>${scanning ? '停止监听' : '开始扫描'}</button>
         </div>
       </div>
 
@@ -71,12 +78,28 @@
       const btn = PCL.$('#btnLan', root);
       if (btn)
         btn.addEventListener('click', async () => {
-          state.pageData.lanScanning = !state.pageData.lanScanning;
-          if (state.pageData.lanScanning) {
-            await API.lan.start();
+          if (state.settings.lanEnabled === false) {
+            PCL.toast('局域网发现已在设置中关闭', 'error', 2400);
+            return;
+          }
+          if (!state.pageData.lanScanning) {
+            let r = { ok: true };
+            try {
+              r = await API.lan.start();
+            } catch (e) {
+              r = { ok: false, error: String((e && e.message) || e) };
+            }
+            if (!r || r.ok === false) {
+              state.pageData.lanScanning = false;
+              PCL.toast((r && r.error) || '无法开始监听局域网广播', 'error', 3200);
+              PCL.render();
+              return;
+            }
+            state.pageData.lanScanning = true;
             PCL.toast('已开始监听局域网广播', 'success', 1800);
           } else {
-            await API.lan.stop();
+            await API.lan.stop().catch(() => {});
+            state.pageData.lanScanning = false;
             state.lanServers = [];
           }
           PCL.render();

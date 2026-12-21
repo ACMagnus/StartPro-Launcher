@@ -26,6 +26,8 @@ const DEFAULTS = {
   customInfo: 'StartPro',
   launcherVisibility: 'keep',
   processPriority: 'normal',
+  lanEnabled: true, // 局域网房间自动发现开关（联机页「开始扫描」）
+  lanPort: 4445, // 默认监听 4445/4446；改为其他端口后只监听自定义端口
   windowMode: 'default',
   skinModel: 'random',
   versionSettings: {},

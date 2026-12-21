@@ -243,7 +243,7 @@ async function main() {
   assert(handlers['launch:start'] && handlers['launch:stop'], 'main.js 未注册启动相关 IPC');
 
   const acc = await call('accounts:addOffline', 'Tester');
-  await call('settings:set', {
+  const initSetRes = await call('settings:set', {
     gameDir,
     version: '1.0',
     account: acc.id,
@@ -251,7 +251,16 @@ async function main() {
     javaPath: '',
     launcherVisibility: 'keep',
   });
-  ok('主进程 IPC 与测试配置已就绪', (await call('settings:get')).version === '1.0');
+  const initGetRes = await call('settings:get');
+  ok('主进程 IPC 与测试配置已就绪', initGetRes.version === '1.0');
+  ok(
+    'settings:set 与 settings:get 返回一致的运行时字段（内存、下载源、配置目录）',
+    initSetRes.version === '1.0'
+      && initSetRes.defaultMemory === initGetRes.defaultMemory && Number(initSetRes.defaultMemory) > 0
+      && initSetRes.totalMem === initGetRes.totalMem && initSetRes.totalMem > 0
+      && !!initSetRes.mirrorHosts && initSetRes.mirrorHosts.official && initSetRes.mirrorHosts.bmclapi
+      && initSetRes.userData === paths.userData && initGetRes.userData === paths.userData
+  );
 
   // 1. 准备阶段并发启动被拒绝，且启动中的版本不能被删除/重命名/修复
   scenario.pickMode = 'defer';
@@ -455,6 +464,22 @@ async function main() {
       && getAccountRes.accounts.some((a) => a.id === 'privacy-msa' && a.name === 'Privacy' && a.type === 'msa')
       && addAccountRes.name === 'PrivacyOffline' && listAfterAdd.some((a) => a.id === addAccountRes.id)
       && !removeAccountRes.some((a) => a.id === 'privacy-msa')
+  );
+
+  // 8. 局域网发现开关与端口设置真正驱动后端：默认开启 4445，关闭后禁止启动监听，端口校验并保存
+  const lanDefaults = await call('settings:get');
+  ok('联机发现默认开启且监听端口为 4445', lanDefaults.lanEnabled === true && lanDefaults.lanPort === 4445);
+  const lanOffSet = await call('settings:set', { lanEnabled: false });
+  const lanDenied = await call('lan:start');
+  ok(
+    '关闭局域网发现后 lan:start 明确拒绝且不会开始监听',
+    lanOffSet.lanEnabled === false && lanDenied && lanDenied.ok === false && /关闭/.test(lanDenied.error)
+  );
+  const lanFixed = await call('settings:set', { lanEnabled: true, lanPort: 70000 });
+  const lanCustom = await call('settings:set', { lanPort: 25590 });
+  ok(
+    '联机端口非法值回退 4445，合法自定义端口可保存',
+    lanFixed.lanPort === 4445 && lanCustom.lanPort === 25590 && lanCustom.lanEnabled === true
   );
 
   console.log(`\n主进程启动 IPC 集成回归：${pass}/${pass} 通过`);

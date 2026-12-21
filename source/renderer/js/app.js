@@ -56,6 +56,16 @@
     return `${v.toFixed(v >= 10 || i === 0 ? 0 : 1)} ${u[i]}`;
   };
 
+  // 内存滑条上限：至少保留原有 8 GB 兼容范围，物理内存更大时放宽到约 75%（按 256 MB 对齐），
+  // 并保证已保存的自定义值不会被滑条截断。
+  PCL.memSliderMax = (totalMB, currentMB = 0) => {
+    const step = 256;
+    const total = Number(totalMB) > 0 ? Number(totalMB) : 8192;
+    const cap = Math.max(8192, Math.floor((total * 0.75) / step) * step);
+    const current = Math.max(0, Number(currentMB) || 0);
+    return Math.max(cap, Math.ceil(current / step) * step);
+  };
+
   PCL.fmtTime = (iso) => {
     if (!iso) return '—';
     const d = new Date(iso);

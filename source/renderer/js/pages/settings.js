@@ -77,9 +77,12 @@
       )
       .join('');
     const winCustom = s.windowMode === 'custom';
-    const autoMem = s.defaultMemory || 8192;
-    const memVal = s.maxMemory || autoMem;
-    const memText = s.maxMemory ? `${s.maxMemory} MB` : `自动（${autoMem} MB）`;
+    const autoMem = Number(s.defaultMemory) || 8192;
+    const memAuto = !(Number(s.maxMemory) > 0);
+    const memVal = memAuto ? autoMem : Number(s.maxMemory);
+    const totalMem = Number(s.totalMem) || 0;
+    const memMax = PCL.memSliderMax(totalMem, memVal);
+    const memText = memAuto ? `自动（${autoMem} MB）` : `${memVal} MB`;
 
     const skin = [
       ['random', '随机'],
@@ -193,9 +196,15 @@
 
       <div class="card settings-card mt-12">
         <div class="card-title">内存</div>
-        <div class="mem-head"><span>分配给游戏的内存</span><span id="memLabel" class="mem-value">${memText}</span></div>
-        <input class="mem-range" id="setMemRange" type="range" min="512" max="8192" step="256" value="${memVal}" />
-        <div class="mem-scale"><span>512 MB</span><span>物理内存 ${Math.round((s.totalMem || 0) / 1024)} GB</span><span>8192 MB</span></div>
+        <div class="mem-head">
+          <span class="mem-title">分配给游戏的内存
+            <label class="mem-auto"><input type="checkbox" id="setMemAuto" ${memAuto ? 'checked' : ''} />自动分配</label>
+          </span>
+          <span id="memLabel" class="mem-value">${memText}</span>
+        </div>
+        <input class="mem-range" id="setMemRange" type="range" min="512" max="${memMax}" step="256" value="${memVal}" ${memAuto ? 'disabled' : ''} />
+        <div class="mem-scale"><span>512 MB</span><span>物理内存 ${totalMem ? (totalMem / 1024).toFixed(1) + ' GB' : '未知'}</span><span>${memMax} MB</span></div>
+        <div class="tiny muted mt-6" id="memHint">${memAuto ? '当前自动按物理内存的 1/4 分配并封顶 8 GB；取消勾选“自动分配”后可手动调整。' : `当前手动分配 ${memVal} MB；重新勾选“自动分配”可恢复自动模式。`}</div>
       </div>`;
   }
 
@@ -254,10 +263,26 @@
     PCL.$('#setH', root)?.addEventListener('change', (e) => PCL.saveSettings({ gameHeight: Number(e.target.value) || 480 }));
 
     const range = PCL.$('#setMemRange', root);
+    const memAutoBox = PCL.$('#setMemAuto', root);
+    if (memAutoBox)
+      memAutoBox.addEventListener('change', async () => {
+        if (memAutoBox.checked) {
+          await PCL.saveSettings({ maxMemory: 0 });
+          PCL.toast('已恢复自动分配内存', 'success', 1600);
+        } else {
+          const cur = Math.max(512, Number(range && range.value) || Number(state.settings.defaultMemory) || 8192);
+          await PCL.saveSettings({ maxMemory: cur });
+          PCL.toast(`已切换为手动分配 ${cur} MB`, 'success', 1600);
+        }
+        PCL.render();
+      });
     if (range) {
       const label = PCL.$('#memLabel', root);
+      const hint = PCL.$('#memHint', root);
       range.addEventListener('input', () => {
-        if (label) label.textContent = `${range.value} MB`;
+        const mb = Number(range.value) || 0;
+        if (label) label.textContent = `${mb} MB`;
+        if (hint && !memAutoBox?.checked) hint.textContent = `当前手动分配 ${mb} MB；重新勾选“自动分配”可恢复自动模式。`;
       });
       range.addEventListener('change', () => PCL.saveSettings({ maxMemory: Number(range.value) || 0 }));
     }
@@ -358,25 +383,40 @@
 
   /* ---------------------- 联机 ---------------------- */
   function networkHtml(state, s) {
+    const lanEnabled = s.lanEnabled !== false;
+    const lanPort = Number(s.lanPort) >= 1 && Number(s.lanPort) <= 65535 ? Number(s.lanPort) : 4445;
     return `
       <div class="card settings-card">
         <div class="card-title">联机</div>
         <div class="set-row">
           <label>局域网发现</label>
-          <div class="control"><div class="switch ${s.lanEnabled !== false ? 'on' : ''}" data-switch="lanEnabled"></div>
-          <span class="hint">监听 UDP 4445，自动发现「对局域网开放」的房间</span></div>
+          <div class="control"><div class="switch ${lanEnabled ? 'on' : ''}" data-switch="lanEnabled"></div>
+          <span class="hint">${lanEnabled ? `监听 UDP ${lanPort === 4445 ? '4445 / 4446' : lanPort}，自动发现「对局域网开放」的房间` : '已关闭：联机页不会启动监听，也不会接收房间广播'}</span></div>
         </div>
         <div class="set-row">
           <label>监听端口</label>
-          <input class="input" id="setLanPort" type="number" value="${s.lanPort || 4445}" style="max-width:120px" />
+          <input class="input" id="setLanPort" type="number" min="1" max="65535" value="${lanPort}" style="max-width:120px" ${lanEnabled ? '' : 'disabled title="请先开启局域网发现"'} />
         </div>
-        <div class="tiny muted mt-8">联机页只负责发现与复制地址，进入游戏后仍需在「多人游戏」中粘贴连接。</div>
+        <div class="tiny muted mt-8">默认端口 4445 会同时兼容游戏广播的 4445 / 4446；改成其他端口后只监听自定义端口。修改开关或端口会停止当前监听，需要回到「联机」页重新点“开始扫描”。进入游戏后仍需在「多人游戏」中粘贴连接。</div>
       </div>`;
   }
 
-  function mountNetwork(root) {
-    bindSwitch(root, 'lanEnabled', PCL.state);
-    PCL.$('#setLanPort', root)?.addEventListener('change', (e) => PCL.saveSettings({ lanPort: Number(e.target.value) || 4445 }));
+  function mountNetwork(root, state) {
+    bindSwitch(root, 'lanEnabled', state);
+    PCL.$('#setLanPort', root)?.addEventListener('change', async (e) => {
+      const raw = Math.round(Number(e.target.value));
+      const port = Number.isInteger(raw) && raw >= 1 && raw <= 65535 ? raw : 4445;
+      const wasScanning = !!state.pageData.lanScanning;
+      e.target.value = port;
+      if (wasScanning) {
+        await API.lan.stop().catch(() => {});
+        state.pageData.lanScanning = false;
+        state.lanServers = [];
+      }
+      await PCL.saveSettings({ lanPort: port });
+      PCL.toast(wasScanning ? '监听端口已更新，请重新开始扫描' : '监听端口已保存', 'success', 2000);
+      PCL.render();
+    });
   }
 
   /* ---------------------- 个性化 ---------------------- */
@@ -865,6 +905,15 @@
         if (key === 'versionIsolation') {
           state.settings.versionIsolation = el.classList.contains('on');
           PCL.$$(`[data-switch="versionIsolation"]`, root).forEach((x) => x.classList.toggle('on', el.classList.contains('on')));
+        }
+        if (key === 'lanEnabled') {
+          if (!on) {
+            // 主进程在 settings:set 里会关闭正在监听的 socket；这里同步清掉界面里的扫描状态
+            state.pageData.lanScanning = false;
+            state.lanServers = [];
+          }
+          // 重新渲染以更新提示文案与端口输入框的禁用状态
+          PCL.render();
         }
       })
     );
