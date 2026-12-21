@@ -575,6 +575,12 @@ function registerIpc() {
     clipboard.writeText(data);
     return { ok: true, chars: data.length };
   });
+  handle('clipboard:writeText', (e, text) => {
+    if (typeof text !== 'string') throw new Error('剪贴板内容必须是文本');
+    if (text.length > 1024 * 1024) throw new Error('复制内容过大');
+    clipboard.writeText(text);
+    return { ok: true, chars: text.length };
+  });
   handle('logs:export', async (e, opts = {}) => {
     const o = opts && typeof opts === 'object' ? opts : {};
     const level = normalizeFilter(o.level);
@@ -1155,7 +1161,7 @@ function registerIpc() {
     if (!acc || acc.type !== 'msa' || !acc.accessToken) return { ok: false };
     try {
       const res = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.35' },
+        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.36' },
         signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) return { ok: false };

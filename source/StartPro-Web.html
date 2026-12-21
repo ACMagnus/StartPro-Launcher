@@ -3305,7 +3305,7 @@ body:has(.launch-power) .web-note{display:none}
       <div class="brand">
         <span class="brand-mark">SPL</span>
         <span class="brand-logo">StartPro</span>
-        <span class="brand-ver" id="brandVer">1.5.35</span><span class="web-tag">WEB</span>
+        <span class="brand-ver" id="brandVer">1.5.36</span><span class="web-tag">WEB</span>
       </div>
       <div class="vdtb" id="vdBar" hidden>
         <button class="vd-back" id="vdBack" title="返回">
@@ -3635,7 +3635,7 @@ window.Icons = (() => {
   }
 
   const MOCK_LAUNCHER_LOGS = [
-    '2026-12-21T07:30:00.000Z [INFO] [app] 启动器已启动 | {"version":"1.5.35","platform":"linux","logLevel":"info"}',
+    '2026-12-21T07:30:00.000Z [INFO] [app] 启动器已启动 | {"version":"1.5.36","platform":"linux","logLevel":"info"}',
     '2026-12-21T07:30:00.120Z [INFO] [window] 创建主窗口 | {"width":1024,"height":640}',
     '2026-12-21T07:30:01.200Z [INFO] [settings] 保存设置 | {"keys":["logLevel"],"logLevel":"debug"}',
     '2026-12-21T07:30:01.250Z [INFO] [settings] 日志级别已切换 | {"level":"debug","file":"浏览器预览不写入本地日志"}',
@@ -3645,7 +3645,7 @@ window.Icons = (() => {
     '2026-12-21T07:30:15.000Z [INFO] [settings] 保存设置 | {"keys":["aiApiKey"],"aiApiKey":"***"}',
   ];
   const MOCK_LAUNCHER_HISTORY = [
-    '2026-12-21T07:20:00.000Z [INFO] [app] 历史轮转日志：启动器上次运行记录 | {"version":"1.5.35","note":"rotated"}',
+    '2026-12-21T07:20:00.000Z [INFO] [app] 历史轮转日志：启动器上次运行记录 | {"version":"1.5.36","note":"rotated"}',
     '2026-12-21T07:20:02.000Z [INFO] [update] 更新检查完成 | {"hasUpdate":false}',
   ];
   const mockLogSummary = (lines) => {
@@ -3707,7 +3707,7 @@ window.Icons = (() => {
     const conclusion = counts.fail ? `发现 ${counts.fail} 个必须处理的问题` : counts.warn ? `发现 ${counts.warn} 个建议优化项` : '全部通过，可以放心启动';
     const text = [
       'StartPro Launcher 诊断与日志报告',
-      '启动器版本: 1.5.35',
+      '启动器版本: 1.5.36',
       '运行平台: 浏览器预览 · 网页版',
       `生成时间: ${new Date().toLocaleString('zh-CN', { hour12: false })}`,
       `诊断时间: ${new Date(result.generatedAt || Date.now()).toLocaleString('zh-CN', { hour12: false })}`,
@@ -4357,6 +4357,13 @@ window.Icons = (() => {
       remove: async (index) => { API.servers._current().splice(index, 1); return { ok: true, servers: API.servers._current().map((x, i) => ({ ...x, index: i })) }; },
       ping: async (ip) => ip.includes('127.0.0.1') ? { ok: false, host: ip, error: '连接被拒绝（服务器未开启或端口错误）' } : { ok: true, host: ip, port: 25565, latency: 68, version: 'Paper 1.21.4', protocol: 769, motd: 'A Minecraft Server\n欢迎游玩', online: 7, max: 20 }
     },
+    clipboard: {
+      writeText: async (text) => {
+        const data = String(text == null ? '' : text);
+        try { if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') await navigator.clipboard.writeText(data); } catch (e) {}
+        return { ok: true, chars: data.length };
+      }
+    },
     lan: { start: async () => ({ ok: true }), stop: async () => ({ ok: true }) },
     news: async () => NEWS,
     appInfo: async () => ({
@@ -4394,6 +4401,11 @@ window.Icons = (() => {
 (function () {
   const PCL = (window.PCL = {});
   const API = window.API;
+
+  // 局域网房间超过 15 秒没有再次广播就视为已关闭（游戏正常每 1.5 秒广播一次），每 5 秒清理一次
+  const LAN_ROOM_TTL = 15000;
+  const LAN_PRUNE_INTERVAL = 5000;
+  let lanPruneTimer = null;
 
   PCL.state = {
     page: 'home',
@@ -4883,6 +4895,57 @@ window.Icons = (() => {
   /* 局部刷新：不带整页重绘，避免滚动跳动 */
   PCL.refresh = async () => PCL.render();
 
+  /** 重绘联机页时保留手动输入框草稿与焦点，避免新房间广播/过期清理打断输入 */
+  async function rerenderLanKeepingDraft() {
+    const el = PCL.$('#lanAddr');
+    const draft = el ? el.value : '';
+    const focused = !!el && document.activeElement === el;
+    await PCL.render();
+    const next = PCL.$('#lanAddr');
+    if (next && draft) next.value = draft;
+    if (next && focused) {
+      try { next.focus(); } catch {}
+    }
+  }
+
+  /**
+   * 清理长时间未再广播的局域网房间；返回移除数量。
+   * lastSeen 缺失的历史/演示条目保留，避免旧数据被误删。
+   */
+  PCL.pruneLanServers = async (now = Date.now(), ttl = LAN_ROOM_TTL) => {
+    const s = PCL.state;
+    const list = Array.isArray(s.lanServers) ? s.lanServers : [];
+    const kept = list.filter((srv) => {
+      const seen = Number(srv && srv.lastSeen);
+      return !Number.isFinite(seen) || seen <= 0 || now - seen <= ttl;
+    });
+    if (kept.length === list.length) return 0;
+    s.lanServers = kept;
+    if (s.page === 'multiplayer') await rerenderLanKeepingDraft();
+    return list.length - kept.length;
+  };
+
+  PCL.startLanPrune = () => {
+    if (lanPruneTimer) return;
+    const tick = () => {
+      if (!PCL.state.pageData.lanScanning || PCL.state.settings.lanEnabled === false) {
+        PCL.stopLanPrune();
+        return;
+      }
+      PCL.pruneLanServers().catch(() => {});
+    };
+    lanPruneTimer = setInterval(tick, LAN_PRUNE_INTERVAL);
+  };
+
+  PCL.stopLanPrune = () => {
+    if (lanPruneTimer) {
+      clearInterval(lanPruneTimer);
+      lanPruneTimer = null;
+    }
+  };
+
+  PCL.isLanPruneRunning = () => !!lanPruneTimer;
+
   /* ------------------------------ 个性化应用 ------------------------------ */
   function hexToRgb(hex) {
     const m = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(String(hex || ''));
@@ -5004,6 +5067,7 @@ window.Icons = (() => {
     const prev = PCL.state.settings || {};
     PCL.state.settings = await API.settings.set(patch);
     PCL.syncGameDataCaches(prev, PCL.state.settings);
+    if (patch && patch.lanEnabled === false) PCL.stopLanPrune();
     // 只改动 AI、Java、内存等设置时不必重新读取背景、皮肤和音乐，避免设置页输入被媒体 I/O 拖慢
     if (Object.keys(patch || {}).some((k) => PERSONAL_SETTING_KEYS.includes(k))) {
       await PCL.applyPersonal();
@@ -5210,13 +5274,21 @@ window.Icons = (() => {
       if (PCL.state.page === 'home') PCL.render();
     });
 
-    // 局域网
+    // 局域网：同一房间（主机 + 房间端口）持续广播时刷新 MOTD 与最后在线时间，不新增卡片；
+    // 新房间或 MOTD 变化时重绘但保留手动连接输入草稿。
     API.on('lan:server', (srv) => {
+      if (!srv || !Number.isFinite(Number(srv.port))) return;
       const s = PCL.state;
-      if (!s.lanServers.find((x) => x.key === srv.key)) {
-        s.lanServers.push(srv);
-        if (PCL.state.page === 'multiplayer') PCL.render();
+      const item = { ...srv, port: Number(srv.port), lastSeen: Date.now() };
+      const existing = s.lanServers.find((x) => x && x.key === item.key);
+      if (existing) {
+        const changed = existing.motd !== item.motd;
+        Object.assign(existing, item);
+        if (changed && s.page === 'multiplayer') rerenderLanKeepingDraft();
+        return;
       }
+      s.lanServers.push(item);
+      if (s.page === 'multiplayer') rerenderLanKeepingDraft();
     });
 
     await PCL.go('home');
@@ -8931,6 +9003,14 @@ window.Icons = (() => {
   const P = (window.PCLPages = window.PCLPages || {});
   const API = window.API;
 
+  /** 房间地址：使用广播来源主机；缺少 host 的历史/异常条目不再伪装成本机 127.0.0.1 */
+  function roomAddr(s) {
+    const hostRaw = String((s && s.host) || '').trim();
+    if (!hostRaw) return `未知主机:${s && s.port != null ? s.port : ''}`;
+    const host = hostRaw.includes(':') && !hostRaw.startsWith('[') ? `[${hostRaw}]` : hostRaw;
+    return `${host}:${s.port}`;
+  }
+
   P.multiplayer = {
     render(state) {
       const srv = state.lanServers || [];
@@ -8941,16 +9021,17 @@ window.Icons = (() => {
 
       const list = srv.length
         ? srv
-            .map(
-              (s, i) => `<div class="server-card" data-srv="${i}">
+            .map((s, i) => {
+              const addr = roomAddr(s);
+              return `<div class="server-card" data-srv="${i}">
             <div class="vicon" style="background:linear-gradient(160deg,#8ab4e8,#3f74b5);width:38px;height:38px">LAN</div>
             <div class="grow" style="min-width:0">
               <div class="motd ellipsis">${PCL.esc(s.motd)}</div>
-              <div class="addr">127.0.0.1:${s.port}</div>
+              <div class="addr">${PCL.esc(addr)}</div>
             </div>
-            <button class="btn small" data-copy="${PCL.esc(s.motd)}:${s.port}">复制地址</button>
-          </div>`
-            )
+            <button class="btn small" data-copy="${PCL.esc(addr)}">复制地址</button>
+          </div>`;
+            })
             .join('')
         : `<div class="empty">${
             !enabled
@@ -9024,9 +9105,11 @@ window.Icons = (() => {
               return;
             }
             state.pageData.lanScanning = true;
+            if (typeof PCL.startLanPrune === 'function') PCL.startLanPrune();
             PCL.toast('已开始监听局域网广播', 'success', 1800);
           } else {
             await API.lan.stop().catch(() => {});
+            if (typeof PCL.stopLanPrune === 'function') PCL.stopLanPrune();
             state.pageData.lanScanning = false;
             state.lanServers = [];
           }
@@ -9051,11 +9134,20 @@ window.Icons = (() => {
     },
   };
 
-  function copy(text) {
-    navigator.clipboard.writeText(text).then(
-      () => PCL.toast('已复制：' + text, 'success', 1800),
-      () => PCL.toast('复制失败，请手动选择文本', 'error')
-    );
+  async function copy(text) {
+    const value = String(text == null ? '' : text);
+    if (!value) return PCL.toast('没有可复制的地址', 'error');
+    try {
+      // 打包后的 Electron 页面运行在 file:// 下，navigator.clipboard 可能因安全上下文/权限不可用；
+      // 优先走主进程 clipboard IPC，确保「复制地址」在桌面端真实可用。
+      const r = API.clipboard && typeof API.clipboard.writeText === 'function'
+        ? await API.clipboard.writeText(value)
+        : await navigator.clipboard.writeText(value);
+      if (r && r.ok === false) throw new Error(r.error || '复制失败');
+      PCL.toast('已复制：' + value, 'success', 1800);
+    } catch (e) {
+      PCL.toast('复制失败，请手动选择文本', 'error');
+    }
   }
 })();
 
@@ -9832,12 +9924,20 @@ window.Icons = (() => {
     PCL.$('#btnImportConfig', root)?.addEventListener('click', async () => {
       const out = PCL.$('#configBackupResult', root);
       try {
+        const prevSettings = PCL.state.settings || {};
         const r = await API.settings.importBackup();
         if (!r || r.ok === false) {
           if (!(r && r.cancelled)) PCL.toast((r && r.error) || '导入失败', 'error', 4000);
           return;
         }
         PCL.state.settings = await API.settings.get();
+        // 主进程在导入关闭局域网发现或修改端口时会立即停止旧监听，界面状态必须同步复位，
+        // 否则会继续显示“监听中”并保留旧房间，用户需要点两次才能重新扫描
+        if (prevSettings.lanEnabled !== PCL.state.settings.lanEnabled || prevSettings.lanPort !== PCL.state.settings.lanPort) {
+          if (typeof PCL.stopLanPrune === 'function') PCL.stopLanPrune();
+          PCL.state.pageData.lanScanning = false;
+          PCL.state.lanServers = [];
+        }
         if (PCL.applyPersonal) await PCL.applyPersonal();
         const ignored = r.ignoredVersion ? `；已忽略本机不存在的版本「${r.ignoredVersion}」` : '';
         const msg = `已恢复 ${r.applied} 项设置${ignored}`;

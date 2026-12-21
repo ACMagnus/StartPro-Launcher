@@ -5,7 +5,7 @@
  */
 const dgram = require('dgram');
 const assert = require('assert');
-const { startLanScan, parseAnnounce, lanPorts, normalizePort } = require('../core/lanscan');
+const { startLanScan, parseAnnounce, lanPorts, normalizePort, normalizeHost } = require('../core/lanscan');
 
 let passed = 0;
 function ok(name, cond) {
@@ -41,6 +41,17 @@ function freeUdpPort() {
   const parsed = parseAnnounce('[MOTD]§a生存§r世界[/MOTD][AD]25566[/AD]');
   ok('解析局域网广播并清洗 MOTD 颜色代码', !!parsed && parsed.motd === '生存世界' && parsed.port === 25566);
   ok('非房间广播被忽略', parseAnnounce('hello') === null && parseAnnounce('[MOTD]只有标题[/MOTD]') === null);
+  ok('非法房间端口被忽略（非数字/0/负数/小数/超范围）',
+    parseAnnounce('[MOTD]坏广播[/MOTD][AD]not-a-port[/AD]') === null
+      && parseAnnounce('[MOTD]坏广播[/MOTD][AD]0[/AD]') === null
+      && parseAnnounce('[MOTD]坏广播[/MOTD][AD]-1[/AD]') === null
+      && parseAnnounce('[MOTD]坏广播[/MOTD][AD]25565.5[/AD]') === null
+      && parseAnnounce('[MOTD]坏广播[/MOTD][AD]70000[/AD]') === null);
+  ok('广播来源主机规范化：去掉 IPv4 映射前缀并回退回环地址',
+    normalizeHost({ address: '192.168.1.20' }) === '192.168.1.20'
+      && normalizeHost({ address: '::ffff:192.168.1.20' }) === '192.168.1.20'
+      && normalizeHost({ address: ' 10.0.0.8 ' }) === '10.0.0.8'
+      && normalizeHost(null) === '127.0.0.1' && normalizeHost({}) === '127.0.0.1');
 
   // 3. 自定义端口实际监听：本机 UDP 单播发送广播，回调应收到对应端口与 MOTD
   const port = await freeUdpPort();
@@ -48,7 +59,7 @@ function freeUdpPort() {
   const sender = dgram.createSocket('udp4');
   let scanner = null;
   try {
-    const got = await new Promise((resolve, reject) => {
+    const gotList = await new Promise((resolve, reject) => {
       let timer = null;
       let repeat = null;
       const finish = (err, value) => {
@@ -57,7 +68,11 @@ function freeUdpPort() {
         if (err) reject(err);
         else resolve(value);
       };
-      scanner = startLanScan((info) => finish(null, info), { port });
+      const received = [];
+      scanner = startLanScan((info) => {
+        received.push(info);
+        if (received.length >= 2) finish(null, received);
+      }, { port });
       ok('自定义端口启动后 ports 字段与配置一致', JSON.stringify(scanner.ports) === JSON.stringify([port]));
       const payload = Buffer.from('[MOTD]§b自定义端口[/MOTD][AD]30001[/AD]', 'utf8');
       const send = () => sender.send(payload, port, '127.0.0.1', () => {});
@@ -65,8 +80,13 @@ function freeUdpPort() {
       send();
       timer = setTimeout(() => finish(new Error(`自定义端口 ${port} 未在 2 秒内收到广播`)), 2000);
     });
-    ok('自定义端口能收到房间广播并返回正确字段',
-      got.motd === '自定义端口' && got.port === 30001 && String(got.key).startsWith(`${port}:`));
+    const got = gotList[0];
+    ok('自定义端口能收到房间广播并携带真实来源主机',
+      got.motd === '自定义端口' && got.port === 30001 && got.host === '127.0.0.1'
+        && got.key === '127.0.0.1:30001');
+    ok('同一房间重复广播保持稳定键值（不会按监听端口或原始报文重复建卡片）',
+      gotList.length === 2 && gotList[1].key === got.key && gotList[1].host === '127.0.0.1'
+        && gotList[1].port === 30001);
   } finally {
     try { scanner && scanner.close(); } catch {}
     try { sender.close(); } catch {}

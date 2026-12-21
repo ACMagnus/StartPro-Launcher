@@ -771,12 +771,20 @@
     PCL.$('#btnImportConfig', root)?.addEventListener('click', async () => {
       const out = PCL.$('#configBackupResult', root);
       try {
+        const prevSettings = PCL.state.settings || {};
         const r = await API.settings.importBackup();
         if (!r || r.ok === false) {
           if (!(r && r.cancelled)) PCL.toast((r && r.error) || '导入失败', 'error', 4000);
           return;
         }
         PCL.state.settings = await API.settings.get();
+        // 主进程在导入关闭局域网发现或修改端口时会立即停止旧监听，界面状态必须同步复位，
+        // 否则会继续显示“监听中”并保留旧房间，用户需要点两次才能重新扫描
+        if (prevSettings.lanEnabled !== PCL.state.settings.lanEnabled || prevSettings.lanPort !== PCL.state.settings.lanPort) {
+          if (typeof PCL.stopLanPrune === 'function') PCL.stopLanPrune();
+          PCL.state.pageData.lanScanning = false;
+          PCL.state.lanServers = [];
+        }
         if (PCL.applyPersonal) await PCL.applyPersonal();
         const ignored = r.ignoredVersion ? `；已忽略本机不存在的版本「${r.ignoredVersion}」` : '';
         const msg = `已恢复 ${r.applied} 项设置${ignored}`;

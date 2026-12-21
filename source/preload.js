@@ -45,6 +45,9 @@ contextBridge.exposeInMainWorld('pcl', {
     copy: (text) => invoke('logs:copy', text),
     export: (opts) => invoke('logs:export', opts || {}),
   },
+  clipboard: {
+    writeText: (text) => invoke('clipboard:writeText', text),
+  },
   diagnostics: {
     run: (logs) => invoke('diagnostics:run', logs),
     copyReport: (opts) => invoke('diagnostics:copyReport', opts || {}),

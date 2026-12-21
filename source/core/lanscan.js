@@ -6,10 +6,21 @@
 const dgram = require('dgram');
 
 function parseAnnounce(text) {
-  const motd = /\[MOTD\](.*?)\[\/MOTD\]/s.exec(text);
-  const port = /\[AD\](.*?)\[\/AD\]/s.exec(text);
+  const raw = String(text == null ? '' : text);
+  const motd = /\[MOTD\](.*?)\[\/MOTD\]/s.exec(raw);
+  const port = /\[AD\](.*?)\[\/AD\]/s.exec(raw);
   if (!motd || !port) return null;
-  return { motd: motd[1].replace(/§[0-9a-fk-or]/g, '').trim(), port: Number(port[1]), raw: text };
+  const portNum = Number(String(port[1]).trim());
+  // 端口必须是 1–65535 的整数：异常/损坏的 [AD] 广播直接忽略，避免界面出现 host:NaN
+  if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) return null;
+  return { motd: motd[1].replace(/§[0-9a-fk-or]/g, '').trim(), port: portNum, raw };
+}
+
+/** 规范化广播来源主机：去掉 IPv4 映射前缀，缺失时回退本机回环地址 */
+function normalizeHost(rinfo) {
+  const raw = rinfo && typeof rinfo.address === 'string' ? rinfo.address.trim() : '';
+  if (!raw) return '127.0.0.1';
+  return raw.replace(/^::ffff:/i, '');
 }
 
 function normalizePort(value) {
@@ -32,9 +43,14 @@ function startLanScan(onServer, opts = {}) {
   const listen = (port) => {
     const socket = dgram.createSocket({ type: 'udp4', reuseAddr: true });
     socket.on('error', () => {});
-    socket.on('message', (msg) => {
+    socket.on('message', (msg, rinfo) => {
       const info = parseAnnounce(msg.toString('utf8'));
-      if (info) onServer({ ...info, key: `${port}:${msg.toString('utf8')}` });
+      if (!info) return;
+      // 用真实广播来源地址而不是固定 127.0.0.1：其他电脑开放的局域网房间也能直接复制地址连接。
+      // key 只由「主机 + 房间端口」组成：同一房间同时发到 4445/4446 或周期性重播时不会重复列出，
+      // 不同主机恰好使用相同端口/世界名时也不会被误当成同一个房间吞掉。
+      const host = normalizeHost(rinfo);
+      onServer({ ...info, host, key: `${host}:${info.port}` });
     });
     socket.bind(port, () => {
       try {
@@ -52,4 +68,4 @@ function startLanScan(onServer, opts = {}) {
   };
 }
 
-module.exports = { startLanScan, parseAnnounce, lanPorts, normalizePort };
+module.exports = { startLanScan, parseAnnounce, lanPorts, normalizePort, normalizeHost };

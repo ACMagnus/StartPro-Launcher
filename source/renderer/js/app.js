@@ -5,6 +5,11 @@
   const PCL = (window.PCL = {});
   const API = window.API;
 
+  // 局域网房间超过 15 秒没有再次广播就视为已关闭（游戏正常每 1.5 秒广播一次），每 5 秒清理一次
+  const LAN_ROOM_TTL = 15000;
+  const LAN_PRUNE_INTERVAL = 5000;
+  let lanPruneTimer = null;
+
   PCL.state = {
     page: 'home',
     params: {},
@@ -493,6 +498,57 @@
   /* 局部刷新：不带整页重绘，避免滚动跳动 */
   PCL.refresh = async () => PCL.render();
 
+  /** 重绘联机页时保留手动输入框草稿与焦点，避免新房间广播/过期清理打断输入 */
+  async function rerenderLanKeepingDraft() {
+    const el = PCL.$('#lanAddr');
+    const draft = el ? el.value : '';
+    const focused = !!el && document.activeElement === el;
+    await PCL.render();
+    const next = PCL.$('#lanAddr');
+    if (next && draft) next.value = draft;
+    if (next && focused) {
+      try { next.focus(); } catch {}
+    }
+  }
+
+  /**
+   * 清理长时间未再广播的局域网房间；返回移除数量。
+   * lastSeen 缺失的历史/演示条目保留，避免旧数据被误删。
+   */
+  PCL.pruneLanServers = async (now = Date.now(), ttl = LAN_ROOM_TTL) => {
+    const s = PCL.state;
+    const list = Array.isArray(s.lanServers) ? s.lanServers : [];
+    const kept = list.filter((srv) => {
+      const seen = Number(srv && srv.lastSeen);
+      return !Number.isFinite(seen) || seen <= 0 || now - seen <= ttl;
+    });
+    if (kept.length === list.length) return 0;
+    s.lanServers = kept;
+    if (s.page === 'multiplayer') await rerenderLanKeepingDraft();
+    return list.length - kept.length;
+  };
+
+  PCL.startLanPrune = () => {
+    if (lanPruneTimer) return;
+    const tick = () => {
+      if (!PCL.state.pageData.lanScanning || PCL.state.settings.lanEnabled === false) {
+        PCL.stopLanPrune();
+        return;
+      }
+      PCL.pruneLanServers().catch(() => {});
+    };
+    lanPruneTimer = setInterval(tick, LAN_PRUNE_INTERVAL);
+  };
+
+  PCL.stopLanPrune = () => {
+    if (lanPruneTimer) {
+      clearInterval(lanPruneTimer);
+      lanPruneTimer = null;
+    }
+  };
+
+  PCL.isLanPruneRunning = () => !!lanPruneTimer;
+
   /* ------------------------------ 个性化应用 ------------------------------ */
   function hexToRgb(hex) {
     const m = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(String(hex || ''));
@@ -614,6 +670,7 @@
     const prev = PCL.state.settings || {};
     PCL.state.settings = await API.settings.set(patch);
     PCL.syncGameDataCaches(prev, PCL.state.settings);
+    if (patch && patch.lanEnabled === false) PCL.stopLanPrune();
     // 只改动 AI、Java、内存等设置时不必重新读取背景、皮肤和音乐，避免设置页输入被媒体 I/O 拖慢
     if (Object.keys(patch || {}).some((k) => PERSONAL_SETTING_KEYS.includes(k))) {
       await PCL.applyPersonal();
@@ -820,13 +877,21 @@
       if (PCL.state.page === 'home') PCL.render();
     });
 
-    // 局域网
+    // 局域网：同一房间（主机 + 房间端口）持续广播时刷新 MOTD 与最后在线时间，不新增卡片；
+    // 新房间或 MOTD 变化时重绘但保留手动连接输入草稿。
     API.on('lan:server', (srv) => {
+      if (!srv || !Number.isFinite(Number(srv.port))) return;
       const s = PCL.state;
-      if (!s.lanServers.find((x) => x.key === srv.key)) {
-        s.lanServers.push(srv);
-        if (PCL.state.page === 'multiplayer') PCL.render();
+      const item = { ...srv, port: Number(srv.port), lastSeen: Date.now() };
+      const existing = s.lanServers.find((x) => x && x.key === item.key);
+      if (existing) {
+        const changed = existing.motd !== item.motd;
+        Object.assign(existing, item);
+        if (changed && s.page === 'multiplayer') rerenderLanKeepingDraft();
+        return;
       }
+      s.lanServers.push(item);
+      if (s.page === 'multiplayer') rerenderLanKeepingDraft();
     });
 
     await PCL.go('home');

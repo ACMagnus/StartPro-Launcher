@@ -3,6 +3,14 @@
   const P = (window.PCLPages = window.PCLPages || {});
   const API = window.API;
 
+  /** 房间地址：使用广播来源主机；缺少 host 的历史/异常条目不再伪装成本机 127.0.0.1 */
+  function roomAddr(s) {
+    const hostRaw = String((s && s.host) || '').trim();
+    if (!hostRaw) return `未知主机:${s && s.port != null ? s.port : ''}`;
+    const host = hostRaw.includes(':') && !hostRaw.startsWith('[') ? `[${hostRaw}]` : hostRaw;
+    return `${host}:${s.port}`;
+  }
+
   P.multiplayer = {
     render(state) {
       const srv = state.lanServers || [];
@@ -13,16 +21,17 @@
 
       const list = srv.length
         ? srv
-            .map(
-              (s, i) => `<div class="server-card" data-srv="${i}">
+            .map((s, i) => {
+              const addr = roomAddr(s);
+              return `<div class="server-card" data-srv="${i}">
             <div class="vicon" style="background:linear-gradient(160deg,#8ab4e8,#3f74b5);width:38px;height:38px">LAN</div>
             <div class="grow" style="min-width:0">
               <div class="motd ellipsis">${PCL.esc(s.motd)}</div>
-              <div class="addr">127.0.0.1:${s.port}</div>
+              <div class="addr">${PCL.esc(addr)}</div>
             </div>
-            <button class="btn small" data-copy="${PCL.esc(s.motd)}:${s.port}">复制地址</button>
-          </div>`
-            )
+            <button class="btn small" data-copy="${PCL.esc(addr)}">复制地址</button>
+          </div>`;
+            })
             .join('')
         : `<div class="empty">${
             !enabled
@@ -96,9 +105,11 @@
               return;
             }
             state.pageData.lanScanning = true;
+            if (typeof PCL.startLanPrune === 'function') PCL.startLanPrune();
             PCL.toast('已开始监听局域网广播', 'success', 1800);
           } else {
             await API.lan.stop().catch(() => {});
+            if (typeof PCL.stopLanPrune === 'function') PCL.stopLanPrune();
             state.pageData.lanScanning = false;
             state.lanServers = [];
           }
@@ -123,10 +134,19 @@
     },
   };
 
-  function copy(text) {
-    navigator.clipboard.writeText(text).then(
-      () => PCL.toast('已复制：' + text, 'success', 1800),
-      () => PCL.toast('复制失败，请手动选择文本', 'error')
-    );
+  async function copy(text) {
+    const value = String(text == null ? '' : text);
+    if (!value) return PCL.toast('没有可复制的地址', 'error');
+    try {
+      // 打包后的 Electron 页面运行在 file:// 下，navigator.clipboard 可能因安全上下文/权限不可用；
+      // 优先走主进程 clipboard IPC，确保「复制地址」在桌面端真实可用。
+      const r = API.clipboard && typeof API.clipboard.writeText === 'function'
+        ? await API.clipboard.writeText(value)
+        : await navigator.clipboard.writeText(value);
+      if (r && r.ok === false) throw new Error(r.error || '复制失败');
+      PCL.toast('已复制：' + value, 'success', 1800);
+    } catch (e) {
+      PCL.toast('复制失败，请手动选择文本', 'error');
+    }
   }
 })();

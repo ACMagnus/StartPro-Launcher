@@ -786,6 +786,19 @@ async function main() {
     copyLogRes && copyLogRes.ok === true && copyLogRes.chars === 13 && scenario.clipboardText === 'line-a\nline-b'
       && tooBigCopy && tooBigCopy.error && /过大/.test(tooBigCopy.error.message)
   );
+  scenario.clipboardText = '';
+  const copyTextRes = await call('clipboard:writeText', '192.168.1.20:25566');
+  const copyTextMasked = await settle(Promise.resolve().then(() => call('clipboard:writeText', 'z'.repeat(1024 * 1024 + 1))));
+  const copyTextBad = await settle(Promise.resolve().then(() => call('clipboard:writeText', 12345)));
+  const copyTextHuge = await settle(Promise.resolve().then(() => call('clipboard:writeText', 'y'.repeat(1024 * 1024 + 1))));
+  ok(
+    'clipboard:writeText 写入房间地址等文本并拒绝遮挡、非文本与超大内容',
+    copyTextRes && copyTextRes.ok === true && copyTextRes.chars === 18 && scenario.clipboardText === '192.168.1.20:25566'
+      && copyTextMasked && copyTextMasked.error && /过大/.test(copyTextMasked.error.message)
+      && scenario.clipboardText === '192.168.1.20:25566'
+      && copyTextBad && copyTextBad.error && /文本/.test(copyTextBad.error.message)
+      && copyTextHuge && copyTextHuge.error && /过大/.test(copyTextHuge.error.message)
+  );
   scenario.saveDialogPath = path.join(tmp, 'launcher-export.log');
   const exportIssues = await call('logs:export', { level: 'issues', query: '渲染层' });
   const exportedText = fs.existsSync(scenario.saveDialogPath) ? fs.readFileSync(scenario.saveDialogPath, 'utf8') : '';
@@ -829,7 +842,7 @@ async function main() {
     checks: [
       {
         group: 'runtime', id: 'runtime', title: '运行环境', status: 'pass',
-        detail: `StartPro 1.5.35 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
+        detail: `StartPro 1.5.36 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
       },
       {
         group: 'java', id: 'match', title: 'Java 版本匹配', status: 'warn', detail: '当前版本需要 Java 21',
@@ -844,7 +857,7 @@ async function main() {
     'diagnostics:copyReport 重算评分并把脱敏诊断与全部启动器日志写入剪贴板',
     diagCopy && diagCopy.ok === true && diagCopy.score === 92 && diagCopy.lines >= 3 && diagCopy.selectedFile === 'all'
       && diagCopy.scopeLabel === '全部日志（含轮转历史）' && diagCopy.bytes === Buffer.byteLength(diagClip, 'utf8')
-      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.35')
+      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.36')
       && diagClip.includes('综合评分: 92 / 100（通过 1 · 警告 1 · 失败 0 · 提示 0）')
       && diagClip.includes('检查结论: 发现 1 个建议优化项')
       && diagClip.includes('日志范围: 全部日志（含轮转历史）') && diagClip.includes('附带日志行数: ')
