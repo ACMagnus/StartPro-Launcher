@@ -7,7 +7,7 @@ const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
 const crypto = require('crypto');
-const { versionsDir } = require('./version');
+const { versionsDir, versionDir } = require('./version');
 
 const SHOT_RE = /\.(png|jpe?g|webp|bmp)$/i;
 
@@ -33,6 +33,22 @@ async function shotRoots(gameDir) {
     } catch {}
   }
   return roots;
+}
+
+/**
+ * 游戏实际写入截图的目录：版本隔离开启时在 versions/<id>/screenshots，
+ * 关闭隔离或未选择版本时才是全局 screenshots。
+ */
+function screenshotsDir(gameDir, versionId = '', isolated = false) {
+  if (!gameDir) throw new Error('还没有设置游戏目录');
+  const base = path.resolve(String(gameDir));
+  const globalDir = path.join(base, 'screenshots');
+  if (!versionId || !isolated) return globalDir;
+  try {
+    return path.join(versionDir(base, String(versionId)), 'screenshots');
+  } catch {
+    return globalDir;
+  }
 }
 
 async function listScreenshots(gameDir) {
@@ -85,4 +101,4 @@ async function resolveShotFile(gameDir, file) {
   return abs;
 }
 
-module.exports = { listScreenshots, resolveShotFile, shotRoots, SHOT_RE };
+module.exports = { screenshotsDir, listScreenshots, resolveShotFile, shotRoots, SHOT_RE };

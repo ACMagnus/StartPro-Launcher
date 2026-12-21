@@ -49,6 +49,7 @@ const scenario = {
   windows: [],
   displays: [{ id: 1, workArea: { x: 0, y: 0, width: 1920, height: 1080 } }],
   appListeners: {},
+  openedPaths: [],
 };
 
 class FakeWebContents {
@@ -155,7 +156,7 @@ const electronStub = {
     },
     on() {},
   },
-  shell: { openExternal() {}, openPath: async () => '' },
+  shell: { openExternal() {}, openPath: async (p) => { scenario.openedPaths.push(p); return ''; } },
   dialog: {
     showSaveDialog: async () => (scenario.saveDialogPath ? { canceled: false, filePath: scenario.saveDialogPath } : { canceled: true }),
     showOpenDialog: async () => (scenario.openDialogPath ? { canceled: false, filePaths: [scenario.openDialogPath] } : { canceled: true, filePaths: [] }),
@@ -842,7 +843,7 @@ async function main() {
     checks: [
       {
         group: 'runtime', id: 'runtime', title: '运行环境', status: 'pass',
-        detail: `StartPro 1.5.36 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
+        detail: `StartPro 1.5.37 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
       },
       {
         group: 'java', id: 'match', title: 'Java 版本匹配', status: 'warn', detail: '当前版本需要 Java 21',
@@ -857,7 +858,7 @@ async function main() {
     'diagnostics:copyReport 重算评分并把脱敏诊断与全部启动器日志写入剪贴板',
     diagCopy && diagCopy.ok === true && diagCopy.score === 92 && diagCopy.lines >= 3 && diagCopy.selectedFile === 'all'
       && diagCopy.scopeLabel === '全部日志（含轮转历史）' && diagCopy.bytes === Buffer.byteLength(diagClip, 'utf8')
-      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.36')
+      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.37')
       && diagClip.includes('综合评分: 92 / 100（通过 1 · 警告 1 · 失败 0 · 提示 0）')
       && diagClip.includes('检查结论: 发现 1 个建议优化项')
       && diagClip.includes('日志范围: 全部日志（含轮转历史）') && diagClip.includes('附带日志行数: ')
@@ -1130,6 +1131,30 @@ async function main() {
       && scenario.starmoonCalls.length === 1 && smCall.mcVersion === '1.21.4'
       && smCall.versionId === '1.21.4-Fabric' && smCall.gameDir === gameDir && smCall.isolation === true
   );
+
+  // 9.9 截图目录：版本隔离开启且选中版本时，打开游戏真实写入的 versions/<id>/screenshots
+  scenario.openedPaths = [];
+  await call('settings:set', { version: '1.0', versionIsolation: true });
+  const openIsoShots = await call('screenshots:openDir');
+  const isoShotsDir = path.join(gameDir, 'versions', '1.0', 'screenshots');
+  ok(
+    '版本隔离开启时「截图目录」打开当前版本的 screenshots 并创建目录',
+    openIsoShots.ok === true && openIsoShots.dir === isoShotsDir
+      && fs.existsSync(isoShotsDir) && fs.statSync(isoShotsDir).isDirectory()
+      && scenario.openedPaths[scenario.openedPaths.length - 1] === isoShotsDir
+  );
+  await call('settings:set', { versionIsolation: false });
+  const openGlobalShots = await call('screenshots:openDir');
+  await call('settings:set', { version: '', versionIsolation: true });
+  const openNoVersionShots = await call('screenshots:openDir');
+  const globalShotsDir = path.join(gameDir, 'screenshots');
+  ok(
+    '关闭版本隔离或未选择版本时「截图目录」回退到全局 screenshots',
+    openGlobalShots.ok === true && openGlobalShots.dir === globalShotsDir
+      && openNoVersionShots.ok === true && openNoVersionShots.dir === globalShotsDir
+      && scenario.openedPaths.slice(-2).every((p) => p === globalShotsDir)
+  );
+  await call('settings:set', { version: '1.0', versionIsolation: true });
 
   // 10. 主窗口位置与尺寸持久化：主屏居中、防抖保存、最小尺寸、最大化忽略、关闭冲刷、恢复与离屏回退
   const mainWin = scenario.windows[0];

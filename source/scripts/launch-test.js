@@ -138,7 +138,7 @@ fs.writeFileSync(path.join(gameDir, 'libraries', 'com', 'example', 'a', '1.0', '
     assetIndex: { id: 'legacy' },
     assets: 'legacy',
     libraries: [],
-    minecraftArguments: '--username ${auth_player_name} --uuid ${auth_uuid} --accessToken ${auth_access_token} --session ${auth_session} --userType ${user_type}',
+    minecraftArguments: '--username ${auth_player_name} --uuid ${auth_uuid} --accessToken ${auth_access_token} --session ${auth_session} --userType ${user_type} --xuid ${auth_xuid}',
     downloads: { client: { size: 3 } },
   }, null, 2));
   fs.writeFileSync(path.join(legacyDir, '1.7.10.jar'), 'jar');
@@ -157,6 +157,18 @@ fs.writeFileSync(path.join(gameDir, 'libraries', 'com', 'example', 'a', '1.0', '
   const legacyAuthlib = buildLaunch({ versionId: '1.7.10', gameDir, isolation: true, account: { name: 'Ext', type: 'authlib', uuid: msaUuid, accessToken: 'ygg-token' }, javaPath: '/fake/java', maxMemory: 1024 });
   check('外置登录旧版启动 auth_session 与 userType 正确',
     argAfter(legacyAuthlib.args, '--session') === `token:ygg-token:${msaUuid}` && argAfter(legacyAuthlib.args, '--userType') === 'mojang');
+  const storedMsa = buildLaunch({ versionId: '1.7.10', gameDir, isolation: true, account: { id: msaUuid, name: 'Alex', type: 'msa', accessToken: 'msa-token', xuid: '2535412345678901' }, javaPath: '/fake/java', maxMemory: 1024 });
+  check('本地保存的微软账号（仅 id 无 uuid）启动时使用真实 UUID 与 XUID',
+    argAfter(storedMsa.args, '--session') === `token:msa-token:${msaUuid}`
+      && argAfter(storedMsa.args, '--uuid') === msaUuid && argAfter(storedMsa.args, '--xuid') === '2535412345678901'
+      && argAfter(storedMsa.args, '--userType') === 'msa');
+  const storedAuthlib = buildLaunch({ versionId: '1.7.10', gameDir, isolation: true, account: { id: msaUuid, name: 'Ext', type: 'authlib', accessToken: 'ygg-token' }, javaPath: '/fake/java', maxMemory: 1024 });
+  check('本地保存的外置账号（仅 id 无 uuid）启动时也使用真实 UUID',
+    argAfter(storedAuthlib.args, '--session') === `token:ygg-token:${msaUuid}` && argAfter(storedAuthlib.args, '--uuid') === msaUuid);
+  const compactMsa = buildLaunch({ versionId: '1.7.10', gameDir, isolation: true, account: { id: msaUuid.replace(/-/g, '').toUpperCase(), name: 'Alex', type: 'msa' }, javaPath: '/fake/java', maxMemory: 1024 });
+  const badIdMsa = buildLaunch({ versionId: '1.7.10', gameDir, isolation: true, account: { id: 'not-a-uuid', name: 'Alex', type: 'msa' }, javaPath: '/fake/java', maxMemory: 1024 });
+  check('32 位十六进制账号 id 规范为带连字符小写 UUID，非法 id 回退离线 UUID',
+    argAfter(compactMsa.args, '--uuid') === msaUuid && argAfter(badIdMsa.args, '--uuid') === offlineUuid('Alex'));
 
   // 3. 启动参数与日志流：UTF-8 多字节被拆块、行被拆块、末尾无换行行都必须正确保留
   const built = buildLaunch({

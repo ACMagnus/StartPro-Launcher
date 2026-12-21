@@ -14,7 +14,7 @@ const { installFabric } = require('./fabric');
 const { installForge, installNeoForge } = require('./forge');
 
 const API = 'https://api.modrinth.com/v2';
-const UA = 'StartPro/1.5.36';
+const UA = 'StartPro/1.5.37';
 
 async function api(pathname) {
   const res = await fetch(`${API}${pathname}`, {

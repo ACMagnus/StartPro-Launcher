@@ -54,7 +54,7 @@ function mockMicrosoftFlow({ refreshTokenOut = '', xstsError = null } = {}) {
     }
     if (url === 'https://xsts.auth.xboxlive.com/xsts/authorize') {
       if (xstsError) return jsonResponse(401, { XErr: xstsError });
-      return jsonResponse(200, { Token: 'xsts-token', DisplayClaims: { xui: [{ uhs: 'uhs-123' }] } });
+      return jsonResponse(200, { Token: 'xsts-token', DisplayClaims: { xui: [{ uhs: 'uhs-123', xid: '2535412345678901' }] } });
     }
     if (url === 'https://api.minecraftservices.com/authentication/login_with_xbox') {
       return jsonResponse(200, { access_token: 'mc-access-token', expires_in: 3600 });
@@ -103,6 +103,7 @@ function mockMicrosoftFlow({ refreshTokenOut = '', xstsError = null } = {}) {
         && acc.accessToken === 'mc-access-token' && acc.msRefreshToken === 'refresh-token-1'
         && acc.skins.length === 1 && acc.capes.length === 1
         && acc.expiresAt > Date.now() + 3000 * 1000);
+    ok('微软登录保留 XSTS 的 XUID 供启动参数 --xuid 使用', acc.xuid === '2535412345678901');
 
     // 2. XSTS 常见 Xbox 错误映射
     installFetch(mockMicrosoftFlow({ xstsError: 2148916233 }));

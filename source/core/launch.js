@@ -21,6 +21,27 @@ function offlineUuid(name) {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
+/** 规范化账号 UUID：接受带连字符或 32 位十六进制写法，其他内容返回空串 */
+function normalizeUuid(value) {
+  const raw = typeof value === 'string' ? value.trim() : '';
+  if (!raw) return '';
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(raw)) return raw.toLowerCase();
+  if (/^[0-9a-f]{32}$/i.test(raw)) {
+    const h = raw.toLowerCase();
+    return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+  }
+  return '';
+}
+
+/**
+ * 取账号真实 UUID：本地保存的正版/外置账号把 UUID 存在 id 字段（渲染层只拿到 id），
+ * 兼容旧调用方显式传入的 uuid；都没有时再按离线算法生成，避免把在线账号当成离线 UUID。
+ */
+function accountUuid(account, playerName) {
+  const a = account && typeof account === 'object' ? account : {};
+  return normalizeUuid(a.uuid) || normalizeUuid(a.id) || offlineUuid(playerName);
+}
+
 /**
  * Java 版本兼容规则：
  * - 精确匹配；
@@ -183,7 +204,7 @@ function buildLaunch(opts) {
 
   const assetIndexId = version.assetIndex ? version.assetIndex.id : version.assets || 'legacy';
   const playerName = account.name || 'Player';
-  const playerUuid = account.uuid || offlineUuid(playerName);
+  const playerUuid = accountUuid(account, playerName);
   const accessToken = account.accessToken || '0';
   const vars = {
     auth_player_name: playerName,
@@ -783,4 +804,4 @@ function checkLaunchFiles(versionId, gameDir) {
   };
 }
 
-module.exports = { buildLaunch, launchGame, prepareNatives, detectJavaList, invalidateJavaCache, probeJava, offlineUuid, defaultMemory, resolveClientJar, checkLaunchFiles, javaFits, parseServerAddress, serverLaunchArgs, splitArgLine };
+module.exports = { buildLaunch, launchGame, prepareNatives, detectJavaList, invalidateJavaCache, probeJava, offlineUuid, normalizeUuid, accountUuid, defaultMemory, resolveClientJar, checkLaunchFiles, javaFits, parseServerAddress, serverLaunchArgs, splitArgLine };

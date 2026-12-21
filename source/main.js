@@ -1161,7 +1161,7 @@ function registerIpc() {
     if (!acc || acc.type !== 'msa' || !acc.accessToken) return { ok: false };
     try {
       const res = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.36' },
+        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.37' },
         signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) return { ok: false };
@@ -2466,10 +2466,20 @@ function registerIpc() {
     return { ok: true };
   });
   handle('screenshots:openDir', async () => {
-    const dir = path.join(saveGameDir(), 'screenshots');
+    const base = saveGameDir();
+    const versionId = config.get('version') || '';
+    let isolated = false;
+    if (versionId) {
+      try {
+        isolated = effectiveLaunch(versionId).isolation === true;
+      } catch {
+        isolated = false;
+      }
+    }
+    const dir = screenshotsCore.screenshotsDir(base, versionId, isolated);
     await fsp.mkdir(dir, { recursive: true });
     await shell.openPath(dir);
-    return { ok: true };
+    return { ok: true, dir };
   });
 
   // —— 服务器列表 ——

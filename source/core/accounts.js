@@ -35,7 +35,7 @@ async function loginAuthlib({ server, username, password }) {
   const clientToken = crypto.randomBytes(16).toString('hex');
   const res = await fetch(`${base}/authserver/authenticate`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'User-Agent': 'StartPro/1.5.36' },
+    headers: { 'Content-Type': 'application/json', 'User-Agent': 'StartPro/1.5.37' },
     body: JSON.stringify({
       username,
       password,
@@ -122,7 +122,7 @@ async function postJson(url, body, token, opts = {}) {
     headers: {
       'Content-Type': 'application/json',
       Accept: 'application/json',
-      'User-Agent': 'StartPro/1.5.36',
+      'User-Agent': 'StartPro/1.5.37',
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
     },
     body: JSON.stringify(body),
@@ -182,15 +182,18 @@ async function completeMicrosoft(msAccessToken, refreshToken = '', opts = {}) {
   }, null, { signal });
   throwIfAborted(signal);
   if (!xsts || !xsts.Token) throw new Error('Xbox 安全令牌验证未返回 Token');
-  const uhs = xsts.DisplayClaims && xsts.DisplayClaims.xui && xsts.DisplayClaims.xui[0] ? xsts.DisplayClaims.xui[0].uhs : '';
+  const xui = xsts.DisplayClaims && Array.isArray(xsts.DisplayClaims.xui) ? xsts.DisplayClaims.xui[0] : null;
+  const uhs = xui && xui.uhs ? String(xui.uhs) : '';
   if (!uhs) throw new Error('Xbox 验证返回缺少 UHS');
+  // XSTS 返回的 xid 是 Xbox 用户标识，正版启动参数 --xuid 需要它
+  const xuid = xui && xui.xid != null ? String(xui.xid).trim() : '';
   const mc = await postJson('https://api.minecraftservices.com/authentication/login_with_xbox', {
     identityToken: `XBL3.0 x=${uhs};${xsts.Token}`,
   }, null, { signal });
   throwIfAborted(signal);
   if (!mc.access_token) throw new Error('Minecraft 登录未返回 access_token');
   const profileRes = await fetchWithSignal('https://api.minecraftservices.com/minecraft/profile', {
-    headers: { Authorization: `Bearer ${mc.access_token}`, 'User-Agent': 'StartPro/1.5.36' },
+    headers: { Authorization: `Bearer ${mc.access_token}`, 'User-Agent': 'StartPro/1.5.37' },
   }, signal);
   if (!profileRes.ok) throw new Error('该微软账号没有 Minecraft Java 版所有权');
   const profile = await readJsonWithSignal(profileRes, signal);
@@ -201,6 +204,7 @@ async function completeMicrosoft(msAccessToken, refreshToken = '', opts = {}) {
     type: 'msa',
     accessToken: mc.access_token,
     msRefreshToken: refreshToken,
+    xuid,
     expiresAt: Date.now() + Number(mc.expires_in || 86400) * 1000,
     skins: Array.isArray(profile.skins) ? profile.skins : [],
     capes: Array.isArray(profile.capes) ? profile.capes : [],
