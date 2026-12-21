@@ -1,8 +1,8 @@
 {
-  "version": "1.5.23",
-  "notes": "更多 → 百宝箱新增启动器日志查看器：只读查看最近 1000 行 launcher.log 与最多两份轮转历史，支持全部/问题/仅错误筛选、关键词搜索、复制当前结果、导出脱敏日志报告与打开日志目录；新增 logs:read/copy/export IPC 与 core/log-viewer.js，导出头部含版本/平台/时间/筛选条件，每行再次脱敏令牌、Bearer、API Key 与密码，空结果不弹保存框，复制超 2 MB 拒绝并提示改用导出。新增日志查看辅助 14 项，日志测试增至 18 项，主进程集成 47 项，界面冒烟 35 步；25 组离线回归在源码与 asar 解包环境通过，1.21.4 真实网络全量自检通过。",
-  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.23/StartPro-Launcher-1.5.23.zip",
-  "sha256": "e49683ad206a4485e8aba76632ee88e3f936929eb15fea804edb58e6162dc00e",
-  "size": 105405569,
+  "version": "1.5.24",
+  "notes": "主窗口现在会记住位置与尺寸并支持多显示器安全恢复：移动或缩放后防抖保存 launcherWidth/launcherHeight/launcherX/launcherY，关闭前立即冲刷；启动时根据显示器工作区恢复，原位置可见时原样恢复，跨屏/越界夹回重叠面积最大的显示器工作区，超出工作区时收缩，原显示器被拔掉或坐标非法时回退主屏居中，支持副屏与负坐标。新增窗口位置/尺寸测试 19 项（原 9 项），主进程集成 50 项（原 47 项）；25 组离线回归在源码与 asar 解包环境通过，界面冒烟无 JS 异常，1.21.4 真实网络全量自检通过。",
+  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.24/StartPro-Launcher-1.5.24.zip",
+  "sha256": "d828f537a63085a0dddef0a34c540864fa62cf026bb841648c4c7f4bcff5aa2b",
+  "size": 105407320,
   "publishedAt": "2026-12-21"
 }
