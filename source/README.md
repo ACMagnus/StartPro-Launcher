@@ -2,7 +2,7 @@
 
 StartPro Launcher（简称 SPL）是以 Plain Craft Launcher 2（PCL2）界面为蓝本的开源 Minecraft 启动器：**布局与配色按 PCL2 实机截图逐页对齐**，底层是真实的 Mojang 下载与启动流程，而不是只有外壳的演示页。
 
-Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.23**。
+Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.24**。
 
 作者：**竹下一刀魂**。
 
@@ -90,7 +90,7 @@ StartPro/
 │   ├── launch-session.js 启动并发门闩与单次启动取消令牌
 │   ├── logger.js        启动器本地日志：info/debug 过滤、轮转与敏感信息脱敏
 │   ├── log-viewer.js   启动器日志级别识别、筛选、统计与脱敏导出文本
-│   ├── window-state.js  主窗口尺寸防抖保存与最小尺寸限制
+│   ├── window-state.js  主窗口位置/尺寸防抖保存、最小尺寸限制与多显示器安全恢复
 │   ├── clientjar.js     客户端 jar 解析（启动 / 检查 / 修复 / 诊断共用）
 │   └── assistant.js     小助手：离线知识库 + 在线 AI + 上下文动作
 │   ├── java.js          Java 需求推断、Temurin 下载/解压/安装
@@ -124,7 +124,7 @@ StartPro/
     ├── authlib-test.js    authlib-injector 下载校验与取消重试回归
     ├── logger-test.js    启动器日志级别、轮转、脱敏与不可写目录回归
     ├── log-viewer-test.js 日志级别识别、筛选、统计与脱敏导出回归
-    ├── window-state-test.js 窗口尺寸持久化防抖与窗口状态忽略回归
+    ├── window-state-test.js 窗口位置/尺寸恢复、多显示器夹紧、防抖保存与窗口状态忽略回归
     ├── verify-release.js 发行包解包依赖与核心模块加载校验
     └── preview-server.js 纯浏览器预览
 ```
@@ -178,6 +178,12 @@ npm run dist          # 当前系统出安装包；--win / --mac / --linux 可�
 
 `package.json` 里已写好 `build` 配置（Windows NSIS、macOS dmg、Linux AppImage）。
 
+## v1.5.24 修复
+
+- 窗口位置持久化：主窗口移动或调整大小后防抖 500ms 保存 `launcherWidth`、`launcherHeight`、`launcherX`、`launcherY`，关闭窗口前立即冲刷；仅移动时只更新坐标，位置与尺寸均未变化时不重复写入配置；最大化、全屏、最小化期间不保存临时屏幕尺寸与位置，避免把最大化坐标写回普通窗口状态。首次启动无保存坐标时在主显示器工作区居中打开。
+- 多显示器与离屏安全恢复：启动时根据 Electron `screen.getAllDisplays()` 的工作区恢复窗口——保存位置仍在某台显示器内时原样恢复；跨屏或部分越界时选择重叠面积最大的显示器并把窗口夹回其工作区；窗口大于当前显示器可用工作区时收缩到工作区尺寸（不低于最小 880×560）；原显示器被拔掉、分辨率变化导致坐标悬空或坐标非法时回退主显示器居中，避免启动后窗口“消失”在屏幕外。副屏与左侧/上方负坐标显示器均可正常恢复。
+- 测试与文档：`window-state-test.js` 从 9 项扩展到 19 项（无显示器回退、首次居中、主/副/负坐标恢复、跨屏最大重叠选择、左上越界夹紧、超大窗口收缩、离屏回退、非法坐标回退、仅移动保存、重复位置跳过与关闭冲刷）；`main-launch-test.js` 47→50 项（主屏居中创建、位置/尺寸防抖保存、仅移动保存、最大化忽略、关闭冲刷、再次打开恢复位置，以及保存坐标失效时回退主屏居中）；README、根目录同步副本与 `运行说明.txt` 同步更新。
+
 ## v1.5.23 修复
 
 - 内置启动器日志查看器：更多 → 百宝箱新增「启动器日志」入口，无需离开启动器即可只读查看最近 1000 行 `launcher.log` 及最多两份轮转历史（按时间升序拼接）；顶部显示当前显示行数 / 读取行数、错误与警告数量、日志文件数量与当前日志级别。支持「全部 / 问题（警告与错误）/ 仅错误」三档筛选、关键词搜索（不区分大小写，可与级别叠加）、重新读取、复制当前筛选结果到剪贴板、导出脱敏日志文件与打开日志目录；无匹配结果时复制/导出按钮自动禁用并给出提示。
@@ -222,12 +228,12 @@ node scripts/net-test.js           # 下载看门狗、分段回退、断点续�
 node scripts/launch-test.js        # 启动链路：重复依赖库去重、旧版 natives 分类器检查与安装/修复/启动共用标记及自动解压/修复/缓存、Java 16/17/21 兼容、auth_session 与直连参数、参数行引号解析、UTF-8 拆块与日志行拼接
 node scripts/repair-test.js        # 版本修复：缺失/0 字节/截断客户端 jar 自动补全、继承版本回溯底座 jar、独立有效子 jar 复用、损坏子 jar 不遮蔽底座、自建版本不按体积阈值误判、ZIP 中央目录结构与全量本地文件头校验、natives 共享标记与本地库补回（31 项）
 node scripts/launch-session-test.js # 启动并发门闩与取消令牌：并发启动拒绝、取消幂等、已取消旧流程可安全接管、旧取消不污染新启动、运行进程归属（24 项）
-node scripts/main-launch-test.js    # 真实 main.js 启动 IPC 集成：并发拒绝、准备阶段取消、自动 Java 取消与立即接管、微软续期取消失效、任务全局取消后立即新开任务、运行状态清理、全局/版本窗口模式、设置返回运行时字段、联机发现开关与端口、账号 IPC 不返回令牌、启动器日志与主窗口尺寸持久化（47 项，含日志查看读取/复制/导出 IPC）
+node scripts/main-launch-test.js    # 真实 main.js 启动 IPC 集成：并发拒绝、准备阶段取消、自动 Java 取消与立即接管、微软续期取消失效、任务全局取消后立即新开任务、运行状态清理、全局/版本窗口模式、设置返回运行时字段、联机发现开关与端口、账号 IPC 不返回令牌、启动器日志与主窗口位置/尺寸持久化（50 项，含日志查看读取/复制/导出 IPC、多显示器恢复与离屏回退）
 node scripts/lan-test.js           # 局域网发现：默认/自定义监听端口、非法端口回退、MOTD 解析与颜色清洗、自定义端口实际 UDP 监听收包（10 项）
 node scripts/logger-test.js         # 启动器日志：info/debug 过滤、1 MB 轮转保留 3 份、令牌/API Key/密码/Bearer 脱敏、换行压平、不可写目录不抛出（18 项）
 node scripts/log-viewer-test.js     # 启动器日志查看辅助：级别识别、问题/仅错误筛选、关键词搜索、统计、导出头部与二次脱敏（14 项）
-node scripts/window-state-test.js   # 主窗口尺寸持久化：880×560 最小限制、resize 防抖、最大化/全屏/最小化忽略、关闭立即冲刷与释放（9 项）
-NODE_PATH=/tmp/tools/node_modules node scripts/verify-release.js ../StartPro-Launcher-1.5.23  # 发行包完整性：asar 核心文件、生产依赖（adm-zip）与干净环境模块加载校验
+node scripts/window-state-test.js   # 主窗口位置/尺寸持久化：880×560 最小限制、多显示器恢复与夹紧、离屏回退、move/resize 防抖、最大化/全屏/最小化忽略、关闭立即冲刷与释放（19 项）
+NODE_PATH=/tmp/tools/node_modules node scripts/verify-release.js ../StartPro-Launcher-1.5.24  # 发行包完整性：asar 核心文件、生产依赖（adm-zip）与干净环境模块加载校验
 NODE_PATH=/tmp/tools/node_modules node scripts/content-test.js  # 内容管理：带版本号/点号的资源包与光影包文件夹启停删除、Mod 元数据与重复检测、重名与路径校验（23 项）
 node scripts/modrinth-test.js      # Modrinth 安装：资源包/数据包忽略 Mod 加载器筛选、Mod 仍严格按加载器校验（3 项）
 node scripts/curseforge-test.js    # CurseForge 安装：搜索索引与显式/自动文件选择的游戏版本、加载器严格校验，无兼容文件不下载（8 项）

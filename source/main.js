@@ -3,7 +3,7 @@
  * StartPro Launcher (SPL) —— Electron 主进程
  * 无边框窗口 + 全部业务 IPC
  */
-const { app, BrowserWindow, ipcMain, shell, dialog, nativeImage, clipboard } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, dialog, nativeImage, clipboard, screen } = require('electron');
 const path = require('path');
 const os = require('os');
 const fs = require('fs');
@@ -36,7 +36,7 @@ function getAdmZip() {
 const { Config, MIRROR_HOSTS } = require('./core/config');
 const { createLogger, normalizeLogLevel, redactText } = require('./core/logger');
 const { normalizeFilter, filterLogLines, summarizeLines, buildLogReport } = require('./core/log-viewer');
-const { attachWindowState, clampLauncherSize } = require('./core/window-state');
+const { attachWindowState, restoreLauncherBounds } = require('./core/window-state');
 const { LaunchGate } = require('./core/launch-session');
 const net = require('./core/net');
 const { fetchJson } = net;
@@ -190,12 +190,31 @@ function effectiveLaunch(id) {
   return { vc, isolation, maxMemory, windowWidth, windowHeight, javaPath, serverAddress, extraJvmArgs, extraGameArgs, fullscreen, optimizeMem, loginMode, gameTitle, launcherBrand };
 }
 
+function resolveInitialBounds(c) {
+  const saved = {
+    launcherWidth: c.launcherWidth,
+    launcherHeight: c.launcherHeight,
+    launcherX: c.launcherX,
+    launcherY: c.launcherY,
+  };
+  try {
+    if (screen && typeof screen.getAllDisplays === 'function') {
+      const displays = screen.getAllDisplays();
+      const primary = typeof screen.getPrimaryDisplay === 'function' ? screen.getPrimaryDisplay() : null;
+      return restoreLauncherBounds(saved, displays, primary ? primary.id : undefined);
+    }
+  } catch (err) {
+    logDebug('window', '读取显示器信息失败，按默认位置创建窗口', { error: String(err && err.message ? err.message : err) });
+  }
+  return restoreLauncherBounds(saved, []);
+}
+
 function createWindow() {
   const c = config.get();
-  const initialSize = clampLauncherSize(c.launcherWidth, c.launcherHeight);
-  win = new BrowserWindow({
-    width: initialSize.width,
-    height: initialSize.height,
+  const initialBounds = resolveInitialBounds(c);
+  const windowOpts = {
+    width: initialBounds.width,
+    height: initialBounds.height,
     minWidth: 880,
     minHeight: 560,
     frame: false,
@@ -210,14 +229,26 @@ function createWindow() {
       sandbox: false,
       spellcheck: false,
     },
-  });
+  };
+  if (Number.isFinite(initialBounds.x) && Number.isFinite(initialBounds.y)) {
+    windowOpts.x = initialBounds.x;
+    windowOpts.y = initialBounds.y;
+  }
+  win = new BrowserWindow(windowOpts);
   attachWindowState(win, {
     getConfig: () => config.get(),
     save: (patch) => config.set(patch),
     delay: 500,
-    onSave: (size) => logDebug('window', '窗口尺寸已保存', size),
+    onSave: (bounds) => logDebug('window', '窗口位置与尺寸已保存', bounds),
   });
-  logInfo('window', '创建主窗口', { width: initialSize.width, height: initialSize.height });
+  logInfo('window', '创建主窗口', {
+    width: initialBounds.width,
+    height: initialBounds.height,
+    x: initialBounds.x,
+    y: initialBounds.y,
+    placement: initialBounds.placement,
+    displayId: initialBounds.displayId,
+  });
   try {
     const opacity = Math.max(0.5, Math.min(1, Number(c.windowOpacity || 100) / 100));
     win.setOpacity(opacity);
@@ -848,7 +879,7 @@ function registerIpc() {
     if (!acc || acc.type !== 'msa' || !acc.accessToken) return { ok: false };
     try {
       const res = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.23' },
+        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.24' },
         signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) return { ok: false };
@@ -2352,6 +2383,8 @@ app.whenReady().then(() => {
     versionIsolation: config.get('versionIsolation'),
     maxMemory: config.get('maxMemory'),
     launcherSize: `${config.get('launcherWidth')}x${config.get('launcherHeight')}`,
+    launcherPosition: config.get('launcherX') !== undefined && config.get('launcherY') !== undefined
+      ? `${config.get('launcherX')},${config.get('launcherY')}` : '',
   });
   // 首次启动不接管已有的 .minecraft，使用独立的空游戏目录，
   // 避免新安装的启动器一打开就显示一堆历史版本。

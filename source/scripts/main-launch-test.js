@@ -41,6 +41,8 @@ const scenario = {
   javaTaskMode: false,
   javaTaskCalls: 0,
   windows: [],
+  displays: [{ id: 1, workArea: { x: 0, y: 0, width: 1920, height: 1080 } }],
+  appListeners: {},
 };
 
 class FakeWebContents {
@@ -61,6 +63,8 @@ class FakeWindow {
     this.opts = opts;
     this.webContents = new FakeWebContents();
     this.listeners = {};
+    this.x = Number.isFinite(opts.x) ? opts.x : 0;
+    this.y = Number.isFinite(opts.y) ? opts.y : 0;
     this.size = [opts.width || 1024, opts.height || 640];
     this.maximized = false;
     this.fullscreen = false;
@@ -81,7 +85,13 @@ class FakeWindow {
     for (const fn of [...(this.listeners[evt] || [])]) fn(...args);
   }
   getNormalBounds() {
-    return { width: this.size[0], height: this.size[1] };
+    return { x: this.x, y: this.y, width: this.size[0], height: this.size[1] };
+  }
+  getBounds() {
+    return this.getNormalBounds();
+  }
+  getPosition() {
+    return [this.x, this.y];
   }
   getSize() {
     return [...this.size];
@@ -113,7 +123,9 @@ class FakeWindow {
 const app = {
   setName() {},
   requestSingleInstanceLock: () => true,
-  on() {},
+  on(evt, fn) {
+    (scenario.appListeners[evt] || (scenario.appListeners[evt] = [])).push(fn);
+  },
   once() {},
   whenReady: () => Promise.resolve(),
   getPath: (name) => paths[name] || tmp,
@@ -133,6 +145,10 @@ const electronStub = {
   dialog: { showSaveDialog: async () => (scenario.saveDialogPath ? { canceled: false, filePath: scenario.saveDialogPath } : { canceled: true }), showOpenDialog: async () => ({ canceled: true, filePaths: [] }) },
   nativeImage: {},
   clipboard: { writeText: (text) => { scenario.clipboardText = text; } },
+  screen: {
+    getAllDisplays: () => scenario.displays,
+    getPrimaryDisplay: () => scenario.displays[0] || null,
+  },
 };
 
 const launchStub = {
@@ -593,31 +609,88 @@ async function main() {
       && exportCanceled && exportCanceled.ok === false && exportCanceled.canceled === true
   );
 
-  // 10. 主窗口尺寸持久化：防抖保存、最小尺寸、最大化忽略、关闭立即冲刷
+  // 10. 主窗口位置与尺寸持久化：主屏居中、防抖保存、最小尺寸、最大化忽略、关闭冲刷、恢复与离屏回退
   const mainWin = scenario.windows[0];
   const initialSettings = await call('settings:get');
-  ok('主窗口按配置默认尺寸 1024×640 创建并已接入尺寸保存', !!mainWin && initialSettings.launcherWidth === 1024 && initialSettings.launcherHeight === 640);
+  ok(
+    '主窗口首次启动按默认尺寸 1024×640 在主屏居中创建，未提前写入坐标配置',
+    !!mainWin && initialSettings.launcherWidth === 1024 && initialSettings.launcherHeight === 640
+      && mainWin.opts.width === 1024 && mainWin.opts.height === 640
+      && mainWin.opts.x === 448 && mainWin.opts.y === 220
+      && initialSettings.launcherX === undefined && initialSettings.launcherY === undefined
+  );
+  mainWin.x = 120;
+  mainWin.y = 80;
   mainWin.size = [1280, 720];
   mainWin.emit('resize');
+  mainWin.emit('move');
   await sleep(700);
-  const savedSize1 = await call('settings:get');
-  ok('主窗口 resize 防抖结束后写入 launcherWidth/launcherHeight', savedSize1.launcherWidth === 1280 && savedSize1.launcherHeight === 720);
+  const savedBounds1 = await call('settings:get');
+  ok(
+    '主窗口 resize/move 防抖结束后写入位置与尺寸',
+    savedBounds1.launcherWidth === 1280 && savedBounds1.launcherHeight === 720
+      && savedBounds1.launcherX === 120 && savedBounds1.launcherY === 80
+  );
+  mainWin.x = 200;
+  mainWin.y = 140;
+  mainWin.emit('move');
+  await sleep(700);
+  const savedBounds2 = await call('settings:get');
+  ok(
+    '仅移动窗口时保存新坐标且保持宽高不变',
+    savedBounds2.launcherX === 200 && savedBounds2.launcherY === 140
+      && savedBounds2.launcherWidth === 1280 && savedBounds2.launcherHeight === 720
+  );
   mainWin.maximized = true;
+  mainWin.x = 0;
+  mainWin.y = 0;
   mainWin.size = [1920, 1080];
   mainWin.emit('resize');
+  mainWin.emit('move');
   await sleep(700);
   mainWin.maximized = false;
-  const savedSize2 = await call('settings:get');
-  ok('最大化期间不把屏幕尺寸写回配置', savedSize2.launcherWidth === 1280 && savedSize2.launcherHeight === 720);
+  const savedBounds3 = await call('settings:get');
+  ok(
+    '最大化期间不把屏幕尺寸或临时坐标写回配置',
+    savedBounds3.launcherWidth === 1280 && savedBounds3.launcherHeight === 720
+      && savedBounds3.launcherX === 200 && savedBounds3.launcherY === 140
+  );
+  mainWin.x = 50;
+  mainWin.y = 40;
   mainWin.size = [300, 200];
   mainWin.emit('resize');
   await sleep(700);
-  const savedSize3 = await call('settings:get');
-  ok('异常小尺寸保存前被限制为最小 880×560', savedSize3.launcherWidth === 880 && savedSize3.launcherHeight === 560);
+  const savedBounds4 = await call('settings:get');
+  ok(
+    '异常小尺寸保存前被限制为最小 880×560，同时保留坐标',
+    savedBounds4.launcherWidth === 880 && savedBounds4.launcherHeight === 560
+      && savedBounds4.launcherX === 50 && savedBounds4.launcherY === 40
+  );
+  mainWin.x = 300;
+  mainWin.y = 200;
   mainWin.size = [1320, 760];
   mainWin.emit('close');
-  const savedSize4 = await call('settings:get');
-  ok('关闭窗口时立即冲刷最新尺寸，不等待防抖', savedSize4.launcherWidth === 1320 && savedSize4.launcherHeight === 760);
+  const savedBounds5 = await call('settings:get');
+  ok(
+    '关闭窗口时立即冲刷最新位置与尺寸，不等待防抖',
+    savedBounds5.launcherWidth === 1320 && savedBounds5.launcherHeight === 760
+      && savedBounds5.launcherX === 300 && savedBounds5.launcherY === 200
+  );
+  for (const fn of scenario.appListeners.activate || []) fn();
+  const restoredWin = scenario.windows[scenario.windows.length - 1];
+  ok(
+    '重新打开窗口时恢复上次保存的位置与尺寸',
+    restoredWin !== mainWin && restoredWin.opts.width === 1320 && restoredWin.opts.height === 760
+      && restoredWin.opts.x === 300 && restoredWin.opts.y === 200
+  );
+  await call('settings:set', { launcherX: 5000, launcherY: 3000 });
+  for (const fn of scenario.appListeners.activate || []) fn();
+  const offscreenWin = scenario.windows[scenario.windows.length - 1];
+  ok(
+    '保存位置已不在任何显示器时重新打开回退主屏居中（1920×1080 工作区中 1320×760 窗口居中为 300,160）',
+    offscreenWin !== restoredWin && offscreenWin.opts.width === 1320 && offscreenWin.opts.height === 760
+      && offscreenWin.opts.x === 300 && offscreenWin.opts.y === 160
+  );
 
   console.log(`\n主进程启动 IPC 集成回归：${pass}/${pass} 通过`);
 }
