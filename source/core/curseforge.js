@@ -21,7 +21,7 @@ const MIRROR_API = 'https://mod.mcimirror.top/curseforge/v1';
 const GAME_ID = 432;
 const CLASS_ID = { mod: 6, modpack: 4471, resourcepack: 12 };
 const LOADER_ID = { forge: 1, fabric: 4, quilt: 5, neoforge: 6 };
-const UA = 'StartPro/1.5.37';
+const UA = 'StartPro/1.5.38';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function normalizeKey(key) {
@@ -181,12 +181,19 @@ function sha1Of(file) {
   return h ? h.value : null;
 }
 
+function usesLoader(kind) {
+  return kind === 'mod' || kind === 'modpack';
+}
+
 function kindMatchesFile(f, kind = 'mod') {
   const name = String(f.fileName || '');
   if (kind === 'mod' && !/\.jar$/i.test(name)) return false;
   if (kind !== 'mod' && !/\.zip$/i.test(name)) return false;
+  // 开发/源码/API 附属包和整合包的服务端专用包不是当前类别的可安装文件。
+  // “server” 只过滤整合包等非 Mod 文件：大量正常 Mod 文件名也含 Server（如 ServerCore），
+  // 之前一刀切会导致这些 Mod 明明兼容却被判定为“没有兼容文件”。
   if (/sources|javadoc|dev|api\.jar$/i.test(name)) return false;
-  if (/server/i.test(name)) return false;
+  if (kind !== 'mod' && /server/i.test(name)) return false;
   return true;
 }
 
@@ -204,7 +211,7 @@ async function listModFiles(projectId, key, pageSize = 50) {
 }
 
 function compatibilityError(gameVersion, loader, kind) {
-  return `没有找到兼容 ${gameVersion || '当前版本'}${kind === 'mod' && loader ? ' / ' + loader : ''} 的 CurseForge 文件`;
+  return `没有找到兼容 ${gameVersion || '当前版本'}${usesLoader(kind) && loader ? ' / ' + loader : ''} 的 CurseForge 文件`;
 }
 
 /** 校验文件是否与当前下载类别 / 游戏版本 / Mod 加载器兼容，避免回退到任意旧文件 */
@@ -214,13 +221,13 @@ function assertFileCompatible(file, gameVersion = '', loader = '', kind = 'mod')
   if (gameVersion && !(file.gameVersions || []).includes(gameVersion)) {
     throw new Error(`CurseForge 文件 ${name} 不支持 Minecraft ${gameVersion}`);
   }
-  if (kind === 'mod' && loader && !loaderMatchesFile(file, loader)) {
+  if (usesLoader(kind) && loader && !loaderMatchesFile(file, loader)) {
     throw new Error(`CurseForge 文件 ${name} 不兼容 ${loader} 加载器`);
   }
 }
 
 async function latestFile(projectId, key, gameVersion = '', loader = '', kind = 'mod') {
-  const useLoader = kind === 'mod' ? loader : '';
+  const useLoader = usesLoader(kind) ? loader : '';
   const params = { pageSize: 50 };
   if (gameVersion) params.gameVersion = gameVersion;
   if (useLoader && LOADER_ID[useLoader]) params.modLoaderType = LOADER_ID[useLoader];
@@ -347,6 +354,15 @@ function loaderSpec(manifest) {
   return { type, version, raw };
 }
 
+/** CurseForge 清单可用 manifest.overrides 自定义覆盖目录，默认 overrides；拒绝绝对路径和 .. */
+function packOverridesPrefix(manifest) {
+  const input = String((manifest && manifest.overrides) || 'overrides').replace(/\\/g, '/').trim();
+  const raw = input.replace(/^\/+|\/+$/g, '');
+  const parts = raw.split('/').filter(Boolean);
+  if (!parts.length || parts.some((p) => p === '.' || p === '..')) return 'overrides/';
+  return `${parts.join('/')}/`;
+}
+
 async function installPack(opts) {
   const {
     key,
@@ -419,12 +435,13 @@ async function installPack(opts) {
     (done, total) => onProgress({ phase: 'mods', title: '下载整合包内容', detail: `${done}/${total}`, current: done, total })
   );
 
-  const overrides = zip.getEntries().filter((e) => !e.isDirectory && /^overrides\//.test(e.entryName));
+  const overridePrefix = packOverridesPrefix(packManifest);
+  const overrides = zip.getEntries().filter((e) => !e.isDirectory && e.entryName.startsWith(overridePrefix));
   onProgress({ phase: 'overrides', title: '写入整合包配置', detail: `${overrides.length} 个文件`, current: 0, total: overrides.length });
   for (const e of overrides) {
-    const rel = e.entryName.replace(/^overrides\//, '');
+    const rel = e.entryName.slice(overridePrefix.length);
     if (!rel) continue;
-    if (rel === `${packId}.json` || rel === `${packId}.jar`) throw new Error(`整合包包含非法覆盖路径：${rel}`);
+    if (rel === `${packId}.json` || rel === `${packId}.jar` || rel === '.pcl2_install.json') throw new Error(`整合包包含非法覆盖路径：${rel}`);
     const dest = safeJoin(vdir, rel);
     await fs.promises.mkdir(path.dirname(dest), { recursive: true });
     await fs.promises.writeFile(dest, e.getData());
@@ -442,17 +459,25 @@ async function installPack(opts) {
   }
 }
 
-async function installPackProject(opts) {
-  const { key, projectId, fileId, ...rest } = opts;
+/** 选出当前游戏版本/加载器可用的 CurseForge 整合包文件，不允许静默退回任意旧文件 */
+async function pickPackFile({ projectId, fileId, key, gameVersion = '', loader = '' } = {}) {
   if (!projectId) throw new Error('缺少 CurseForge 整合包项目 ID');
-  let file;
   if (fileId) {
-    file = await getFile(projectId, fileId, key);
-  } else {
-    const files = await listModFiles(projectId, key, 20);
-    file = files.slice().sort((a, b) => Number(b.fileDate || b.id || 0) - Number(a.fileDate || a.id || 0))[0];
-    if (!file) throw new Error('该项目没有可下载的整合包文件');
+    const file = await getFile(projectId, fileId, key);
+    assertFileCompatible(file, gameVersion, loader, 'modpack');
+    return file;
   }
+  if (gameVersion || loader) return latestFile(projectId, key, gameVersion, loader, 'modpack');
+  const files = await listModFiles(projectId, key, 50);
+  const usable = files.filter((f) => kindMatchesFile(f, 'modpack'));
+  const file = usable.sort((a, b) => Number(b.fileDate || b.id || 0) - Number(a.fileDate || a.id || 0))[0];
+  if (!file) throw new Error('该项目没有可下载的整合包文件');
+  return file;
+}
+
+async function installPackProject(opts) {
+  const { key, projectId, fileId, gameVersion = '', loader = '', ...rest } = opts;
+  const file = await pickPackFile({ projectId, fileId, key, gameVersion, loader });
   const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'startpro-cf-pack-'));
   const tmpFile = path.join(tmpDir, (file.fileName || 'pack.zip').replace(/[\\/]/g, '_'));
   try {
@@ -478,4 +503,4 @@ async function installPackProject(opts) {
   }
 }
 
-module.exports = { search, getFile, installProject, installPack, installPackProject, fileUrl };
+module.exports = { search, getFile, installProject, installPack, installPackProject, pickPackFile, packOverridesPrefix, fileUrl };

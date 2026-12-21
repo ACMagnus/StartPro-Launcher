@@ -14,7 +14,7 @@ const { installFabric } = require('./fabric');
 const { installForge, installNeoForge } = require('./forge');
 
 const API = 'https://api.modrinth.com/v2';
-const UA = 'StartPro/1.5.37';
+const UA = 'StartPro/1.5.38';
 
 async function api(pathname) {
   const res = await fetch(`${API}${pathname}`, {
@@ -83,13 +83,16 @@ async function getProject(idOrSlug) {
 /**
  * 取项目的文件版本
  */
+function versionFits(v, gameVersion = '', loader = '') {
+  if (!v) return false;
+  if (gameVersion && !(v.game_versions || []).includes(gameVersion)) return false;
+  if (loader && !(v.loaders || []).map((l) => String(l).toLowerCase()).includes(String(loader).toLowerCase())) return false;
+  return true;
+}
+
 async function getVersions(idOrSlug, { gameVersion = '', loader = '' } = {}) {
   const list = await api(`/project/${idOrSlug}/version`);
-  return newestFirst((list || []).filter((v) => {
-    if (gameVersion && !(v.game_versions || []).includes(gameVersion)) return false;
-    if (loader && !(v.loaders || []).map((l) => l.toLowerCase()).includes(loader.toLowerCase())) return false;
-    return true;
-  }));
+  return newestFirst((list || []).filter((v) => versionFits(v, gameVersion, loader)));
 }
 
 function pickPrimaryFile(version) {
@@ -113,13 +116,19 @@ async function installRequiredDependencies(version, ctx) {
     ctx.visited.add(key);
     try {
       let depVersion = null;
-      if (dep.version_id) depVersion = await api(`/version/${dep.version_id}`);
+      if (dep.version_id) {
+        depVersion = await api(`/version/${dep.version_id}`);
+        // 显式前置版本也必须匹配当前游戏版本/加载器，否则尝试同项目的兼容版本
+        if (!versionFits(depVersion, ctx.gameVersion, ctx.loader)) depVersion = null;
+      }
       if (!depVersion && dep.project_id) {
         const compatible = await getVersions(dep.project_id, { gameVersion: ctx.gameVersion, loader: ctx.loader });
         depVersion = preferredVersion(compatible);
-        if (!depVersion) depVersion = preferredVersion(await getVersions(dep.project_id, {}));
       }
-      if (!depVersion) continue;
+      if (!depVersion) {
+        const label = dep.project_id || dep.version_id || '未知项目';
+        throw new Error(`前置 ${label} 没有兼容 ${ctx.gameVersion || '当前版本'}${ctx.loader ? ' / ' + ctx.loader : ''} 的版本`);
+      }
       const file = pickPrimaryFile(depVersion);
       if (!file) continue;
       const dest = safeJoin(ctx.dir, file.filename || 'dependency.jar');

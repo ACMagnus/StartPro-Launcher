@@ -2,7 +2,7 @@
 
 StartPro Launcher（简称 SPL）是以 Plain Craft Launcher 2（PCL2）界面为蓝本的开源 Minecraft 启动器：**布局与配色按 PCL2 实机截图逐页对齐**，底层是真实的 Mojang 下载与启动流程，而不是只有外壳的演示页。
 
-Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.37**。
+Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.38**。
 
 作者：**竹下一刀魂**。
 
@@ -182,6 +182,14 @@ npm run dist          # 当前系统出安装包；--win / --mac / --linux 可�
 
 `package.json` 里已写好 `build` 配置（Windows NSIS、macOS dmg、Linux AppImage）。
 
+## v1.5.38 修复
+
+- CurseForge Mod 文件名误伤：`core/curseforge.js` 的 `kindMatchesFile` 此前对所有文件一律用 `/server/i` 过滤，导致 `servercore-fabric-1.5.8+1.21.4.jar` 这类文件名含 Server 的 Mod 在搜索/显式下载/自动选择时被判定为“不是当前下载类别支持的文件”。现在 `server` 过滤只作用于整合包等非 Mod 文件，真实 ServerCore 与离线回归用例都能正常选择并下载。
+- CurseForge 整合包兼容性：新增 `pickPackFile`，整合包安装接收当前 `gameVersion`/`loader`；显式 `fileId` 同样校验游戏版本与加载器，无 `fileId` 时不再无脑取最新任意文件，而是按版本+加载器筛选并跳过服务端专用包，没有兼容文件时明确报错。下载页安装 CurseForge 整合包时同步传入当前版本与加载器。
+- CurseForge 覆盖目录：`installPack` 读取 `manifest.json` 的 `overrides` 字段（默认 `overrides`），支持自定义覆盖目录（如 `client-overrides/cfg`），拒绝 `..` 等越界目录，并保护 `.pcl2_install.json` 不被整包覆盖。
+- Modrinth 前置依赖兼容性：`core/modrinth.js` 新增 `versionFits`；递归安装必需前置时，显式 `version_id` 也会校验当前游戏版本/加载器，不兼容时改找同项目的兼容版本；没有兼容版本时明确失败，不再静默下载任意最新版本（此前可能把不同 MC 版本或其它加载器的前置装进 mods）。
+- 测试与文档：`scripts/curseforge-test.js` 8→16 项（Server 文件名 Mod、整合包搜索与显式/自动兼容筛选、服务端包跳过、自定义覆盖目录）；`scripts/modrinth-test.js` 3→6 项（缺失兼容前置/显式不兼容版本拒绝下载、兼容前置选择）；`scripts/ui-smoke.js` 55→56 步（CurseForge 整合包安装携带版本与加载器）；两份 README、`运行说明.txt` 与源码版本号/UA 升到 1.5.38，重建 `StartPro-Web.html`。
+
 ## v1.5.37 修复
 
 - 在线账号启动 UUID：`core/launch.js` 新增 `normalizeUuid` 与 `accountUuid`，从本地实际保存 UUID 的 `account.id` 读取（兼容旧 `uuid` 字段与 32 位十六进制写法，非法值回退离线算法）。此前只读取 `account.uuid`，而微软登录、外置登录与离线登录保存的账号都使用 `id`，导致正版/外置账号启动时 `--uuid` 与旧版 `--session` 第三段错用按用户名计算的离线 UUID；现在微软与外置账号都会使用真实 UUID，离线账号仍与 `OfflinePlayer` 算法一致。
@@ -316,7 +324,7 @@ npm run dist          # 当前系统出安装包；--win / --mac / --linux 可�
 
 ```bash
 node scripts/selftest.js          # 核心：真实下载 + 参数构建 + 启动链路
-node scripts/ui-smoke.js          # 界面：无头 Chromium 逐页点击（55 步，含非法窗口宽高/最大内存/窗口不透明度修正、局域网真实主机/复制/过期清理、微软登录取消、搜索竞态与加载器切换回归），捕获 JS 异常
+node scripts/ui-smoke.js          # 界面：无头 Chromium 逐页点击（56 步，含非法窗口宽高/最大内存/窗口不透明度修正、局域网真实主机/复制/过期清理、微软登录取消、搜索竞态、加载器切换与 CurseForge 整合包安装参数回归），捕获 JS 异常
 node scripts/diagnostics-test.js   # 全面检查：完整版本应通过，缺库版本应报失败
 node scripts/diagnostics-report-test.js # 诊断与反馈报告：结果规整与评分重算、合并报告结构、日志筛选与二次脱敏、用户/游戏/配置/Java 路径替换、Windows 大小写不敏感、未知 POSIX（中文首段）/Windows（带空格目录与自定义空格目录）/UNC 路径匿名化（18 项）
 node scripts/updater-test.js       # 更新检查：重试、备用源、坏清单处理、更新包 .tmp 校验复用/损坏重下与清单 size 写错自动重探（19 项）
@@ -329,11 +337,11 @@ node scripts/lan-test.js           # 局域网发现：默认/自定义监听端
 node scripts/logger-test.js         # 启动器日志：info/debug 过滤、1 MB 轮转保留 3 份、令牌/API Key/密码/Bearer/JSON 敏感键脱敏、换行压平、不可写目录不抛出、按白名单文件名单独读取轮转文件（21 项）
 node scripts/log-viewer-test.js     # 启动器日志查看辅助：级别识别、问题/仅错误筛选、关键词搜索、统计、日志文件选择与范围、导出头部与二次脱敏（17 项）
 node scripts/window-state-test.js   # 主窗口位置/尺寸持久化：880×560 最小限制、多显示器恢复与夹紧、离屏回退、move/resize 防抖、最大化/全屏/最小化忽略、关闭立即冲刷与释放（19 项）
-NODE_PATH=/tmp/tools/node_modules node scripts/verify-release.js ../StartPro-Launcher-1.5.37  # 发行包完整性：asar 核心文件、生产依赖（adm-zip）与干净环境模块加载校验
+NODE_PATH=/tmp/tools/node_modules node scripts/verify-release.js ../StartPro-Launcher-1.5.38  # 发行包完整性：asar 核心文件、生产依赖（adm-zip）与干净环境模块加载校验
 node scripts/starmoon-test.js      # 游玩辅助·彗星端：版本表与别名解析、下载落盘隔离/共享目录、旧包与禁用包替换、下载失败保护（6 项）
 NODE_PATH=/tmp/tools/node_modules node scripts/content-test.js  # 内容管理：带版本号/点号的资源包与光影包文件夹启停删除、Mod 元数据与重复检测、重名与路径校验（23 项）
-node scripts/modrinth-test.js      # Modrinth 安装：资源包/数据包忽略 Mod 加载器筛选、Mod 仍严格按加载器校验（3 项）
-node scripts/curseforge-test.js    # CurseForge 安装：搜索索引与显式/自动文件选择的游戏版本、加载器严格校验，无兼容文件不下载（8 项）
+node scripts/modrinth-test.js      # Modrinth 安装：资源包/数据包忽略 Mod 加载器筛选、Mod 与前置依赖均严格按版本/加载器校验（6 项）
+node scripts/curseforge-test.js    # CurseForge 安装：Search/Server 文件名、搜索索引与显式/自动文件/整合包的游戏版本与加载器严格校验、覆盖目录（16 项）
 node scripts/accounts-test.js      # 账号：Xbox Live/XSTS/Minecraft 请求体、XUID 采集、设备码轮询、refresh 续期与取消信号、外置登录（22 项）
 node scripts/authlib-test.js       # authlib-injector：SHA-256 校验、缓存复用、下载取消与立即重试不误删（4 项）
 node scripts/version-test.js       # 版本目录：版本名校验、继承依赖查询、重命名同步 inheritsFrom/安装元数据与失败回滚（39 项）

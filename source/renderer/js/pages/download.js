@@ -1633,6 +1633,8 @@
                 projectId: btn.dataset.install,
                 fileId: btn.dataset.file,
                 title: card.dataset.title,
+                gameVersion: gameVersionOfCurrent(state),
+                loader: loaderOfCurrent(state),
               })
             : await API.modrinth.installPackProject({
                 idOrSlug: btn.dataset.install,
