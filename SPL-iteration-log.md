@@ -588,3 +588,26 @@
   - 历史未完成验证项保持不变：NeoForge 1.21.4（21.4.161）实机安装受 JDK 21 默认信任库 PKIX 与 `maven.neoforged.net` 503/超时阻塞，仅离线 mock；Windows 文件替换式自更新未在真实 Windows Electron 实机验证；macOS 自动安装仅路径/命令模拟与离线测试；分段 `.tmp` 跨进程恢复在源文件内容变化时仍依赖最终 SHA-256 兜底重下。
   - GitHub Pages 偶发 503/超时，raw 回退稳定；属托管/网络侧抖动。
 - 本轮结束：2026-12-21 13:34（自 2026-12-21 13:02:23 起实际迭代约 32 分钟，满足不少于 30 分钟约束）。
+
+### 1.5.21：修复设置保存字段丢失、放宽内存分配并让联机发现设置生效
+
+- 改动：
+  1. 设置运行时字段：`settings:get` 与 `settings:set` 统一走 `publicSettings()`，保存任意设置后仍返回 `defaultMemory`、`totalMem`、`mirrorHosts` 与 `userData`；修复桌面端保存设置后内存卡片显示“物理内存未知/0 GB”、自动内存回退 8192，以及「配置文件」一栏始终误显示“浏览器预览”的问题（`main.js`）。
+  2. 内存分配：新增 `PCL.memSliderMax(totalMB, currentMB)`，全局与版本设置内存滑条上限按物理内存约 75% 动态放宽（按 256 MB 对齐，至少保留 8 GB），16 GB 物理内存可手动分到 12 GB、32 GB 可到 24 GB，已保存的较大自定义值不会被滑条截断；全局设置新增“自动分配”复选框可恢复自动模式，手动拖动时同步更新提示文案（`renderer/js/app.js`、`settings.js`、`versions.js`、`pages.css`）。
+  3. 局域网发现：`core/config.js` 新增默认 `lanEnabled: true`、`lanPort: 4445`；`core/lanscan.js` 新增端口规范化与 `lanPorts()`，默认 4445 保留 4445/4446 双端口兼容，自定义端口只监听指定端口并返回实际 `ports`；`main.js` 的 `settings:set` 校验端口（非法值回退 4445）并在关闭发现或修改端口时释放旧监听 socket，`lan:start` 在关闭时明确拒绝并返回提示；设置页将开关、端口提示与禁用状态联动，修改端口会停止旧监听并提示重新扫描；联机页显示真实禁用/监听状态、动态监听端口与后端失败原因，关闭时清理旧房间和扫描状态（`main.js`、`core/config.js`、`core/lanscan.js`、`renderer/js/pages/settings.js`、`renderer/js/pages/multiplayer.js`）。
+  4. 测试与文档：新增 `scripts/lan-test.js`（10 项，含自定义端口真实 UDP 收包）与 `test:lan`；`main-launch-test.js` 30→34 项（设置返回运行时字段、联机默认值/关闭拒绝/端口校验），`ui-smoke.js` 31→34 步（全局自动内存与动态上限、联机开关端口、版本自定义 16 GB 内存）；README 新增 `## v1.5.21 修复` 并同步测试清单与当前版本，根 README 与 `source/README.md` 一致，`运行说明.txt`、`StartPro-Web.html`（611,664 B）同步 1.5.21。
+- 验证：
+  - 语法检查：`node --check` 覆盖 `main.js/preload.js/core/*.js/renderer/js/*.js/renderer/js/pages/*.js/scripts/*.js` 全部通过；`host` 依赖 `/tmp/tools/node_modules` 重新准备 `adm-zip@0.5.18` 与 `asar`。
+  - 离线回归：22 组全部通过（diagnostics、updater 19、net 41、launch、config 23、crash 7、installer 13、install 7、saves 6、java 19、accounts 21、version 39、servers 25、packexport 18、content 23、modrinth 3、repair 31、authlib 4、launch-session 24、main-launch 34、curseforge 8、lan 10）；源码目录与 1.5.21 发行 asar 解包副本干净环境（`env -u NODE_PATH -u NODE_OPTIONS`）各完整通过一次。
+  - 界面冒烟：`ui-smoke.js` 34 步在桌面源码、`StartPro-Web.html`、asar 解包副本均通过，无 JS 异常。
+  - 发行包：`verify-release.js` 14/14 在 1.5.21 发行目录与完整包解压副本均通过；完整包与源码包 `unzip -t` 正常；源码包解压复跑 lan 10/10、main-launch 34/34、config 23/23、curseforge 8/8 均通过，`package.json` 版本 1.5.21，无 `node_modules`。
+  - 真实网络：1.21.4 `--full` 自检 86.9 s 通过（客户端 27.0 MB SHA-1 一致、依赖库 70/70、资源 4041/4041、classpath 71 项缺失 0、Java 21、Fabric 0.20.1、Modrinth 搜索 39 条首条 Sodium、启动链路通过）。
+  - 更新链路：1.5.21 自检 `check` 1,289 ms `hasUpdate=false`；1.5.20 发行 asar 解包副本 `check` 11,125 ms 识别 1.5.21（size 105,390,512），`stageUpdate` 61,719 ms（累计约 72.8 s），暂存 asar/Web/README/运行说明与 1.5.21 发行目录逐字节一致。
+  - 发布后巡检：14:29:55–14:32:18 共 6 轮，首页 5/6、`update.json` 5/6、`SHA256SUMS.txt` 5/6 返回 200（各 1 次 Pages 503），raw 清单 6/6 次 200，Release 附件范围请求 6/6 次 206；14:32:51 带重试最终复核五项均首次通过（200/200/200/200/206），首页、`update.json`、`SHA256SUMS.txt` 与 raw 清单均与仓库逐字节一致，Release 范围字节与本地 zip 头部一致，Pages 构建 `built`（commit `07092f6`）。
+- 发布：是，已发布 v1.5.21（https://github.com/ACMagnus/StartPro-Launcher/releases/tag/v1.5.21 ，非 draft/非 prerelease，published_at `2026-12-21T06:27:53Z`），tag `v1.5.21` 指向功能提交 `ee28191f647d85dad1ff93b29e5bd15c1ed7c1c0`，下载站同步提交 `07092f6`；三附件 `uploaded` 且服务端 digest 与本地一致：
+  - `StartPro-Launcher-1.5.21.zip`：105,390,512 B，SHA-256 `47b5fc6215ad76841adddd05d1f03e1e2880a9fbed82a43ae806e95cb10fa2b4`。
+  - `StartPro-Launcher-1.5.21-source.zip`：969,084 B，98 个文件、无 node_modules，SHA-256 `c13bd425faaf8d822a3aa1d875f60ee7112d95c1d6580f5518df1a47144254b6`。
+  - `StartPro-Launcher-1.5.21-SHA256SUMS.txt`：197 B，SHA-256 `a5fd37edb50f499f52e589b04ae8fb4b5942348c3de75a4ff59420eebdeb11d9`。
+  - asar 1,555,210 B、87 条目（31 个 core + adm-zip 23 条目），SHA-256 `1d89421ce3d7a119b275d7c77c052e79b9f4e2d76e87fbf7ca1039f61fbb6c83`；Web SHA-256 `d87f46ef6334268864993555d8bce9cf769001c7f8fec040de1715181c770cb0`。
+- 遗留/下轮优先：`logLevel`（一般/详细 debug）仍是只保存无实际效果的装饰性设置，建议下轮实现持久化启动器日志并按级别过滤或移除；启动器窗口尺寸 `launcherWidth/launcherHeight` 仍只读取不持久化；CurseForge 个别未标注加载器的旧项目严格筛选会判不兼容；ZIP64/分卷/特殊 ZIP、NeoForge 实机安装、Windows 实机自更新、macOS 自动安装及分段 `.tmp` 跨进程恢复边界同前；GitHub Pages 仍偶发 503/超时，raw 回退稳定，1.5.20 更新链路因 Pages/Release 网络耗时较长。
+- 本轮结束：2026-12-21 14:34（自 2026-12-21 14:03:53 起实际迭代约 30 分钟，满足不少于 30 分钟约束）。
