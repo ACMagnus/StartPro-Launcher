@@ -1,8 +1,8 @@
 {
-  "version": "1.5.37",
-  "notes": "正版与外置账号启动更正确：启动参数改用账号真实 UUID，并按 XSTS 返回写入 XUID；版本隔离下「截图目录」直接打开当前版本实际写入的目录。启动链路补充回归断言，账号 22 项、主进程集成 92 项，27 组离线回归、六环境界面冒烟 55 步、源码与发行 asar 真实自检及发行完整性校验 14/14 通过。",
-  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.37/StartPro-Launcher-1.5.37.zip",
-  "sha256": "b173349ddf635f726f6f256709010a019b768a92e08fe0197a08a0b0f9dbd36a",
-  "size": 105459659,
+  "version": "1.5.38",
+  "notes": "下载兼容性更准确：CurseForge 文件名含 Server 的 Mod 可正常安装；CurseForge 整合包与 Modrinth 必需前置依赖会按当前游戏版本/加载器筛选，不再静默下载不匹配文件，并支持 manifest.overrides 自定义覆盖目录。CurseForge 16 项、Modrinth 6 项、界面冒烟 56 步，27 组离线回归、七环境界面冒烟、源码与发行 asar 真实自检及发行完整性校验 14/14 通过。",
+  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.38/StartPro-Launcher-1.5.38.zip",
+  "sha256": "2d4b43bc493f81b201e4a8e72300e6c9feee8add1ae7e62739dc9657b4591c3f",
+  "size": 105462580,
   "publishedAt": "2026-12-22"
 }
