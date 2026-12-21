@@ -1,8 +1,8 @@
 {
-  "version": "1.5.24",
-  "notes": "主窗口现在会记住位置与尺寸并支持多显示器安全恢复：移动或缩放后防抖保存 launcherWidth/launcherHeight/launcherX/launcherY，关闭前立即冲刷；启动时根据显示器工作区恢复，原位置可见时原样恢复，跨屏/越界夹回重叠面积最大的显示器工作区，超出工作区时收缩，原显示器被拔掉或坐标非法时回退主屏居中，支持副屏与负坐标。新增窗口位置/尺寸测试 19 项（原 9 项），主进程集成 50 项（原 47 项）；25 组离线回归在源码与 asar 解包环境通过，界面冒烟无 JS 异常，1.21.4 真实网络全量自检通过。",
-  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.24/StartPro-Launcher-1.5.24.zip",
-  "sha256": "d828f537a63085a0dddef0a34c540864fa62cf026bb841648c4c7f4bcff5aa2b",
-  "size": 105407320,
+  "version": "1.5.25",
+  "notes": "百宝箱 · 启动器日志查看器支持在全部日志（含轮转历史）、当前日志与各历史轮转文件之间单独切换查看，按当前选中的文件导出脱敏日志报告并在报告头部标注日志范围与审计 scope；文件名采用白名单校验，未知名称或路径穿越输入安全回退到全部日志。网页预览 Mock 同步支持 launcher.log / launcher.1.log 切换与按文件导出。新增日志读取测试 20 项、日志查看辅助 17 项、主进程集成 53 项，25 组离线回归在源码、发行 asar 解包与源码包解压环境全部通过，界面冒烟 36 步无 JS 异常，完整包/源码包校验、发行完整性校验、1.21.4 真实网络全量自检与 1.5.24→1.5.25 更新链路通过。",
+  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.25/StartPro-Launcher-1.5.25.zip",
+  "sha256": "71cd82398bdca6e4a84af73bbd4bd0a8bd5c9171a66ff363c8b350f4f67cc9b0",
+  "size": 105411981,
   "publishedAt": "2026-12-21"
 }
