@@ -1,8 +1,8 @@
 {
-  "version": "1.5.22",
-  "notes": "让“日志级别”设置真正生效并新增本地启动器日志（info/debug 分级、1 MB 自动轮转保留 3 份、令牌/API Key/密码/Bearer 自动脱敏、设置页可打开日志目录）；主窗口调整尺寸后防抖保存并在下次启动恢复，关闭前立即冲刷，最大化/全屏/最小化期间不写回。新增日志 14 项与窗口尺寸 9 项离线回归，主进程集成增至 43 项；24 组离线回归、asar 解包干净环境复跑、桌面/网页版/asar 界面冒烟与 1.21.4 真实网络全量自检全部通过。",
-  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.22/StartPro-Launcher-1.5.22.zip",
-  "sha256": "0c97078cdbb9602177aa235f2bc520816b922256ecea1702117ea77e9a0a3f15",
-  "size": 105395347,
+  "version": "1.5.23",
+  "notes": "更多 → 百宝箱新增启动器日志查看器：只读查看最近 1000 行 launcher.log 与最多两份轮转历史，支持全部/问题/仅错误筛选、关键词搜索、复制当前结果、导出脱敏日志报告与打开日志目录；新增 logs:read/copy/export IPC 与 core/log-viewer.js，导出头部含版本/平台/时间/筛选条件，每行再次脱敏令牌、Bearer、API Key 与密码，空结果不弹保存框，复制超 2 MB 拒绝并提示改用导出。新增日志查看辅助 14 项，日志测试增至 18 项，主进程集成 47 项，界面冒烟 35 步；25 组离线回归在源码与 asar 解包环境通过，1.21.4 真实网络全量自检通过。",
+  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.23/StartPro-Launcher-1.5.23.zip",
+  "sha256": "e49683ad206a4485e8aba76632ee88e3f936929eb15fea804edb58e6162dc00e",
+  "size": 105405569,
   "publishedAt": "2026-12-21"
 }
