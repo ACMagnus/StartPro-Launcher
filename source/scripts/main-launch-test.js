@@ -380,6 +380,36 @@ async function main() {
   ok('续期取消接管后的新游戏停止后状态干净', statusAfterRStop.running === false && statusAfterRStop.starting === false);
   scenario.refreshStub = false;
 
+  // 4.6 全局窗口模式与版本窗口覆盖：默认大小必须回到 854×480，自定义/版本覆盖才使用保存宽高
+  scenario.pickMode = 'instant';
+  await call('settings:set', { windowMode: 'default', gameWidth: 1280, gameHeight: 720 });
+  await call('versions:settings:set', '1.0', { windowMode: '', windowWidth: 0, windowHeight: 0 });
+  const okW1 = await call('launch:start', '1.0');
+  const optsW1 = scenario.gameProcs[scenario.gameProcs.length - 1].opts;
+  ok('全局窗口模式为默认大小时忽略已保存宽高，按 854×480 启动', okW1.ok && optsW1.windowWidth === 854 && optsW1.windowHeight === 480);
+  await call('launch:stop');
+  await sleep(30);
+  await call('settings:set', { windowMode: 'custom' });
+  const okW2 = await call('launch:start', '1.0');
+  const optsW2 = scenario.gameProcs[scenario.gameProcs.length - 1].opts;
+  ok('全局窗口模式为自定义时使用保存的宽高', okW2.ok && optsW2.windowWidth === 1280 && optsW2.windowHeight === 720);
+  await call('launch:stop');
+  await sleep(30);
+  await call('versions:settings:set', '1.0', { windowMode: 'custom', windowWidth: 1024, windowHeight: 600 });
+  const okW3 = await call('launch:start', '1.0');
+  const optsW3 = scenario.gameProcs[scenario.gameProcs.length - 1].opts;
+  ok('版本自定义窗口大小覆盖全局自定义设置', okW3.ok && optsW3.windowWidth === 1024 && optsW3.windowHeight === 600);
+  await call('launch:stop');
+  await sleep(30);
+  await call('versions:settings:set', '1.0', { windowMode: 'default', windowWidth: 1024, windowHeight: 600 });
+  const okW4 = await call('launch:start', '1.0');
+  const optsW4 = scenario.gameProcs[scenario.gameProcs.length - 1].opts;
+  ok('版本显式默认窗口覆盖全局自定义大小并回到 854×480', okW4.ok && optsW4.windowWidth === 854 && optsW4.windowHeight === 480);
+  await call('launch:stop');
+  await sleep(30);
+  await call('versions:settings:set', '1.0', { windowMode: '', windowWidth: 0, windowHeight: 0 });
+  await call('settings:set', { windowMode: 'default', gameWidth: 854, gameHeight: 480 });
+
   // 5. 空闲状态停止返回 cancelled=true 且不报错
   const stopIdle = await call('launch:stop');
   ok('空闲状态停止返回 cancelled=true 且状态保持干净', stopIdle.ok && stopIdle.cancelled === true && (await call('launch:status')).running === false);

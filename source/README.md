@@ -2,7 +2,7 @@
 
 StartPro Launcher（简称 SPL）是以 Plain Craft Launcher 2（PCL2）界面为蓝本的开源 Minecraft 启动器：**布局与配色按 PCL2 实机截图逐页对齐**，底层是真实的 Mojang 下载与启动流程，而不是只有外壳的演示页。
 
-Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.18**。
+Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.19**。
 
 作者：**竹下一刀魂**。
 
@@ -117,6 +117,7 @@ StartPro/
     ├── packexport-test.js 整合包导出隔离目录与加载器依赖识别回归
     ├── launch-session-test.js 启动并发门闩与取消令牌回归
     ├── main-launch-test.js 主进程启动 IPC 集成回归（Electron/Java/Launch 桩）
+    ├── modrinth-test.js 资源包/数据包不受 Mod 加载器误过滤离线回归
     ├── authlib-test.js    authlib-injector 下载校验与取消重试回归
     ├── verify-release.js 发行包解包依赖与核心模块加载校验
     └── preview-server.js 纯浏览器预览
@@ -171,6 +172,12 @@ npm run dist          # 当前系统出安装包；--win / --mac / --linux 可�
 
 `package.json` 里已写好 `build` 配置（Windows NSIS、macOS dmg、Linux AppImage）。
 
+## v1.5.19 修复
+
+- 服务器列表：后端过滤空地址等异常条目后仍保留 `servers.dat` 原始索引，界面编辑/删除改用原始索引，修复异常条目后的服务器点击编辑打开“添加”或误删其他条目的问题。
+- 游戏窗口大小：全局「默认大小 / 自定义」真正生效——默认大小固定 854×480，自定义才使用保存的宽高，版本设置可单独覆盖；默认模式下宽高输入禁用，切换模式会等待保存完成再重绘。
+- 内容下载：资源包/光影包/数据包安装不再携带当前版本的 Fabric/Forge 等 Mod 加载器筛选，避免 Modrinth 版本列表被过滤为空；Mod 下载仍严格按加载器筛选。
+
 ## 回归测试
 
 ```bash
@@ -182,9 +189,10 @@ node scripts/net-test.js           # 下载看门狗、分段回退、断点续�
 node scripts/launch-test.js        # 启动链路：重复依赖库去重、旧版 natives 分类器检查与安装/修复/启动共用标记及自动解压/修复/缓存、Java 16/17/21 兼容、auth_session 与直连参数、参数行引号解析、UTF-8 拆块与日志行拼接
 node scripts/repair-test.js        # 版本修复：缺失/0 字节/截断客户端 jar 自动补全、继承版本回溯底座 jar、独立有效子 jar 复用、损坏子 jar 不遮蔽底座、自建版本不按体积阈值误判、ZIP 中央目录结构与全量本地文件头校验、natives 共享标记与本地库补回（31 项）
 node scripts/launch-session-test.js # 启动并发门闩与取消令牌：并发启动拒绝、取消幂等、已取消旧流程可安全接管、旧取消不污染新启动、运行进程归属（24 项）
-node scripts/main-launch-test.js    # 真实 main.js 启动 IPC 集成：并发拒绝、准备阶段取消、自动 Java 取消与立即接管、微软续期取消失效、任务全局取消后立即新开任务、运行状态清理（25 项）
-NODE_PATH=/tmp/tools/node_modules node scripts/verify-release.js ../StartPro-Launcher-1.5.18  # 发行包完整性：asar 核心文件、生产依赖（adm-zip）与干净环境模块加载校验
+node scripts/main-launch-test.js    # 真实 main.js 启动 IPC 集成：并发拒绝、准备阶段取消、自动 Java 取消与立即接管、微软续期取消失效、任务全局取消后立即新开任务、运行状态清理、全局/版本窗口模式（29 项）
+NODE_PATH=/tmp/tools/node_modules node scripts/verify-release.js ../StartPro-Launcher-1.5.19  # 发行包完整性：asar 核心文件、生产依赖（adm-zip）与干净环境模块加载校验
 NODE_PATH=/tmp/tools/node_modules node scripts/content-test.js  # 内容管理：带版本号/点号的资源包与光影包文件夹启停删除、Mod 元数据与重复检测、重名与路径校验（23 项）
+node scripts/modrinth-test.js      # Modrinth 安装：资源包/数据包忽略 Mod 加载器筛选、Mod 仍严格按加载器校验（3 项）
 node scripts/accounts-test.js      # 账号：Xbox Live/XSTS/Minecraft 请求体、设备码轮询、refresh 续期与取消信号、外置登录（21 项）
 node scripts/authlib-test.js       # authlib-injector：SHA-256 校验、缓存复用、下载取消与立即重试不误删（4 项）
 node scripts/version-test.js       # 版本目录：版本名校验、继承依赖查询、重命名同步 inheritsFrom/安装元数据与失败回滚（39 项）

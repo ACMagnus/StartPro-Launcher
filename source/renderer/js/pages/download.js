@@ -1372,7 +1372,8 @@
                 kind,
                 versionId: state.settings.version,
                 gameVersion: gameVersionOfCurrent(state),
-                loader: loaderOfCurrent(state),
+                // 只有 Mod 才按 Fabric/Forge 等加载器筛选；资源包/光影/数据包的 loaders 与 Mod 加载器无关
+                loader: kind === 'mod' ? loaderOfCurrent(state) : '',
               });
           if (r && r.ok === false) throw new Error(r.error || '下载失败');
           const deps = Array.isArray(r && r.dependencies) ? r.dependencies.length : 0;

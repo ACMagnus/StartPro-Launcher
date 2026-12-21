@@ -76,6 +76,7 @@
           )}</option>`
       )
       .join('');
+    const winCustom = s.windowMode === 'custom';
     const autoMem = s.defaultMemory || 8192;
     const memVal = s.maxMemory || autoMem;
     const memText = s.maxMemory ? `${s.maxMemory} MB` : `自动（${autoMem} MB）`;
@@ -170,11 +171,12 @@
               <option value="default" ${s.windowMode !== 'custom' ? 'selected' : ''}>默认大小</option>
               <option value="custom" ${s.windowMode === 'custom' ? 'selected' : ''}>自定义</option>
             </select>
-            <input class="input" id="setW" type="number" value="${s.gameWidth || 854}" style="width:78px" />
+            <input class="input" id="setW" type="number" value="${s.gameWidth || 854}" style="width:78px" ${winCustom ? '' : 'disabled title="选择“自定义”后可编辑"'} />
             <span class="hint">×</span>
-            <input class="input" id="setH" type="number" value="${s.gameHeight || 480}" style="width:78px" />
+            <input class="input" id="setH" type="number" value="${s.gameHeight || 480}" style="width:78px" ${winCustom ? '' : 'disabled title="选择“自定义”后可编辑"'} />
           </div>
         </div>
+        <div class="tiny muted mt-6">默认大小为 854 × 480；选择“自定义”后可填写窗口宽高。版本设置里可以单独覆盖。</div>
         <div class="set-row">
           <label>游戏 Java</label>
           <div class="set-java">
@@ -244,8 +246,8 @@
     });
     PCL.$('#setGlobalJvmArgs', root)?.addEventListener('change', (e) => PCL.saveSettings({ jvmArgs: e.target.value.trim() }));
     PCL.$('#setGlobalGameArgs', root)?.addEventListener('change', (e) => PCL.saveSettings({ gameArgs: e.target.value.trim() }));
-    PCL.$('#setWindowMode', root)?.addEventListener('change', (e) => {
-      PCL.saveSettings({ windowMode: e.target.value });
+    PCL.$('#setWindowMode', root)?.addEventListener('change', async (e) => {
+      await PCL.saveSettings({ windowMode: e.target.value });
       PCL.render();
     });
     PCL.$('#setW', root)?.addEventListener('change', (e) => PCL.saveSettings({ gameWidth: Number(e.target.value) || 854 }));

@@ -705,8 +705,21 @@
   }
 
   /* ------------------------------ 服务器列表 ------------------------------ */
+  // 后端会过滤空地址等异常条目但保留 servers.dat 原始 index；界面必须使用该原始索引，
+  // 不能拿过滤后列表的可见下标去编辑/删除，否则异常条目后面的服务器会错位或误删。
+  function serverRawIndex(s, i) {
+    const raw = Number(s && s.index);
+    return Number.isInteger(raw) && raw >= 0 ? raw : i;
+  }
+
+  function serverByIndex(d, index) {
+    const items = d && Array.isArray(d.items) ? d.items : [];
+    return items.find((x, i) => serverRawIndex(x, i) === index) || null;
+  }
+
   function renderServerRow(pd, s, i) {
     const d = pd.serversData;
+    const rawIndex = serverRawIndex(s, i);
     let status;
     if (d.pinging && d.pinging[s.ip]) {
       status = `<div class="srv-stat pinging"><span class="spinner sm"></span><span>正在测速…</span></div>`;
@@ -736,8 +749,8 @@
       <div class="srv-status-wrap">${status}</div>
       <div class="srv-actions">
         <button class="btn small" data-srv-act="ping" data-ip="${PCL.esc(s.ip)}">测速</button>
-        <button class="btn small" data-srv-act="edit" data-index="${i}">编辑</button>
-        <button class="btn small danger-ghost" data-srv-act="del" data-index="${i}">删除</button>
+        <button class="btn small" data-srv-act="edit" data-index="${rawIndex}">编辑</button>
+        <button class="btn small danger-ghost" data-srv-act="del" data-index="${rawIndex}">删除</button>
       </div>
     </div>`;
   }
@@ -839,7 +852,7 @@
   function editServer(state, index) {
     const pd = state.pageData;
     const d = pd.serversData;
-    const cur = index != null && d && d.items ? d.items[index] : null;
+    const cur = index != null ? serverByIndex(d, index) : null;
     PCL.modal({
       title: cur ? '编辑服务器' : '添加服务器',
       width: 480,
@@ -938,7 +951,7 @@
           editServer(state, Number(btn.dataset.index));
         } else if (act === 'del') {
           const index = Number(btn.dataset.index);
-          const cur = pd.serversData && pd.serversData.items ? pd.serversData.items[index] : null;
+          const cur = serverByIndex(pd.serversData, index);
           PCL.confirm('删除服务器', `确定从列表中删除「${(cur && cur.name) || '这个服务器'}」吗？`, async () => {
             try {
               await API.servers.remove(index);

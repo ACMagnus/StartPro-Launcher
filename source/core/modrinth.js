@@ -14,7 +14,7 @@ const { installFabric } = require('./fabric');
 const { installForge, installNeoForge } = require('./forge');
 
 const API = 'https://api.modrinth.com/v2';
-const UA = 'StartPro/1.5.18';
+const UA = 'StartPro/1.5.19';
 
 async function api(pathname) {
   const res = await fetch(`${API}${pathname}`, {
@@ -164,10 +164,12 @@ async function installRequiredDependencies(version, ctx) {
 async function installProject(opts) {
   const { idOrSlug, gameDir, versionId, gameVersion, loader, kind = 'mod', isolation = true, onProgress = () => {}, visited = new Set() } = opts;
   if (kind === 'modpack') throw new Error('整合包请使用 installPackProject');
-  let versions = await getVersions(idOrSlug, { gameVersion, loader });
+  // 资源包/光影/数据包的 loaders 不是 Fabric/Forge 这类 Mod 加载器，传入了也不能用它过滤
+  const filterLoader = kind === 'mod' ? loader : '';
+  let versions = await getVersions(idOrSlug, { gameVersion, loader: filterLoader });
   // 指定了游戏版本或加载器时，不能悄悄装一个不兼容的文件
-  if (!versions.length && (gameVersion || loader)) {
-    throw new Error(`没有找到兼容 ${gameVersion || '当前版本'}${loader ? ' / ' + loader : ''} 的文件`);
+  if (!versions.length && (gameVersion || filterLoader)) {
+    throw new Error(`没有找到兼容 ${gameVersion || '当前版本'}${filterLoader ? ' / ' + filterLoader : ''} 的文件`);
   }
   if (!versions.length) versions = await getVersions(idOrSlug, {});
   if (!versions.length) throw new Error('该项目没有可用文件');

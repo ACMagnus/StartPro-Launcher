@@ -154,8 +154,17 @@ function effectiveLaunch(id) {
   let maxMemory = config.get('maxMemory');
   if (vc.memoryMode === 'auto') maxMemory = 0;
   else if (vc.memoryMode === 'custom' && Number(vc.maxMemory) > 0) maxMemory = Number(vc.maxMemory);
-  const windowWidth = vc.windowMode === 'custom' && Number(vc.windowWidth) ? Number(vc.windowWidth) : config.get('gameWidth');
-  const windowHeight = vc.windowMode === 'custom' && Number(vc.windowHeight) ? Number(vc.windowHeight) : config.get('gameHeight');
+  // 全局窗口模式必须真正生效：默认大小固定 854×480，只有选择“自定义”才使用保存的宽高。
+  // 版本设置可单独覆盖：custom 用版本宽高；显式 default 覆盖全局自定义回到 854×480；留空跟随全局。
+  const globalCustomWindow = config.get('windowMode') === 'custom';
+  const globalWidth = globalCustomWindow && Number(config.get('gameWidth')) > 0 ? Number(config.get('gameWidth')) : 854;
+  const globalHeight = globalCustomWindow && Number(config.get('gameHeight')) > 0 ? Number(config.get('gameHeight')) : 480;
+  let windowWidth = globalWidth;
+  let windowHeight = globalHeight;
+  if (vc.windowMode === 'custom' && Number(vc.windowWidth) > 0) windowWidth = Number(vc.windowWidth);
+  else if (vc.windowMode === 'default') windowWidth = 854;
+  if (vc.windowMode === 'custom' && Number(vc.windowHeight) > 0) windowHeight = Number(vc.windowHeight);
+  else if (vc.windowMode === 'default') windowHeight = 480;
   const javaPath = vc.javaPath || config.get('javaPath');
   const serverAddress = vc.serverAddress || '';
   const fullscreen = vc.fullscreen === 'on' ? true : vc.fullscreen === 'off' ? false : !!config.get('fullscreen');
@@ -705,7 +714,7 @@ function registerIpc() {
     if (!acc || acc.type !== 'msa' || !acc.accessToken) return { ok: false };
     try {
       const res = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.18' },
+        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.19' },
         signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) return { ok: false };
