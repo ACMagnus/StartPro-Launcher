@@ -1,8 +1,8 @@
 {
-  "version": "1.5.36",
-  "notes": "局域网联机更可用：房间卡片显示并复制其他电脑的真实 IP:端口，不再固定 127.0.0.1；同一房间重复广播不重复建卡，非法端口广播忽略；超过 15 秒未更新自动清理并保留输入草稿；新增安全剪贴板 IPC；导入配置改端口同步复位监听状态。局域网 13 项、主进程集成 90 项、界面冒烟 55 步，27 组离线回归、六环境界面冒烟、源码与发行 asar 真实自检及发行完整性校验 14/14 通过。",
-  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.36/StartPro-Launcher-1.5.36.zip",
-  "sha256": "d4c12ae26d559eb26636331e0d574594213b12aeac83fecc41dfa765150e63c4",
-  "size": 105459409,
+  "version": "1.5.37",
+  "notes": "正版与外置账号启动更正确：启动参数改用账号真实 UUID，并按 XSTS 返回写入 XUID；版本隔离下「截图目录」直接打开当前版本实际写入的目录。启动链路补充回归断言，账号 22 项、主进程集成 92 项，27 组离线回归、六环境界面冒烟 55 步、源码与发行 asar 真实自检及发行完整性校验 14/14 通过。",
+  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.37/StartPro-Launcher-1.5.37.zip",
+  "sha256": "b173349ddf635f726f6f256709010a019b768a92e08fe0197a08a0b0f9dbd36a",
+  "size": 105459659,
   "publishedAt": "2026-12-22"
 }
