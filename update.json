@@ -1,8 +1,8 @@
 {
-  "version": "1.5.18",
-  "notes": "安装、修复与启动前准备共用同一套 natives 解压逻辑和标记：新装旧版首次启动直接复用不再重复解压，「检查并修复」即使分类器 jar 完好也会补回缺失或被误删的本地库并统计数量；依赖库规则按当前架构精确匹配 x86_64 / x86 / arm64 / arm32 及常见别名，修复 x64 误放行 x86 规则与 ARM 被误判为 x86 的问题；更新包下载遇到清单 size 写错（偏大或偏小）会自动去掉大小提示重新探测并重下一次，仍强制校验 SHA-256。新增安装、启动、修复、更新与下载回归；19 组离线回归、发行 asar 解包复跑、桌面与网页界面冒烟、1.21.4 / 1.20.1 / 1.7.10 真实网络自检全部通过。",
-  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.18/StartPro-Launcher-1.5.18.zip",
-  "sha256": "98594c5c72b433718288587787f8af1b426103244628d8380ea8431118abde68",
-  "size": 105379172,
+  "version": "1.5.19",
+  "notes": "修复服务器列表异常条目过滤后界面编辑/删除仍用可见下标导致错位或误删的问题，界面改用 servers.dat 原始索引；修复全局游戏窗口模式「默认大小 / 自定义」不生效和切换模式后重绘回显旧值的问题，默认大小固定 854×480，版本设置可单独覆盖；修复资源包/光影包/数据包下载误带 Fabric/Forge 等 Mod 加载器筛选导致 Modrinth 版本列表为空的问题，Mod 下载仍严格按加载器筛选。新增 Modrinth 安装离线回归，主进程启动 IPC 扩至 29 项，界面冒烟 29 步；20 组离线回归、发行 asar 解包复跑、桌面/网页版/asar 界面冒烟与 1.21.4 真实网络自检全部通过。",
+  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.19/StartPro-Launcher-1.5.19.zip",
+  "sha256": "16614356043ad1fd39e591bdb6eebddbef0faed4aec295bc23eaa5f0acf3cdbb",
+  "size": 105380643,
   "publishedAt": "2026-12-21"
 }
