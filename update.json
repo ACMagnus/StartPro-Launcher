@@ -1,8 +1,8 @@
 {
-  "version": "1.5.19",
-  "notes": "修复服务器列表异常条目过滤后界面编辑/删除仍用可见下标导致错位或误删的问题，界面改用 servers.dat 原始索引；修复全局游戏窗口模式「默认大小 / 自定义」不生效和切换模式后重绘回显旧值的问题，默认大小固定 854×480，版本设置可单独覆盖；修复资源包/光影包/数据包下载误带 Fabric/Forge 等 Mod 加载器筛选导致 Modrinth 版本列表为空的问题，Mod 下载仍严格按加载器筛选。新增 Modrinth 安装离线回归，主进程启动 IPC 扩至 29 项，界面冒烟 29 步；20 组离线回归、发行 asar 解包复跑、桌面/网页版/asar 界面冒烟与 1.21.4 真实网络自检全部通过。",
-  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.19/StartPro-Launcher-1.5.19.zip",
-  "sha256": "16614356043ad1fd39e591bdb6eebddbef0faed4aec295bc23eaa5f0acf3cdbb",
-  "size": 105380643,
+  "version": "1.5.20",
+  "notes": "修复 CurseForge 搜索/安装可能选中不兼容游戏版本或加载器文件的问题，显式与自动选择都会校验游戏版本、文件类型与加载器，无兼容文件时明确报错；补齐 CurseForge Mod 搜索加载更多并修复分页游标；主页新增账号管理弹窗，可删除账号并同步当前选择；全面检查修复外置账号 server 字段误报；账号 IPC 仅向渲染层返回展示字段，访问令牌仅保留在主进程，配置备份剔除版本级 javaPath。新增 CurseForge 离线回归 8 项，主进程集成 30 项、配置 23 项、界面冒烟 31 步；21 组离线回归、发行 asar 解包干净环境复跑、桌面/网页版/asar 界面冒烟、真实 CurseForge Sodium 安装与 1.21.4 真实网络自检全部通过。",
+  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.20/StartPro-Launcher-1.5.20.zip",
+  "sha256": "f24e2f22377e1c02a74667f6b63e1ed3d48b2a610c498d7e82bc16f88c6358c3",
+  "size": 105384184,
   "publishedAt": "2026-12-21"
 }
