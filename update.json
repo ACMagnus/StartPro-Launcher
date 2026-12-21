@@ -1,8 +1,8 @@
 {
-  "version": "1.5.29",
-  "notes": "未知本地路径通用匿名化：报告在已知目录替换后，将残留的 Windows 盘符/UNC/POSIX 绝对路径统一替换为 <本地路径>（兼容 JSON 双反斜杠、带空格路径与中文子目录，保留镜像 URL 与相对路径）；超长日志预览默认折叠为前 80 行并可展开/收起，复制/导出始终沿用完整快照；诊断与反馈报告测试 15 项、主进程集成 63 项、界面冒烟 41 步，26 组离线回归、1.21.4 真实网络全量自检、发行完整性校验 14/14 与 1.5.28→1.5.29 更新链路通过。",
-  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.29/StartPro-Launcher-1.5.29.zip",
-  "sha256": "571ea9c1275e596e3d3c89a61a751cdc9b8fd861857297d7d985b25422701501",
-  "size": 105434156,
+  "version": "1.5.30",
+  "notes": "游玩辅助下载门禁与彗星端旧包清理：只有当前 Fabric 版本对应的彗星端可下载到 mods，其他版本/加载器行禁用并说明原因；重新下载同时清理 .jar.disabled 旧包，下载失败不删现有文件。通用路径匿名化修复中文首段 POSIX 路径截断残留，并整体替换 C:\\Program Files、D:\\My Documents、/home/me/My Games 等带空格目录；primary 禁用按钮改为灰底深字。新增彗星端测试 6 项、诊断报告 17 项、界面冒烟 42 步，27 组离线回归、1.21.4 真实网络全量自检、发行完整性校验 14/14 通过。",
+  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.30/StartPro-Launcher-1.5.30.zip",
+  "sha256": "a36f302b30c83b235c343b0cfd5b9ca0de885b39f3dd1623d71cacc27005d9b8",
+  "size": 105436019,
   "publishedAt": "2026-12-21"
 }
