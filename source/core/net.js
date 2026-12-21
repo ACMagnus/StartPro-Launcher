@@ -10,7 +10,7 @@ const { pipeline } = require('stream/promises');
 const { AsyncLocalStorage } = require('async_hooks');
 const fsp = fs.promises;
 
-const UA = 'StartPro/1.5.17 (Electron)';
+const UA = 'StartPro/1.5.18 (Electron)';
 
 /* ---------- 任务取消：全局活动控制器 + 每个异步调用链独立的作用域 ---------- */
 const cancelControllers = new Set();
@@ -636,6 +636,11 @@ async function downloadFileImpl(url, dest, opts = {}) {
           if (probe.ok && probe.ranges) {
             targetUrl = probe.url || curUrl;
             if (!effectiveSize) effectiveSize = probe.total;
+            // 已知期望大小与远端实际总长不一致时尽早报错，避免按错误大小分段空跑多轮；
+            // 调用方（如更新器）可据此去掉大小提示重新探测一次，从清单 size 写错的场景恢复。
+            else if (probe.total && probe.total !== effectiveSize) {
+              throw new Error(`size mismatch: 期望 ${effectiveSize}，远端 ${probe.total}`);
+            }
           }
         }
         lastExpectedSize = effectiveSize || lastExpectedSize;

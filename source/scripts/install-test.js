@@ -11,9 +11,59 @@ const path = require('path');
 const http = require('http');
 const crypto = require('crypto');
 const assert = require('assert');
-const { installVersion } = require('../core/install');
+const { installVersion, prepareNatives, rulesAllow, archName } = require('../core/install');
 
 const sha1 = (s) => crypto.createHash('sha1').update(s).digest('hex');
+
+/** 生成最小标准 store ZIP（用于构造测试用 natives 分类器 jar） */
+function buildStoredZip(entries) {
+  const crcTable = [];
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    crcTable[n] = c >>> 0;
+  }
+  const locals = [];
+  const centrals = [];
+  let offset = 0;
+  for (const { name, data } of entries) {
+    const nameBuf = Buffer.from(name, 'utf8');
+    const dataBuf = Buffer.from(data || '');
+    let crc = 0xffffffff;
+    for (const b of dataBuf) crc = crcTable[(crc ^ b) & 0xff] ^ (crc >>> 8);
+    crc = (crc ^ 0xffffffff) >>> 0;
+    const local = Buffer.alloc(30 + nameBuf.length);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt32LE(crc, 14);
+    local.writeUInt32LE(dataBuf.length, 18);
+    local.writeUInt32LE(dataBuf.length, 22);
+    local.writeUInt16LE(nameBuf.length, 26);
+    nameBuf.copy(local, 30);
+    const central = Buffer.alloc(46 + nameBuf.length);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt32LE(crc, 16);
+    central.writeUInt32LE(dataBuf.length, 20);
+    central.writeUInt32LE(dataBuf.length, 24);
+    central.writeUInt16LE(nameBuf.length, 28);
+    central.writeUInt32LE(offset, 42);
+    nameBuf.copy(central, 46);
+    locals.push(local, dataBuf);
+    centrals.push(central);
+    offset += local.length + dataBuf.length;
+  }
+  const cd = Buffer.concat(centrals);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(cd.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, cd, eocd]);
+}
+
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'spl-install-test-'));
 let pass = 0;
 const ok = (name, cond) => {
@@ -34,6 +84,12 @@ async function main() {
     },
   };
   const indexBuf = Buffer.from(JSON.stringify(index), 'utf8');
+  const osKey = process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'osx' : 'linux';
+  const clsKey = 'natives-' + (process.arch === 'ia32' ? '32' : '64');
+  const nativeEntry = process.platform === 'win32' ? 'lwjgl.dll' : process.platform === 'darwin' ? 'liblwjgl.dylib' : 'liblwjgl.so';
+  const nativePayload = Buffer.from('INSTALL-NATIVE-PAYLOAD-' + process.platform, 'utf8');
+  const nativeZip = buildStoredZip([{ name: nativeEntry, data: nativePayload }, { name: 'META-INF/MANIFEST.MF', data: 'x' }]);
+  const nativeArtifactPath = 'com/example/natives/1.0/natives-1.0-' + clsKey + '.jar';
   const versionJson = {
     id: '1.21.4',
     type: 'release',
@@ -42,9 +98,22 @@ async function main() {
     assets: 'test',
     assetIndex: { id: 'test', url: '', sha1: sha1(indexBuf), size: indexBuf.length },
     downloads: { client: { url: '', sha1: sha1(clientBody), size: clientBody.length } },
-    libraries: [],
+    libraries: [
+      {
+        name: 'com.example:natives:1.0',
+        natives: { [osKey]: 'natives-${arch}' },
+        downloads: {
+          classifiers: { [clsKey]: { path: nativeArtifactPath, url: '', size: nativeZip.length } },
+        },
+      },
+    ],
   };
   const server = http.createServer((req, res) => {
+    if (req.url === '/native.jar') {
+      res.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Length': nativeZip.length });
+      res.end(nativeZip);
+      return;
+    }
     if (req.url === '/ver.json') {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify(versionJson));
@@ -67,6 +136,7 @@ async function main() {
   const base = `http://127.0.0.1:${server.address().port}`;
   versionJson.assetIndex.url = `${base}/index.json`;
   versionJson.downloads.client.url = `${base}/client.jar`;
+  versionJson.libraries[0].downloads.classifiers[clsKey].url = `${base}/native.jar`;
 
   const originalFetch = global.fetch;
   global.fetch = async (url, init) => {
@@ -80,6 +150,14 @@ async function main() {
   };
 
   try {
+    // 规则里的 os.arch 必须与当前架构精确匹配：之前 x64 也会放行 x86 规则，导致可能同时带上两份不同架构的依赖库
+    const curArch = archName();
+    const otherArch = curArch === 'x86' ? 'x86_64' : curArch === 'x86_64' ? 'x86' : curArch === 'arm64' ? 'arm32' : 'arm64';
+    ok('依赖库规则按当前架构精确放行对应 os.arch，不再把 x86 规则误套到 x64',
+      rulesAllow({ rules: [{ action: 'allow', os: { arch: curArch } }] }) === true
+        && rulesAllow({ rules: [{ action: 'allow', os: { arch: otherArch } }] }) === false
+        && rulesAllow({ rules: [{ action: 'allow', os: { arch: 'x86_64' } }, { action: 'disallow', os: { arch: 'x86' } }] }) === (curArch === 'x86_64'));
+
     const gameDir = path.join(root, 'game');
     const manifest = { versions: [{ id: '1.21.4', url: `${base}/ver.json` }] };
     const progress = [];
@@ -105,6 +183,14 @@ async function main() {
         && !fs.existsSync(path.join(gameDir, 'assets', 'objects', missingHash.slice(0, 2), missingHash)));
     ok('安装清单标记源为 mojang 且镜像为 official',
       JSON.parse(fs.readFileSync(path.join(outDir, '.pcl2_install.json'), 'utf8')).source === 'mojang');
+    const installedNative = path.join(outDir, 'natives', nativeEntry);
+    ok('安装阶段即解压 natives 本地库并写入共享标记，首次启动无需再次解压',
+      fs.existsSync(installedNative) && fs.readFileSync(installedNative).equals(nativePayload)
+        && fs.existsSync(path.join(outDir, 'natives', '.spl-natives.json')));
+    const prepAfterInstall = prepareNatives(res.id, gameDir);
+    ok('安装完成后的启动前准备命中标记直接复用，不重复解压',
+      prepAfterInstall.ok && prepAfterInstall.cached === true && prepAfterInstall.extracted === false
+        && prepAfterInstall.files === 1 && prepAfterInstall.restored === 0);
   } finally {
     global.fetch = originalFetch;
     server.close();

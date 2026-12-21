@@ -852,6 +852,17 @@ async function main() {
         && !fs.existsSync(p24old) && !fs.existsSync(p24old + '.tmp') && !net.isCancelled()
     );
 
+    // 16. 已知期望大小与 Range 探测到的远端总长不一致：立即报 size mismatch，不按错误大小空跑分段
+    const pSizeMismatch = dest('size-mismatch-probe.bin');
+    const cSizeMismatchBefore = counts['/seg-ok'] || 0;
+    let eSizeMismatch = null;
+    try {
+      await net.downloadFile(`${base}/seg-ok`, pSizeMismatch, { sha1: bigSha1, size: big.length + 10, retries: 1, timeout: 60000 });
+    } catch (e) { eSizeMismatch = e; }
+    ok('期望大小与远端总长不一致时探测阶段立即报错且不生成文件',
+      !!eSizeMismatch && /size mismatch/.test(eSizeMismatch.message) && (counts['/seg-ok'] || 0) - cSizeMismatchBefore === 1
+        && !fs.existsSync(pSizeMismatch) && !fs.existsSync(pSizeMismatch + '.tmp'));
+
     console.log(`\n下载看门狗与分段回退测试：${pass}/${pass} 通过`);
   } finally {
     for (const t of timers) clearInterval(t);

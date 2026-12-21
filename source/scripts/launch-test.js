@@ -242,13 +242,17 @@ fs.writeFileSync(path.join(gameDir, 'libraries', 'com', 'example', 'a', '1.0', '
   check('启动前准备阶段自动解压旧版 natives 本地库',
     prep1.ok && prep1.extracted === true && prep1.files === 1 && fs.existsSync(nativeFile)
       && fs.readFileSync(nativeFile).equals(nativePayload));
+  const markerAfterPrep1 = JSON.parse(fs.readFileSync(path.join(nativeDir, '.spl-natives.json'), 'utf8'));
+  check('首次解压写入共享标记并统计实际补回的本地库数量',
+    prep1.restored === 1 && markerAfterPrep1.v === 1 && markerAfterPrep1.files.length === 1
+      && markerAfterPrep1.files[0].name === nativeEntry);
   const prep2 = prepareNatives('1.8.9', gameDir);
   check('natives 完整时二次准备直接复用标记，不重复解压',
-    prep2.ok && prep2.cached === true && prep2.extracted === false && fs.existsSync(nativeFile));
+    prep2.ok && prep2.cached === true && prep2.extracted === false && prep2.restored === 0 && fs.existsSync(nativeFile));
   fs.unlinkSync(nativeFile);
   const prep3 = prepareNatives('1.8.9', gameDir);
   check('natives 文件被误删后再次准备会从分类器 jar 自动恢复',
-    prep3.ok && prep3.extracted === true && fs.existsSync(nativeFile) && fs.readFileSync(nativeFile).equals(nativePayload));
+    prep3.ok && prep3.extracted === true && prep3.restored === 1 && fs.existsSync(nativeFile) && fs.readFileSync(nativeFile).equals(nativePayload));
 
   const fakeJava = path.join(root, 'fake-java.sh');
   const nodeCode = 'const out=process.stdout;out.write(Buffer.from("e4b8","hex"));setTimeout(()=>{out.write(Buffer.from("ad0a41","hex"));setTimeout(()=>{out.write("B\\n");process.stderr.write("错误\\n");},30);},30);';

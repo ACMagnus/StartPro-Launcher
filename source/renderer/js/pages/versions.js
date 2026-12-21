@@ -719,9 +719,9 @@
         try {
           const r = await API.versions.repair(id);
           if (!r || r.ok === false) throw new Error((r && r.error) || '修复失败');
-          const fixed = r.fixed || { client: 0, libraries: 0, assets: 0, virtual: 0 };
+          const fixed = r.fixed || { client: 0, libraries: 0, natives: 0, assets: 0, virtual: 0 };
           const baseText = r.totalFixed
-            ? `已补全 ${r.totalFixed} 个文件：客户端 ${fixed.client} · 依赖库 ${fixed.libraries} · 资源 ${fixed.assets}${fixed.virtual ? ` · 旧版映射 ${fixed.virtual}` : ''}`
+            ? `已补全 ${r.totalFixed} 个文件：客户端 ${fixed.client} · 依赖库 ${fixed.libraries}${fixed.natives ? ` · 本地库 ${fixed.natives}` : ''} · 资源 ${fixed.assets}${fixed.virtual ? ` · 旧版映射 ${fixed.virtual}` : ''}`
             : (r.message || '文件完整，无需修复');
           const errCount = (r.errors || []).length;
           const errText = errCount ? `；${errCount} 个文件未能下载（${(r.errors || []).slice(0, 2).join('；')}）` : '';

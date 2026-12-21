@@ -11,25 +11,34 @@ const http = require('http');
 const crypto = require('crypto');
 const assert = require('assert');
 const { repairVersion, clientJarTarget } = require('../core/repair');
-const { checkLaunchFiles, resolveClientJar } = require('../core/launch');
+const { checkLaunchFiles, resolveClientJar, prepareNatives } = require('../core/launch');
 const { isZipFile } = require('../core/clientjar');
 
 const payload = Buffer.from('REAL-CLIENT-JAR-PAYLOAD-0123456789', 'utf8');
 const payloadSha1 = crypto.createHash('sha1').update(payload).digest('hex');
 
-/** 生成一个结构合规的最小标准 ZIP（仅用于校验逻辑测试） */
+/** 生成一个结构合规的最小标准 ZIP（含正确 CRC，供 ZIP 校验与 adm-zip 解压测试使用） */
 function buildZip(entries) {
+  const crcTable = [];
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    crcTable[n] = c >>> 0;
+  }
   const locals = [];
   const centrals = [];
   let offset = 0;
   for (const { name, data } of entries) {
     const nameBuf = Buffer.from(name, 'utf8');
     const dataBuf = Buffer.from(data || '');
+    let crc = 0xffffffff;
+    for (const b of dataBuf) crc = crcTable[(crc ^ b) & 0xff] ^ (crc >>> 8);
+    crc = (crc ^ 0xffffffff) >>> 0;
     const local = Buffer.alloc(30 + nameBuf.length);
     local.writeUInt32LE(0x04034b50, 0);
     local.writeUInt16LE(20, 4);
     local.writeUInt16LE(0, 8);
-    local.writeUInt32LE(0, 14);
+    local.writeUInt32LE(crc, 14);
     local.writeUInt32LE(dataBuf.length, 18);
     local.writeUInt32LE(dataBuf.length, 22);
     local.writeUInt16LE(nameBuf.length, 26);
@@ -38,7 +47,7 @@ function buildZip(entries) {
     central.writeUInt32LE(0x02014b50, 0);
     central.writeUInt16LE(20, 4);
     central.writeUInt16LE(20, 6);
-    central.writeUInt32LE(0, 16);
+    central.writeUInt32LE(crc, 16);
     central.writeUInt32LE(dataBuf.length, 20);
     central.writeUInt32LE(dataBuf.length, 24);
     central.writeUInt16LE(nameBuf.length, 28);
@@ -68,11 +77,24 @@ function ok(name, cond) {
 (async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'spl-repair-test-'));
   let requests = 0;
+  let nativeRequests = 0;
+  const osKey = process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'osx' : 'linux';
+  const clsKey = 'natives-' + (process.arch === 'ia32' ? '32' : '64');
+  const nativeEntry = process.platform === 'win32' ? 'lwjgl.dll' : process.platform === 'darwin' ? 'liblwjgl.dylib' : 'liblwjgl.so';
+  const nativePayload = Buffer.from('REPAIR-NATIVE-PAYLOAD-' + process.platform, 'utf8');
+  const nativeZip = buildZip([{ name: nativeEntry, data: nativePayload }, { name: 'META-INF/MANIFEST.MF', data: 'x' }]);
+  const nativeArtifactPath = 'com/example/natives/1.0/natives-1.0-' + clsKey + '.jar';
   const server = http.createServer((req, res) => {
     if (req.url === '/client.jar') {
       requests++;
       res.writeHead(200, { 'Content-Length': String(payload.length) });
       res.end(payload);
+      return;
+    }
+    if (req.url === '/native.jar') {
+      nativeRequests++;
+      res.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Length': String(nativeZip.length) });
+      res.end(nativeZip);
       return;
     }
     res.writeHead(404);
@@ -330,6 +352,55 @@ function ok(name, cond) {
         && checkLaunchFiles(child8, game8).ok === true && rChild8.fixed.client === 0 && requests === 6
         && !fs.existsSync(path.join(game8, 'versions', '1.19.2', '1.19.2.jar'))
     );
+
+    // 12. 修复流程与安装/启动共用 natives 准备与标记：分类器 jar 未丢失但 natives 目录缺失也能补回；
+    //     分类器 jar 缺失时补下载后统一解压，随后启动准备直接命中标记不重复解压
+    const nativeVersionJson = (baseUrl) => ({
+      id: '1.8.9',
+      type: 'release',
+      mainClass: 'net.minecraft.client.main.Main',
+      assets: 'legacy',
+      assetIndex: { id: 'legacy' },
+      libraries: [
+        {
+          name: 'com.example:natives:1.0',
+          natives: { [osKey]: 'natives-${arch}' },
+          downloads: { classifiers: { [clsKey]: { path: nativeArtifactPath, url: `${baseUrl}/native.jar`, size: nativeZip.length } } },
+        },
+      ],
+      downloads: { client: clientMeta() },
+    });
+    const game9 = path.join(root, 'game9');
+    const dir9 = writeJson(game9, '1.8.9', nativeVersionJson(base));
+    fs.writeFileSync(path.join(dir9, '1.8.9.jar'), payload);
+    const libFile9 = path.join(game9, 'libraries', nativeArtifactPath);
+    fs.mkdirSync(path.dirname(libFile9), { recursive: true });
+    fs.writeFileSync(libFile9, nativeZip);
+    const rNativePresent = await repairVersion('1.8.9', { gameDir: game9, mirror: 'official' });
+    const nativeFile9 = path.join(dir9, 'natives', nativeEntry);
+    ok('分类器 jar 完好但 natives 本地库缺失时，修复流程直接解压补回并写入共享标记',
+      rNativePresent.fixed.libraries === 0 && rNativePresent.fixed.natives === 1 && rNativePresent.totalFixed === 1
+        && rNativePresent.errors.length === 0 && fs.readFileSync(nativeFile9).equals(nativePayload)
+        && fs.existsSync(path.join(dir9, 'natives', '.spl-natives.json')) && nativeRequests === 0
+        && prepareNatives('1.8.9', game9).cached === true);
+    fs.unlinkSync(nativeFile9);
+    const rNativeRestore = await repairVersion('1.8.9', { gameDir: game9, mirror: 'official' });
+    ok('natives 本地库被误删后只补回缺失文件，不重复下载分类器 jar',
+      rNativeRestore.fixed.libraries === 0 && rNativeRestore.fixed.natives === 1 && rNativeRestore.totalFixed === 1
+        && fs.readFileSync(nativeFile9).equals(nativePayload) && nativeRequests === 0
+        && prepareNatives('1.8.9', game9).cached === true);
+
+    const game10 = path.join(root, 'game10');
+    const dir10 = writeJson(game10, '1.8.9', nativeVersionJson(base));
+    fs.writeFileSync(path.join(dir10, '1.8.9.jar'), payload);
+    const rNativeDownload = await repairVersion('1.8.9', { gameDir: game10, mirror: 'official' });
+    const nativeFile10 = path.join(dir10, 'natives', nativeEntry);
+    ok('分类器 jar 缺失时修复流程补下载并解压 natives，随后启动前准备命中共享标记',
+      rNativeDownload.fixed.libraries === 1 && rNativeDownload.fixed.natives === 1 && rNativeDownload.totalFixed === 2
+        && rNativeDownload.errors.length === 0 && nativeRequests === 1
+        && fs.existsSync(path.join(game10, 'libraries', nativeArtifactPath))
+        && fs.readFileSync(nativeFile10).equals(nativePayload)
+        && prepareNatives('1.8.9', game10).cached === true && prepareNatives('1.8.9', game10).extracted === false);
 
     console.log(`\n全部通过：${passed} 项`);
   } finally {

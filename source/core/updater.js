@@ -93,28 +93,39 @@ async function downloadUpdate(info, destDir, onProgress = null) {
   const candidates = [info.url];
   // GitHub Release 直连在国内经常只有几十 KB/s，失败时自动走镜像重试（仍做 SHA-256 校验）
   if (/^https:\/\/github\.com\//i.test(info.url)) candidates.push('https://gh-proxy.com/' + info.url);
-  let lastErr = null;
-  let ok = false;
   const expectedSize = Number(info.size) > 0 ? Number(info.size) : 0;
-  for (const url of candidates) {
-    await fsp.rm(file, { force: true }).catch(() => {});
-    try {
-      // 把清单大小与 SHA-256 直接交给下载层：已知大小时跳过 1 字节探测，
-      // 完整残留 .tmp 可在校验后直接复用，未完成的残片也能从断点续传而不是整包重下。
-      await downloadFile(url, file, {
-        retries: 2,
-        onProgress,
-        sha256: info.sha256 || null,
-        size: expectedSize,
-      });
-      ok = true;
-      break;
-    } catch (e) {
-      lastErr = e;
+  const isSizeMismatch = (e) => {
+    const msg = String((e && e.message) || e || '');
+    return /size mismatch|SEGMENT_TOTAL_SIZE_MISMATCH|sha256 mismatch|HTTP 416|Range Not Satisfiable/i.test(msg);
+  };
+  // 把清单大小与 SHA-256 直接交给下载层：已知大小时跳过 1 字节探测，
+  // 完整残留 .tmp 可在校验后直接复用，未完成的残片也能从断点续传而不是整包重下。
+  const tryDownload = async (sizeHint) => {
+    let lastErr = null;
+    for (const url of candidates) {
       await fsp.rm(file, { force: true }).catch(() => {});
+      try {
+        await downloadFile(url, file, {
+          retries: 2,
+          onProgress,
+          sha256: info.sha256 || null,
+          size: sizeHint,
+        });
+        return { ok: true, error: null };
+      } catch (e) {
+        lastErr = e;
+        await fsp.rm(file, { force: true }).catch(() => {});
+      }
     }
+    return { ok: false, error: lastErr };
+  };
+  let attempt = await tryDownload(expectedSize);
+  // 清单 size 写错时（过小/过大都会导致大小校验、SHA-256 或 Range 失败），
+  // 去掉大小提示重新探测远端总长再下一次；SHA-256 仍然强制校验，不会降低完整性要求。
+  if (!attempt.ok && expectedSize > 0 && isSizeMismatch(attempt.error)) {
+    attempt = await tryDownload(0);
   }
-  if (!ok) throw lastErr || new Error('更新包下载失败');
+  if (!attempt.ok) throw attempt.error || new Error('更新包下载失败');
   return { file, size: (await fsp.stat(file)).size };
 }
 

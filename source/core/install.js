@@ -4,9 +4,10 @@
  */
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const fsp = fs.promises;
 const { fetchJson, downloadFile, pool, applyMirror } = require('./net');
-const { versionsDir, versionDir, sanitizeVersionName } = require('./version');
+const { versionDir, mergeVersionJson, sanitizeVersionName } = require('./version');
 
 // 资源文件都是几百 KB 级别的小文件，并发越高越能掩盖网络往返延迟；可用环境变量覆盖便于压测
 const ASSET_CONCURRENCY = Number(process.env.SPL_ASSET_CONCURRENCY) || 96;
@@ -19,7 +20,26 @@ function osName() {
 }
 
 function archName() {
-  return process.arch === 'x64' ? 'x86_64' : 'x86';
+  // 与 Mojang / Forge 规则中的 os.arch 命名保持一致，避免 ARM 设备被错误当成 x86
+  if (process.arch === 'x64') return 'x86_64';
+  if (process.arch === 'ia32') return 'x86';
+  if (process.arch === 'arm64') return 'arm64';
+  if (process.arch === 'arm') return 'arm32';
+  return process.arch || 'x86';
+}
+
+/** 判断规则的 os.arch 是否匹配当前进程（兼容常见别名，但不再把 x86 规则套用到 x64） */
+function archMatches(required) {
+  const have = String(archName()).toLowerCase();
+  const want = String(required || '').toLowerCase();
+  const groups = {
+    x86_64: ['x86_64', 'amd64', 'x64'],
+    x86: ['x86', 'i386', 'i686'],
+    arm64: ['arm64', 'aarch64'],
+    arm32: ['arm', 'arm32'],
+  };
+  const aliases = groups[have] || [have];
+  return aliases.includes(want);
 }
 
 /** 解析库的 rules，判断当前平台是否需要该库 */
@@ -30,7 +50,7 @@ function rulesAllow(lib, features = {}) {
     let match = true;
     if (rule.os) {
       if (rule.os.name && rule.os.name !== osName()) match = false;
-      if (rule.os.arch && rule.os.arch !== archName() && rule.os.arch !== 'x86') match = false;
+      if (rule.os.arch && !archMatches(rule.os.arch)) match = false;
       if (rule.os.version) {
         try {
           if (!new RegExp(rule.os.version).test(require('os').release())) match = false;
@@ -184,7 +204,6 @@ async function installVersion(versionId, ctx) {
           size: nativeArt.size,
           fallbackUrls: mirror === 'bmclapi' ? [nativeArt.url] : [],
         });
-        extractNatives(dest, nativesDir);
       }
     },
     (done) => {
@@ -235,6 +254,11 @@ async function installVersion(versionId, ctx) {
   if (settled[0].status === 'rejected') throw settled[0].reason;
   if (settled[1].status === 'rejected') throw settled[1].reason;
   if (clientErr) throw clientErr;
+  // 依赖库全部就绪后统一解压 natives 并写入标记：全部成功才替换旧文件，
+  // 同时让首次启动直接复用标记，不再重复解压；准备失败不阻断安装（启动前还会再检查）。
+  try {
+    prepareNativesFromLibraries(libs, vdir, gameDir);
+  } catch {}
   report({ phase: 'client', title: '下载客户端', detail: `${targetId}.jar`, current: 1, total: 1 });
 
   // 3) 资源索引的收尾：旧版本需要 virtual / resources 目录，否则 1.6~1.7 会丢失材质与音效
@@ -336,7 +360,7 @@ function extractNatives(jarPath, destDir) {
     }
     // 无依赖时退回系统 unzip
     const { execFileSync } = require('child_process');
-    execFileSync('unzip', ['-o', '-j', jarPath, '*.dll', '*.so', '*.dylib', '-d', destDir], {
+    execFileSync('unzip', ['-o', '-j', jarPath, '*.dll', '*.so', '*.dylib', '*.jnilib', '-d', destDir], {
       stdio: 'ignore',
     });
   } catch {
@@ -350,6 +374,121 @@ function tryRequire(name) {
   } catch {
     return null;
   }
+}
+
+const NATIVES_MARKER = '.spl-natives.json';
+const NATIVE_FILE_RE = /\.(dll|so|dylib|jnilib)$/i;
+
+/**
+ * 收集当前系统/架构需要的 natives 分类器 jar（去重，只保留实际存在的非空文件）
+ */
+function collectNativeJars(libraries, gameDir) {
+  const jars = [];
+  const seen = new Set();
+  for (const lib of libraries || []) {
+    if (!rulesAllow(lib)) continue;
+    const art = nativeArtifact(lib);
+    if (!art || !art.path) continue;
+    const abs = path.join(gameDir, 'libraries', art.path);
+    if (seen.has(abs)) continue;
+    seen.add(abs);
+    let st;
+    try { st = fs.statSync(abs); } catch { continue; }
+    if (!st.isFile() || st.size <= 0) continue;
+    jars.push({ abs, rel: art.path, size: st.size, mtime: Math.round(st.mtimeMs) });
+  }
+  return jars;
+}
+
+function nativesSignature(jars) {
+  return crypto
+    .createHash('sha1')
+    .update(jars.map((j) => `${j.rel}:${j.size}:${j.mtime}`).join('|'))
+    .digest('hex');
+}
+
+/**
+ * 安装 / 修复 / 启动前共用的 natives 准备逻辑：
+ * - 解压到版本目录下的临时目录，全部成功后再替换旧本地库，失败不破坏已有可用文件；
+ * - 成功后在 natives 目录写入 .spl-natives.json（来源 jar 签名 + 文件清单），
+ *   后续启动、修复、重复安装只要签名与文件完整就能直接复用，不再重复解压；
+ * - 返回 restored 表示本次实际补回（原先缺失或大小不符）的本地库文件数。
+ */
+function prepareNativesFromLibraries(libraries, vdir, gameDir) {
+  const natives = path.join(vdir, 'natives');
+  fs.mkdirSync(natives, { recursive: true });
+  const jars = collectNativeJars(libraries, gameDir);
+  if (!jars.length) {
+    return { ok: true, prepared: false, extracted: false, cached: false, files: 0, restored: 0, jars: 0 };
+  }
+  const sig = nativesSignature(jars);
+  const markerFile = path.join(natives, NATIVES_MARKER);
+  try {
+    const marker = JSON.parse(fs.readFileSync(markerFile, 'utf8'));
+    if (marker && marker.v === 1 && marker.sig === sig && Array.isArray(marker.files) && marker.files.length) {
+      const allThere = marker.files.every((f) => {
+        const name = typeof f === 'string' ? f : f && f.name;
+        if (!name || /[\\/]/.test(name)) return false;
+        try {
+          const st = fs.statSync(path.join(natives, name));
+          return st.isFile() && st.size > 0 && (!f || typeof f === 'string' || !f.size || st.size === f.size);
+        } catch {
+          return false;
+        }
+      });
+      if (allThere) {
+        return { ok: true, prepared: true, extracted: false, cached: true, files: marker.files.length, restored: 0, jars: jars.length };
+      }
+    }
+  } catch {}
+  const tmp = fs.mkdtempSync(path.join(vdir, '.natives-'));
+  try {
+    for (const jar of jars) extractNatives(jar.abs, tmp);
+    const files = fs
+      .readdirSync(tmp, { withFileTypes: true })
+      .filter((e) => e.isFile() && NATIVE_FILE_RE.test(e.name))
+      .map((e) => ({ name: e.name, size: fs.statSync(path.join(tmp, e.name)).size }))
+      .filter((f) => f.size > 0);
+    if (!files.length) {
+      return { ok: false, prepared: false, extracted: false, cached: false, files: 0, restored: 0, jars: jars.length, error: '未能从 natives 压缩包解压出本地库' };
+    }
+    let restored = 0;
+    for (const f of files) {
+      try {
+        const st = fs.statSync(path.join(natives, f.name));
+        if (!st.isFile() || st.size !== f.size) restored++;
+      } catch {
+        restored++;
+      }
+    }
+    // 只有新目录解压成功后才清理旧本地库，避免解压失败反而破坏原本可用的 natives
+    for (const name of fs.readdirSync(natives)) {
+      if (!NATIVE_FILE_RE.test(name)) continue;
+      try { fs.unlinkSync(path.join(natives, name)); } catch {}
+    }
+    for (const f of files) fs.copyFileSync(path.join(tmp, f.name), path.join(natives, f.name));
+    const markerTmp = `${markerFile}.${process.pid}.tmp`;
+    fs.writeFileSync(
+      markerTmp,
+      JSON.stringify({
+        v: 1,
+        sig,
+        jars: jars.map((j) => ({ path: j.rel, size: j.size, mtime: j.mtime })),
+        files,
+      }, null, 2),
+      'utf8'
+    );
+    fs.renameSync(markerTmp, markerFile);
+    return { ok: true, prepared: true, extracted: true, cached: false, files: files.length, restored, jars: jars.length };
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+/** 按版本（含 inheritsFrom 合并后的依赖库）准备 natives，供启动前自动修复直接调用 */
+function prepareNatives(versionId, gameDir) {
+  const version = mergeVersionJson(versionId, gameDir);
+  return prepareNativesFromLibraries(version.libraries || [], versionDir(gameDir, versionId), gameDir);
 }
 
 /** 下载加载器 profile 里的依赖库（Fabric / Quilt 等），缺失时自动回退官方 Maven */
@@ -379,4 +518,4 @@ async function ensureLibraries(libraries, { gameDir, mirror = 'official', onProg
   return libs.length;
 }
 
-module.exports = { installVersion, rulesAllow, libraryArtifact, nativeArtifact, osName, archName, extractNatives, ensureLibraries, uniqLibraries };
+module.exports = { installVersion, rulesAllow, libraryArtifact, nativeArtifact, osName, archName, archMatches, extractNatives, ensureLibraries, uniqLibraries, prepareNativesFromLibraries, prepareNatives, collectNativeJars, NATIVES_MARKER };

@@ -102,6 +102,12 @@ async function main() {
     };
     if (req.url === '/ok') return json(200, manifest);
     if (req.url === '/ok-nosize') { const m = { ...manifest }; delete m.size; return json(200, m); }
+    if (req.url === '/ok-badsize') {
+      return json(200, { ...manifest, url: `${base}/pkg-ok.zip`, sha256: goodPkg.sha, size: goodPkg.buf.length + 64 });
+    }
+    if (req.url === '/ok-badsize-small') {
+      return json(200, { ...manifest, url: `${base}/pkg-ok.zip`, sha256: goodPkg.sha, size: Math.max(1, goodPkg.buf.length - 5) });
+    }
     if (req.url === '/pkg-resume.zip') {
       res.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Length': goodPkg.buf.length });
       res.end(goodPkg.buf);
@@ -227,6 +233,27 @@ async function main() {
     ok('大小相同但 SHA-256 不符的更新包残片会丢弃并重新下载',
       redownloaded.size === goodPkg.buf.length && counts['/pkg-resume.zip'] === 1
         && fs.readFileSync(redownloaded.file).equals(goodPkg.buf));
+
+    // 6.8 清单 size 写错（偏大/偏小）：按大小失败后自动去掉大小提示重新探测并完成下载，SHA-256 仍强制校验
+    counts['/pkg-ok.zip'] = 0;
+    const bigSizeInfo = await updater.check(`${base}/ok-badsize`, '1.5.0', fast);
+    const stageBigSize = path.join(tmpRoot, 'stage-badsize-big');
+    const bigSizeStaged = await updater.stageUpdate(bigSizeInfo, stageBigSize);
+    ok('清单 size 偏大时自动去大小重探并完成下载解压，不误报更新失败',
+      bigSizeInfo.size === goodPkg.buf.length + 64
+        && bigSizeStaged.size === goodPkg.buf.length && counts['/pkg-ok.zip'] >= 2
+        && fs.readFileSync(bigSizeStaged.file).equals(goodPkg.buf)
+        && fs.readFileSync(path.join(bigSizeStaged.root, 'resources', 'app.asar'), 'utf8') === 'asar');
+
+    counts['/pkg-ok.zip'] = 0;
+    const smallSizeInfo = await updater.check(`${base}/ok-badsize-small`, '1.5.0', fast);
+    const stageSmallSize = path.join(tmpRoot, 'stage-badsize-small');
+    const smallSizeStaged = await updater.stageUpdate(smallSizeInfo, stageSmallSize);
+    ok('清单 size 偏小时同样自动重探并完成下载解压',
+      smallSizeInfo.size === goodPkg.buf.length - 5
+        && smallSizeStaged.size === goodPkg.buf.length && counts['/pkg-ok.zip'] >= 2
+        && fs.readFileSync(smallSizeStaged.file).equals(goodPkg.buf)
+        && fs.readFileSync(path.join(smallSizeStaged.root, 'start.bat'), 'utf8') === 'bat');
 
     // 7. 默认清单带 raw GitHub 回退源，自定义清单不注入默认源
     ok('默认清单配置 raw 回退源', updater.DEFAULT_MANIFEST_FALLBACKS.some((u) => /raw\.githubusercontent\.com\/ACMagnus\/StartPro-Launcher\/main\/update\.json$/.test(u)));

@@ -10,7 +10,7 @@ const crypto = require('crypto');
 const { spawn, execFile } = require('child_process');
 const { StringDecoder } = require('string_decoder');
 const { mergeVersionJson, versionGameDir, versionDir } = require('./version');
-const { rulesAllow, libraryArtifact, nativeArtifact, osName, extractNatives } = require('./install');
+const { rulesAllow, libraryArtifact, nativeArtifact, osName, prepareNatives } = require('./install');
 const { inspectClientJar } = require('./clientjar');
 const LAUNCHER_VERSION = require('../package.json').version;
 
@@ -654,92 +654,6 @@ async function detectJavaListUncached(extraPaths = []) {
 
   const results = await probeCandidates([...found.entries()]);
   return results.sort((a, b) => b.major - a.major || String(b.version).localeCompare(String(a.version), undefined, { numeric: true }));
-}
-
-const NATIVES_MARKER = '.spl-natives.json';
-const NATIVE_FILE_RE = /\.(dll|so|dylib|jnilib)$/i;
-
-/**
- * 启动前准备老版本 natives：有些版本是从别的启动器迁移/复制而来，或 natives 目录被清理，
- * 依赖库 jar 都在但缺少解压后的本地库，直接启动会报 UnsatisfiedLinkError。
- * 仅在 natives 缺失/来源 jar 变化时解压，并用标记文件避免每次启动重复写盘。
- */
-function prepareNatives(versionId, gameDir) {
-  const version = mergeVersionJson(versionId, gameDir);
-  const vdir = versionDir(gameDir, versionId);
-  const natives = path.join(vdir, 'natives');
-  fs.mkdirSync(natives, { recursive: true });
-  const jars = [];
-  const seen = new Set();
-  for (const lib of version.libraries || []) {
-    if (!rulesAllow(lib)) continue;
-    const art = nativeArtifact(lib);
-    if (!art || !art.path) continue;
-    const abs = path.join(gameDir, 'libraries', art.path);
-    if (seen.has(abs)) continue;
-    seen.add(abs);
-    let st;
-    try { st = fs.statSync(abs); } catch { continue; }
-    if (!st.isFile() || st.size <= 0) continue;
-    jars.push({ abs, rel: art.path, size: st.size, mtime: Math.round(st.mtimeMs) });
-  }
-  if (!jars.length) return { ok: true, prepared: false, extracted: false, cached: false, files: 0, jars: 0 };
-  const sig = crypto
-    .createHash('sha1')
-    .update(jars.map((j) => `${j.rel}:${j.size}:${j.mtime}`).join('|'))
-    .digest('hex');
-  const markerFile = path.join(natives, NATIVES_MARKER);
-  try {
-    const marker = JSON.parse(fs.readFileSync(markerFile, 'utf8'));
-    if (marker && marker.v === 1 && marker.sig === sig && Array.isArray(marker.files) && marker.files.length) {
-      const allThere = marker.files.every((f) => {
-        const name = typeof f === 'string' ? f : f && f.name;
-        if (!name || /[\\/]/.test(name)) return false;
-        try {
-          const st = fs.statSync(path.join(natives, name));
-          return st.isFile() && st.size > 0 && (!f || typeof f === 'string' || !f.size || st.size === f.size);
-        } catch {
-          return false;
-        }
-      });
-      if (allThere) {
-        return { ok: true, prepared: true, extracted: false, cached: true, files: marker.files.length, jars: jars.length };
-      }
-    }
-  } catch {}
-  const tmp = fs.mkdtempSync(path.join(vdir, '.natives-'));
-  try {
-    for (const jar of jars) extractNatives(jar.abs, tmp);
-    const files = fs
-      .readdirSync(tmp, { withFileTypes: true })
-      .filter((e) => e.isFile() && NATIVE_FILE_RE.test(e.name))
-      .map((e) => ({ name: e.name, size: fs.statSync(path.join(tmp, e.name)).size }))
-      .filter((f) => f.size > 0);
-    if (!files.length) {
-      return { ok: false, prepared: false, extracted: false, cached: false, files: 0, jars: jars.length, error: '未能从 natives 压缩包解压出本地库' };
-    }
-    // 只有新目录解压成功后才清理旧本地库，避免解压失败反而破坏原本可用的 natives
-    for (const name of fs.readdirSync(natives)) {
-      if (!NATIVE_FILE_RE.test(name)) continue;
-      try { fs.unlinkSync(path.join(natives, name)); } catch {}
-    }
-    for (const f of files) fs.copyFileSync(path.join(tmp, f.name), path.join(natives, f.name));
-    const markerTmp = `${markerFile}.${process.pid}.tmp`;
-    fs.writeFileSync(
-      markerTmp,
-      JSON.stringify({
-        v: 1,
-        sig,
-        jars: jars.map((j) => ({ path: j.rel, size: j.size, mtime: j.mtime })),
-        files,
-      }, null, 2),
-      'utf8'
-    );
-    fs.renameSync(markerTmp, markerFile);
-    return { ok: true, prepared: true, extracted: true, cached: false, files: files.length, jars: jars.length };
-  } finally {
-    fs.rmSync(tmp, { recursive: true, force: true });
-  }
 }
 
 /** 启动游戏，返回 { proc, logFile, done(promise) } */

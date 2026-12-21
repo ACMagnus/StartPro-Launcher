@@ -569,7 +569,7 @@ function registerIpc() {
         onProgress: task.onProgress,
       });
       const msg = r.totalFixed
-        ? `已补全客户端 ${r.fixed.client}、依赖库 ${r.fixed.libraries}、资源 ${r.fixed.assets}、旧版映射 ${r.fixed.virtual}`
+        ? `已补全客户端 ${r.fixed.client}、依赖库 ${r.fixed.libraries}${r.fixed.natives ? `、本地库 ${r.fixed.natives}` : ''}、资源 ${r.fixed.assets}、旧版映射 ${r.fixed.virtual}`
         : '文件完整，无需修复';
       task.done({ success: true, detail: msg });
       return { ...r, message: msg };
@@ -705,7 +705,7 @@ function registerIpc() {
     if (!acc || acc.type !== 'msa' || !acc.accessToken) return { ok: false };
     try {
       const res = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.17' },
+        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.18' },
         signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) return { ok: false };

@@ -9,7 +9,7 @@ const fsp = fs.promises;
 const path = require('path');
 const { fetchJson, downloadFile, pool, applyMirror } = require('./net');
 const { versionDir, mergeVersionJson, baseVersionId } = require('./version');
-const { rulesAllow, libraryArtifact, nativeArtifact, extractNatives, uniqLibraries } = require('./install');
+const { rulesAllow, libraryArtifact, nativeArtifact, uniqLibraries, prepareNativesFromLibraries } = require('./install');
 const { inspectClientJar } = require('./clientjar');
 
 const ASSET_CONCURRENCY = Number(process.env.SPL_ASSET_CONCURRENCY) || 96;
@@ -40,7 +40,7 @@ async function repairVersion(versionId, opts = {}) {
   report({ phase: 'meta', title: '检查版本文件', detail: versionId, current: 0, total: 1 });
   const merged = mergeVersionJson(versionId, gameDir);
   const vdir = versionDir(gameDir, versionId);
-  const fixed = { client: 0, libraries: 0, assets: 0, virtual: 0 };
+  const fixed = { client: 0, libraries: 0, natives: 0, assets: 0, virtual: 0 };
   const checked = { libraries: 0, assets: 0 };
   const errors = [];
 
@@ -85,8 +85,6 @@ async function repairVersion(versionId, opts = {}) {
     }
   }
   if (missingLibs.length) {
-    const nativesDir = path.join(vdir, 'natives');
-    await fsp.mkdir(nativesDir, { recursive: true });
     report({ phase: 'libraries', title: '补全依赖库', detail: `0/${missingLibs.length}`, current: 0, total: missingLibs.length });
     await pool(
       missingLibs,
@@ -98,7 +96,6 @@ async function repairVersion(versionId, opts = {}) {
             size: item.art.size || 0,
             fallbackUrls: mirror === 'bmclapi' ? [item.art.url] : [],
           });
-          if (item.native) extractNatives(item.dest, nativesDir);
           fixed.libraries++;
         } catch (e) {
           errors.push(`${item.art.path || 'library'}: ${String(e.message || e)}`);
@@ -108,6 +105,15 @@ async function repairVersion(versionId, opts = {}) {
         report({ phase: 'libraries', title: '补全依赖库', detail: `${done}/${total}`, current: done, total });
       }
     );
+  }
+  // 依赖库 jar 就绪后统一准备 natives：即使分类器 jar 从未丢失，natives 目录缺失/被清理也能补回，
+  // 并写入与启动前准备共用的标记，随后启动直接复用不重复解压。
+  try {
+    const prep = prepareNativesFromLibraries(libs, vdir, gameDir);
+    if (prep.ok) fixed.natives = prep.restored || 0;
+    else errors.push(`natives: ${prep.error || '准备失败'}`);
+  } catch (e) {
+    errors.push(`natives: ${String((e && e.message) || e)}`);
   }
 
   // 3) 资源索引与资源对象
@@ -184,7 +190,7 @@ async function repairVersion(versionId, opts = {}) {
     baseVersion: baseVersionId(versionId, gameDir),
     checked,
     fixed,
-    totalFixed: fixed.client + fixed.libraries + fixed.assets + fixed.virtual,
+    totalFixed: fixed.client + fixed.libraries + fixed.natives + fixed.assets + fixed.virtual,
     errors,
   };
 }
