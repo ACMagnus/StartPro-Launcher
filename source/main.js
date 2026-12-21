@@ -333,6 +333,30 @@ function saveGameFolders(paths) {
   return list;
 }
 
+/** 账号对象包含登录令牌，只向渲染层返回展示所需字段，避免令牌出现在设置、当前配置弹窗或页面状态里 */
+function publicAccount(a) {
+  if (!a || typeof a !== 'object') return null;
+  const out = { id: a.id, name: a.name, type: a.type };
+  const server = a.server || a.authlibServer || '';
+  if (server) out.server = server;
+  return out;
+}
+
+function publicAccounts() {
+  return (config.get('accounts') || []).map(publicAccount).filter(Boolean);
+}
+
+function publicSettings() {
+  const data = config.get();
+  return {
+    ...data,
+    accounts: publicAccounts(),
+    defaultMemory: launchMod.defaultMemory(),
+    totalMem: Math.round(require('os').totalmem() / 1024 / 1024),
+    mirrorHosts: MIRROR_HOSTS,
+  };
+}
+
 /** 选择文件夹时，如果选中的是包含 .minecraft 的父目录，自动落到 .minecraft */
 function normalizeSelectedFolder(p) {
   const abs = path.resolve(String(p || ''));
@@ -369,15 +393,7 @@ function registerIpc() {
   handle('win:isMaximized', () => (win ? win.isMaximized() : false));
 
   // —— 设置 ——
-  handle('settings:get', () => {
-    // 不要直接修改 config 内部对象，派生字段会污染并写回配置文件
-    return {
-      ...config.get(),
-      defaultMemory: launchMod.defaultMemory(),
-      totalMem: Math.round(require('os').totalmem() / 1024 / 1024),
-      mirrorHosts: MIRROR_HOSTS,
-    };
-  });
+  handle('settings:get', () => publicSettings());
   handle('settings:set', (e, patch) => {
     if (patch && typeof patch.gameDir === 'string' && patch.gameDir.trim()) {
       const prevDir = path.resolve(String(config.get('gameDir') || ''));
@@ -398,7 +414,7 @@ function registerIpc() {
       manifestCache = null;
       manifestMirror = null;
     }
-    return data;
+    return { ...data, accounts: publicAccounts() };
   });
 
   handle('task:cancel', () => ({ ok: true, cancelled: net.cancelAllActive() }));
@@ -714,7 +730,7 @@ function registerIpc() {
     if (!acc || acc.type !== 'msa' || !acc.accessToken) return { ok: false };
     try {
       const res = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.19' },
+        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.20' },
         signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) return { ok: false };
@@ -1442,27 +1458,27 @@ function registerIpc() {
   }));
 
   // —— 账号 ——
-  handle('accounts:list', () => config.get('accounts') || []);
+  handle('accounts:list', () => publicAccounts());
   handle('accounts:addOffline', (e, name) => {
     const acc = accounts.addOffline(name);
     const list = config.get('accounts').filter((a) => a.id !== acc.id);
     list.push(acc);
     config.set({ accounts: list, account: acc.id });
-    return acc;
+    return publicAccount(acc);
   });
   handle('accounts:authlib', async (e, payload) => {
     const acc = await accounts.loginAuthlib(payload);
     const list = config.get('accounts').filter((a) => a.id !== acc.id);
     list.push(acc);
     config.set({ accounts: list, account: acc.id });
-    return acc;
+    return publicAccount(acc);
   });
   handle('accounts:remove', (e, id) => {
     const current = config.get('account');
     const list = config.get('accounts').filter((a) => a.id !== id);
     const still = list.some((a) => a.id === current) ? current : list[0] ? list[0].id : '';
     config.set({ accounts: list, account: still });
-    return list;
+    return publicAccounts();
   });
   handle('accounts:msaStart', async () => accounts.startMicrosoft(config.get('msClientId')));
   handle('accounts:msaPoll', async (e, deviceCode) => {
@@ -1471,7 +1487,7 @@ function registerIpc() {
     const list = config.get('accounts').filter((a) => a.id !== acc.id);
     list.push(acc);
     config.set({ accounts: list, account: acc.id });
-    return acc;
+    return publicAccount(acc);
   });
   handle('accounts:select', (e, id) => {
     config.set({ account: id });

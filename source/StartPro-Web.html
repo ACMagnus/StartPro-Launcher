@@ -2443,6 +2443,12 @@ body[data-page="version"] .view { padding: 0; display: flex; }
 }
 
 .home-user { width: 100%; height: 26px; line-height: 24px; font-size: 12px; padding: 0 8px; }
+.home-acc-row { display: flex; align-items: center; gap: 6px; }
+.home-acc-row .home-user { flex: 1; min-width: 0; }
+.home-acc-manage { flex: none; height: 26px; padding: 0 8px; font-size: 11px; }
+.acc-manage-list { display: flex; flex-direction: column; gap: 8px; }
+.acc-manage-row { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border: 1px solid #e2ebf5; border-radius: 6px; background: #fbfdff; }
+.acc-manage-main { flex: 1; min-width: 0; }
 .home-grow { flex: 1; min-height: 18px; }
 
 .launch-big {
@@ -3218,7 +3224,7 @@ body:has(.launch-power) .web-note{display:none}
       <div class="brand">
         <span class="brand-mark">SPL</span>
         <span class="brand-logo">StartPro</span>
-        <span class="brand-ver" id="brandVer">1.5.19</span><span class="web-tag">WEB</span>
+        <span class="brand-ver" id="brandVer">1.5.20</span><span class="web-tag">WEB</span>
       </div>
       <div class="vdtb" id="vdBar" hidden>
         <button class="vd-back" id="vdBack" title="返回">
@@ -4973,16 +4979,19 @@ window.Icons = (() => {
       const accounts = state.accounts || [];
 
       const accountBox = acc
-        ? `<select class="select home-user" id="accSelect">
-             ${accounts
-               .map(
-                 (a) =>
-                   `<option value="${PCL.esc(a.id)}" ${a.id === acc.id ? 'selected' : ''}>${PCL.esc(a.name)}（${
-                     a.type === 'offline' ? '离线' : a.type === 'authlib' ? '外置' : '微软'
-                   }）</option>`
-               )
-               .join('')}
-           </select>`
+        ? `<div class="home-acc-row">
+             <select class="select home-user" id="accSelect">
+               ${accounts
+                 .map(
+                   (a) =>
+                     `<option value="${PCL.esc(a.id)}" ${a.id === acc.id ? 'selected' : ''}>${PCL.esc(a.name)}（${
+                       a.type === 'offline' ? '离线' : a.type === 'authlib' ? '外置' : '微软'
+                     }）</option>`
+                 )
+                 .join('')}
+             </select>
+             <button class="btn small home-acc-manage" id="btnAccountManage" title="管理账号">管理</button>
+           </div>`
         : `<div class="home-user-wrap"><input class="input home-user" id="homeUser" placeholder="游戏用户名" readonly /><span class="hu-arrow">${Icons.chevron}</span></div>`;
 
       const launchButton = ver
@@ -5102,6 +5111,7 @@ window.Icons = (() => {
           state.settings.account = sel.value;
           PCL.render();
         });
+      PCL.$('#btnAccountManage', root)?.addEventListener('click', () => manageAccountsModal());
 
       const launchBtn = PCL.$('#btnLaunch', root);
       if (launchBtn)
@@ -5257,6 +5267,74 @@ window.Icons = (() => {
             clearInterval(watcher);
           }
         }, 1000);
+      },
+    });
+  }
+
+  /* ---------------------- 账号管理弹窗 ---------------------- */
+  function manageAccountsModal() {
+    const typeLabel = (a) => (a.type === 'offline' ? '离线' : a.type === 'authlib' ? '外置登录' : '微软正版');
+    const listHtml = () => {
+      const list = PCL.state.accounts || [];
+      const curId = (PCL.state.settings && PCL.state.settings.account) || '';
+      if (!list.length) return `<div class="empty">还没有账号，点击下方“添加账号”登录。</div>`;
+      return `<div class="acc-manage-list">${list
+        .map((a) => {
+          const cur = a.id === curId;
+          return `<div class="acc-manage-row">
+            <div class="acc-manage-main">
+              <div class="bold ellipsis">${PCL.esc(a.name)} ${cur ? '<span class="tag">当前</span>' : ''}</div>
+              <div class="tiny muted ellipsis" title="${PCL.esc(a.server || '')}">${PCL.esc(typeLabel(a))}${a.server ? ' · ' + PCL.esc(a.server) : ''}</div>
+            </div>
+            <button class="btn small danger-ghost" data-acc-del="${PCL.esc(a.id)}">删除</button>
+          </div>`;
+        })
+        .join('')}</div>
+        <div class="tiny muted mt-12">删除账号只会移除本机保存的登录信息，不会注销正版账号或影响游戏存档。</div>`;
+    };
+    PCL.modal({
+      title: '账号管理',
+      width: 520,
+      body: `<div id="accManageList">${listHtml()}</div>`,
+      footer: `<button class="btn" data-close>关闭</button><button class="btn primary" id="accManageAdd">添加账号</button>`,
+      onMount: (wrap, close) => {
+        const box = wrap.querySelector('#accManageList');
+        const paint = () => {
+          box.innerHTML = listHtml();
+          PCL.$$('[data-acc-del]', box).forEach((btn) => {
+            btn.addEventListener('click', () => {
+              const id = btn.dataset.accDel;
+              const target = (PCL.state.accounts || []).find((a) => a.id === id);
+              if (!target) return;
+              PCL.confirm(
+                '删除账号',
+                `确定删除账号「${target.name}」吗？${target.type === 'offline' ? '离线账号可随时用相同用户名重新添加。' : '之后需要重新登录。'}`,
+                async () => {
+                  try {
+                    const list = await API.accounts.remove(id);
+                    PCL.state.accounts = Array.isArray(list) ? list : await API.accounts.list();
+                    const fresh = await API.settings.get().catch(() => null);
+                    if (fresh) PCL.state.settings = fresh;
+                    if (!PCL.state.accounts.some((a) => a.id === PCL.state.settings.account)) {
+                      PCL.state.settings.account = PCL.state.accounts[0] ? PCL.state.accounts[0].id : '';
+                    }
+                    PCL.toast(`已删除账号 ${target.name}`, 'success', 2400);
+                    if (document.body.contains(box)) paint();
+                    if (PCL.state.page === 'home') PCL.render();
+                  } catch (e) {
+                    PCL.toast('删除账号失败：' + String(e.message || e).replace(/^Error invoking remote method .*?: /, ''), 'error', 4500);
+                  }
+                },
+                '删除'
+              );
+            });
+          });
+        };
+        paint();
+        wrap.querySelector('#accManageAdd')?.addEventListener('click', () => {
+          close();
+          addAccountModal();
+        });
       },
     });
   }
@@ -7879,7 +7957,8 @@ window.Icons = (() => {
         : '没有找到相关项目，换个关键词试试';
     const totalHits = res && Number(res.total) > 0 ? Number(res.total) : 0;
     const shown = res && res.hits ? res.hits.length : 0;
-    const canMore = tab !== 'pack' && source === 'modrinth' && totalHits > shown && shown > 0;
+    const nextOffset = res && Number.isFinite(Number(res.nextOffset)) ? Number(res.nextOffset) : shown;
+    const canMore = tab !== 'pack' && (source === 'modrinth' || tab === 'mod') && totalHits > shown && nextOffset < totalHits && shown > 0;
     const loadMoreHtml = canMore
       ? `<div class="load-more"><button class="btn outline" id="btnLoadMore" ${pd[key + 'LoadingMore'] ? 'disabled' : ''}>${
           pd[key + 'LoadingMore'] ? '正在加载…' : `加载更多（已显示 ${shown} / ${PCL.fmtNum(totalHits)}）`
@@ -7940,7 +8019,8 @@ window.Icons = (() => {
         if (r && r.ok === false) throw new Error(r.error || 'CurseForge 热门加载失败');
         if (pd[key + 'Token'] !== token) return;
         pd.modSearchKeyless = !!r.keyless;
-        pd[key] = { hits: r.hits || [], total: r.total || 0 };
+        const hits = r.hits || [];
+        pd[key] = { hits, total: r.total || 0, nextOffset: hits.length };
       } else {
         const r = await API.modrinth.search({
           query: '',
@@ -7951,7 +8031,8 @@ window.Icons = (() => {
           sort: 'downloads',
         });
         if (pd[key + 'Token'] !== token) return;
-        pd[key] = r;
+        const hits = (r && r.hits) || [];
+        pd[key] = { ...(r || {}), hits, total: (r && r.total) || 0, nextOffset: hits.length };
       }
     } catch (e) {
       if (pd[key + 'Token'] !== token) return;
@@ -7991,7 +8072,8 @@ window.Icons = (() => {
           if (r && r.ok === false) throw new Error(r.error || 'CurseForge 搜索失败');
           if (pd[meta.key + 'Token'] !== token) return;
           pd.modSearchKeyless = !!r.keyless;
-          pd[meta.key] = { hits: r.hits || [], total: r.total || 0 };
+          const hits = r.hits || [];
+          pd[meta.key] = { hits, total: r.total || 0, nextOffset: hits.length };
         } else {
           const r = await API.modrinth.search({
             query: q,
@@ -8002,7 +8084,8 @@ window.Icons = (() => {
             sort: q ? 'relevance' : 'downloads',
           });
           if (pd[meta.key + 'Token'] !== token) return;
-          pd[meta.key] = r;
+          const hits = (r && r.hits) || [];
+          pd[meta.key] = { ...(r || {}), hits, total: (r && r.total) || 0, nextOffset: hits.length };
         }
         pd[meta.key + 'Error'] = '';
       } catch (e) {
@@ -8040,19 +8123,36 @@ window.Icons = (() => {
       PCL.$('#btnLoadMore', root)?.setAttribute('disabled', 'disabled');
       try {
         const q = String(pd[meta.queryKey] || '').trim();
-        const r = await API.modrinth.search({
-          query: q,
-          type: meta.type,
-          gameVersion: gameVersionOfCurrent(state),
-          loader: meta.type === 'mod' ? loaderOfCurrent(state) : '',
-          limit: 18,
-          offset: res.hits.length,
-          sort: q ? 'relevance' : 'downloads',
-        });
+        const offset = Number.isFinite(Number(res.nextOffset)) ? Math.max(0, Number(res.nextOffset)) : res.hits.length;
+        const src = source();
+        const gameVersion = gameVersionOfCurrent(state);
+        const loader = loaderOfCurrent(state);
+        const r = src === 'curseforge'
+          ? await API.curseforge.search({ query: q, kind: 'mod', gameVersion, loader, pageSize: 18, index: offset })
+          : await API.modrinth.search({
+              query: q,
+              type: meta.type,
+              gameVersion,
+              loader: meta.type === 'mod' ? loader : '',
+              limit: 18,
+              offset,
+              sort: q ? 'relevance' : 'downloads',
+            });
+        if (src === 'curseforge' && r && r.ok === false) throw new Error(r.error || 'CurseForge 加载更多失败');
         if ((pd[meta.key + 'Token'] || 0) !== token) return;
+        const pageHits = (r && r.hits) || [];
         const seen = new Set(res.hits.map((h) => h.id || h.slug));
-        const merged = res.hits.concat((r.hits || []).filter((h) => !seen.has(h.id || h.slug)));
-        pd[meta.key] = { ...r, hits: merged, total: r.total || res.total || merged.length };
+        const merged = res.hits.concat(pageHits.filter((h) => !seen.has(h.id || h.slug)));
+        const total = Number(r && r.total) || Number(res.total) || merged.length;
+        pd[meta.key] = {
+          ...res,
+          ...(r || {}),
+          hits: merged,
+          total,
+          // 按服务端实际返回条数推进翻页游标，去重或单页空结果都不会卡住分页
+          nextOffset: pageHits.length ? offset + pageHits.length : total,
+        };
+        if (src === 'curseforge' && r) pd.modSearchKeyless = !!r.keyless;
       } catch (e) {
         PCL.toast('加载更多失败：' + String(e.message || e).replace(/^Error invoking remote method .*?: /, ''), 'error', 4000);
       } finally {

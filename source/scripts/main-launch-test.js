@@ -436,6 +436,27 @@ async function main() {
   );
   scenario.javaTaskMode = false;
 
+  // 7. 账号令牌不能通过设置/账号 IPC 暴露给渲染层，但主进程内部仍保留完整账号数据
+  const rawSecretAcc = {
+    id: 'privacy-msa', name: 'Privacy', type: 'msa',
+    accessToken: 'SECRET_ACCESS_TOKEN', msRefreshToken: 'SECRET_REFRESH_TOKEN',
+    expiresAt: Date.now() + 3600 * 1000, skins: [{ url: 'https://example.invalid/skin.png' }],
+  };
+  const setAccountRes = await call('settings:set', { accounts: [rawSecretAcc], account: 'privacy-msa' });
+  const getAccountRes = await call('settings:get');
+  const listAccountRes = await call('accounts:list');
+  const addAccountRes = await call('accounts:addOffline', 'PrivacyOffline');
+  const listAfterAdd = await call('accounts:list');
+  const removeAccountRes = await call('accounts:remove', 'privacy-msa');
+  const leak = (o) => /SECRET_ACCESS_TOKEN|SECRET_REFRESH_TOKEN|accessToken|msRefreshToken/.test(JSON.stringify(o));
+  ok(
+    '设置与账号 IPC 不返回访问令牌，仅向渲染层提供展示字段',
+    !leak(setAccountRes) && !leak(getAccountRes) && !leak(listAccountRes) && !leak(addAccountRes) && !leak(listAfterAdd) && !leak(removeAccountRes)
+      && getAccountRes.accounts.some((a) => a.id === 'privacy-msa' && a.name === 'Privacy' && a.type === 'msa')
+      && addAccountRes.name === 'PrivacyOffline' && listAfterAdd.some((a) => a.id === addAccountRes.id)
+      && !removeAccountRes.some((a) => a.id === 'privacy-msa')
+  );
+
   console.log(`\n主进程启动 IPC 集成回归：${pass}/${pass} 通过`);
 }
 

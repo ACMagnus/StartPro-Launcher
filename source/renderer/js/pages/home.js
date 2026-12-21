@@ -32,16 +32,19 @@
       const accounts = state.accounts || [];
 
       const accountBox = acc
-        ? `<select class="select home-user" id="accSelect">
-             ${accounts
-               .map(
-                 (a) =>
-                   `<option value="${PCL.esc(a.id)}" ${a.id === acc.id ? 'selected' : ''}>${PCL.esc(a.name)}（${
-                     a.type === 'offline' ? '离线' : a.type === 'authlib' ? '外置' : '微软'
-                   }）</option>`
-               )
-               .join('')}
-           </select>`
+        ? `<div class="home-acc-row">
+             <select class="select home-user" id="accSelect">
+               ${accounts
+                 .map(
+                   (a) =>
+                     `<option value="${PCL.esc(a.id)}" ${a.id === acc.id ? 'selected' : ''}>${PCL.esc(a.name)}（${
+                       a.type === 'offline' ? '离线' : a.type === 'authlib' ? '外置' : '微软'
+                     }）</option>`
+                 )
+                 .join('')}
+             </select>
+             <button class="btn small home-acc-manage" id="btnAccountManage" title="管理账号">管理</button>
+           </div>`
         : `<div class="home-user-wrap"><input class="input home-user" id="homeUser" placeholder="游戏用户名" readonly /><span class="hu-arrow">${Icons.chevron}</span></div>`;
 
       const launchButton = ver
@@ -161,6 +164,7 @@
           state.settings.account = sel.value;
           PCL.render();
         });
+      PCL.$('#btnAccountManage', root)?.addEventListener('click', () => manageAccountsModal());
 
       const launchBtn = PCL.$('#btnLaunch', root);
       if (launchBtn)
@@ -316,6 +320,74 @@
             clearInterval(watcher);
           }
         }, 1000);
+      },
+    });
+  }
+
+  /* ---------------------- 账号管理弹窗 ---------------------- */
+  function manageAccountsModal() {
+    const typeLabel = (a) => (a.type === 'offline' ? '离线' : a.type === 'authlib' ? '外置登录' : '微软正版');
+    const listHtml = () => {
+      const list = PCL.state.accounts || [];
+      const curId = (PCL.state.settings && PCL.state.settings.account) || '';
+      if (!list.length) return `<div class="empty">还没有账号，点击下方“添加账号”登录。</div>`;
+      return `<div class="acc-manage-list">${list
+        .map((a) => {
+          const cur = a.id === curId;
+          return `<div class="acc-manage-row">
+            <div class="acc-manage-main">
+              <div class="bold ellipsis">${PCL.esc(a.name)} ${cur ? '<span class="tag">当前</span>' : ''}</div>
+              <div class="tiny muted ellipsis" title="${PCL.esc(a.server || '')}">${PCL.esc(typeLabel(a))}${a.server ? ' · ' + PCL.esc(a.server) : ''}</div>
+            </div>
+            <button class="btn small danger-ghost" data-acc-del="${PCL.esc(a.id)}">删除</button>
+          </div>`;
+        })
+        .join('')}</div>
+        <div class="tiny muted mt-12">删除账号只会移除本机保存的登录信息，不会注销正版账号或影响游戏存档。</div>`;
+    };
+    PCL.modal({
+      title: '账号管理',
+      width: 520,
+      body: `<div id="accManageList">${listHtml()}</div>`,
+      footer: `<button class="btn" data-close>关闭</button><button class="btn primary" id="accManageAdd">添加账号</button>`,
+      onMount: (wrap, close) => {
+        const box = wrap.querySelector('#accManageList');
+        const paint = () => {
+          box.innerHTML = listHtml();
+          PCL.$$('[data-acc-del]', box).forEach((btn) => {
+            btn.addEventListener('click', () => {
+              const id = btn.dataset.accDel;
+              const target = (PCL.state.accounts || []).find((a) => a.id === id);
+              if (!target) return;
+              PCL.confirm(
+                '删除账号',
+                `确定删除账号「${target.name}」吗？${target.type === 'offline' ? '离线账号可随时用相同用户名重新添加。' : '之后需要重新登录。'}`,
+                async () => {
+                  try {
+                    const list = await API.accounts.remove(id);
+                    PCL.state.accounts = Array.isArray(list) ? list : await API.accounts.list();
+                    const fresh = await API.settings.get().catch(() => null);
+                    if (fresh) PCL.state.settings = fresh;
+                    if (!PCL.state.accounts.some((a) => a.id === PCL.state.settings.account)) {
+                      PCL.state.settings.account = PCL.state.accounts[0] ? PCL.state.accounts[0].id : '';
+                    }
+                    PCL.toast(`已删除账号 ${target.name}`, 'success', 2400);
+                    if (document.body.contains(box)) paint();
+                    if (PCL.state.page === 'home') PCL.render();
+                  } catch (e) {
+                    PCL.toast('删除账号失败：' + String(e.message || e).replace(/^Error invoking remote method .*?: /, ''), 'error', 4500);
+                  }
+                },
+                '删除'
+              );
+            });
+          });
+        };
+        paint();
+        wrap.querySelector('#accManageAdd')?.addEventListener('click', () => {
+          close();
+          addAccountModal();
+        });
       },
     });
   }

@@ -40,7 +40,7 @@ async function checkDisk(dir) {
 async function ping(url) {
   const started = Date.now();
   try {
-    const res = await fetch(url, { headers: { 'User-Agent': 'StartPro/1.5.19' }, signal: AbortSignal.timeout(6000) });
+    const res = await fetch(url, { headers: { 'User-Agent': 'StartPro/1.5.20' }, signal: AbortSignal.timeout(6000) });
     try { if (res.body && res.body.cancel) await res.body.cancel(); } catch {}
     return { ok: res.ok, status: res.status, ms: Date.now() - started };
   } catch (e) {
@@ -237,7 +237,9 @@ async function runDiagnostics(opts = {}) {
     const acc = accounts.find((a) => a.id === selectedAccount) || accounts[0];
     const type = acc.type === 'msa' ? '微软正版' : acc.type === 'authlib' ? '外置登录' : '离线';
     add('account', 'count', '账号', 'pass', `${accounts.length} 个账号，当前：${acc.name || '未命名'}（${type}）。`);
-    if (acc.type === 'authlib' && !acc.authlibServer) {
+    // 外置账号在核心模块里使用 server 字段保存认证服务器地址；兼容旧配置中的 authlibServer
+    const authServer = String(acc.server || acc.authlibServer || '').trim();
+    if (acc.type === 'authlib' && !authServer) {
       add('account', 'authlib', '外置登录配置', 'warn', '外置账号缺少验证服务器地址，启动时可能无法注入 authlib-injector。', { label: '重新登录', act: 'page', page: 'home' });
     }
   }

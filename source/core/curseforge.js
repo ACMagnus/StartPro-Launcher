@@ -21,7 +21,7 @@ const MIRROR_API = 'https://mod.mcimirror.top/curseforge/v1';
 const GAME_ID = 432;
 const CLASS_ID = { mod: 6, modpack: 4471, resourcepack: 12 };
 const LOADER_ID = { forge: 1, fabric: 4, quilt: 5, neoforge: 6 };
-const UA = 'StartPro/1.5.19';
+const UA = 'StartPro/1.5.20';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function normalizeKey(key) {
@@ -82,14 +82,23 @@ function loaderTypeOf(idx) {
 
 function pickIndex(mod, gameVersion, loader) {
   const list = Array.isArray(mod.latestFilesIndexes) ? mod.latestFilesIndexes.slice() : [];
+  if (!list.length) return null;
+  // 指定了游戏版本或加载器时不能退回列表里的任意文件，否则会把不兼容的 Mod 当成当前版本的可下载文件。
+  let candidates = gameVersion ? list.filter((x) => x.gameVersion === gameVersion) : list;
+  if (!candidates.length) return null;
   const loaderId = LOADER_ID[loader] || null;
+  if (loaderId) {
+    const matched = candidates.filter((x) => loaderTypeOf(x) === loaderId);
+    if (matched.length) candidates = matched;
+    else if (candidates.some((x) => loaderTypeOf(x) != null && loaderTypeOf(x) !== 0)) return null;
+  }
   const score = (x) => {
     let n = 0;
     if (gameVersion && x.gameVersion === gameVersion) n += 10;
     if (loaderId && loaderTypeOf(x) === loaderId) n += 5;
     return n;
   };
-  return list.filter((x) => !gameVersion || x.gameVersion === gameVersion).sort((a, b) => score(b) - score(a))[0] || list[0] || null;
+  return candidates.sort((a, b) => score(b) - score(a))[0] || null;
 }
 
 function mapHit(mod, gameVersion, loader) {
@@ -194,32 +203,54 @@ async function listModFiles(projectId, key, pageSize = 50) {
   return Array.isArray(data && data.data) ? data.data : [];
 }
 
+function compatibilityError(gameVersion, loader, kind) {
+  return `没有找到兼容 ${gameVersion || '当前版本'}${kind === 'mod' && loader ? ' / ' + loader : ''} 的 CurseForge 文件`;
+}
+
+/** 校验文件是否与当前下载类别 / 游戏版本 / Mod 加载器兼容，避免回退到任意旧文件 */
+function assertFileCompatible(file, gameVersion = '', loader = '', kind = 'mod') {
+  const name = (file && (file.fileName || file.id)) || '未知文件';
+  if (!file || !kindMatchesFile(file, kind)) throw new Error(`CurseForge 文件 ${name} 不是当前下载类别支持的文件`);
+  if (gameVersion && !(file.gameVersions || []).includes(gameVersion)) {
+    throw new Error(`CurseForge 文件 ${name} 不支持 Minecraft ${gameVersion}`);
+  }
+  if (kind === 'mod' && loader && !loaderMatchesFile(file, loader)) {
+    throw new Error(`CurseForge 文件 ${name} 不兼容 ${loader} 加载器`);
+  }
+}
+
 async function latestFile(projectId, key, gameVersion = '', loader = '', kind = 'mod') {
+  const useLoader = kind === 'mod' ? loader : '';
   const params = { pageSize: 50 };
   if (gameVersion) params.gameVersion = gameVersion;
-  if (kind === 'mod' && LOADER_ID[loader]) params.modLoaderType = LOADER_ID[loader];
+  if (useLoader && LOADER_ID[useLoader]) params.modLoaderType = LOADER_ID[useLoader];
   let files = [];
   try {
     const data = await cfJson(`/mods/${encodeURIComponent(projectId)}/files`, key, params);
     files = Array.isArray(data && data.data) ? data.data : [];
   } catch (e) {
     // 带筛选的查询偶发失败时退回最近 50 个文件本地筛选
-    if (!gameVersion && !LOADER_ID[loader]) throw e;
+    if (!gameVersion && !(useLoader && LOADER_ID[useLoader])) throw e;
   }
   if (!files.length) files = await listModFiles(projectId, key, 50);
   const usable = files.filter((f) => kindMatchesFile(f, kind));
   const byDate = (arr) => arr.slice().sort((a, b) => Number(b.fileDate || b.id || 0) - Number(a.fileDate || a.id || 0));
-  let list = usable.filter((f) => (!gameVersion || (f.gameVersions || []).includes(gameVersion)) && loaderMatchesFile(f, loader));
-  if (!list.length && gameVersion) list = usable.filter((f) => (f.gameVersions || []).includes(gameVersion));
-  if (!list.length && loader) list = usable.filter((f) => loaderMatchesFile(f, loader));
-  if (!list.length) list = usable;
+  const list = usable.filter(
+    (f) =>
+      (!gameVersion || (f.gameVersions || []).includes(gameVersion)) &&
+      (!useLoader || loaderMatchesFile(f, useLoader))
+  );
   const chosen = byDate(list)[0];
-  if (!chosen) throw new Error('该项目没有匹配当前版本/加载器的可下载文件');
+  if (!chosen) throw new Error(compatibilityError(gameVersion, loader, kind));
   return chosen;
 }
 
 async function getFileSmart(projectId, fileId, key, gameVersion = '', loader = '', kind = 'mod') {
-  if (fileId) return getFile(projectId, fileId, key);
+  if (fileId) {
+    const file = await getFile(projectId, fileId, key);
+    assertFileCompatible(file, gameVersion, loader, kind);
+    return file;
+  }
   return latestFile(projectId, key, gameVersion, loader, kind);
 }
 

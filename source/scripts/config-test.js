@@ -110,7 +110,7 @@ try {
   const exported = buildBackup({
     customInfo: 'MyPack',
     maxMemory: 4096,
-    versionSettings: { v1: { isolation: 'on' } },
+    versionSettings: { v1: { isolation: 'on', javaPath: '/secret/version-java', maxMemory: 3072 }, v2: { javaPath: '/only/secret/java' } },
     accounts: [{ accessToken: 'secret' }],
     aiApiKey: 'sk-secret',
     gameDir: '/secret/path',
@@ -120,6 +120,9 @@ try {
     exported.data.customInfo === 'MyPack' && exported.data.maxMemory === 4096
       && !('accounts' in exported.data) && !('aiApiKey' in exported.data)
       && !('curseForgeApiKey' in exported.data) && !('gameDir' in exported.data));
+  ok('导出备份剔除版本级 javaPath 并保留其它版本设置',
+    exported.data.versionSettings.v1.isolation === 'on' && exported.data.versionSettings.v1.maxMemory === 3072
+      && !('javaPath' in exported.data.versionSettings.v1) && !('v2' in exported.data.versionSettings));
   const rawImport = JSON.parse(`{
     "customInfo": "Imported",
     "maxMemory": 3072,
@@ -129,7 +132,7 @@ try {
     "versionSettings": {
       "__proto__": {"polluted": true},
       "constructor": {"x": 1},
-      "v1": {"isolation": "on", "nested": {"__proto__": {"a": 1}, "ok": 2, "bad": null}}
+      "v1": {"isolation": "on", "javaPath": "/imported/secret/java", "nested": {"__proto__": {"a": 1}, "ok": 2, "bad": null}}
     }
   }`);
   const imported = sanitizeImported(rawImport);
@@ -142,6 +145,7 @@ try {
       && !Object.prototype.hasOwnProperty.call(vs, 'constructor') && vs.v1.isolation === 'on'
       && vs.v1.nested.ok === 2 && vs.v1.nested.bad === null
       && Object.getPrototypeOf(vs.v1.nested) === Object.prototype && ({}).polluted === undefined);
+  ok('导入备份同样剔除版本级 javaPath 路径', !('javaPath' in vs.v1));
 
   // 8. 主配置加载与运行时 set 同样剔除原型污染键，避免手工编辑/外部 IPC 注入
   const d8 = dir('main-sanitize');

@@ -1454,6 +1454,12 @@
 }
 
 .home-user { width: 100%; height: 26px; line-height: 24px; font-size: 12px; padding: 0 8px; }
+.home-acc-row { display: flex; align-items: center; gap: 6px; }
+.home-acc-row .home-user { flex: 1; min-width: 0; }
+.home-acc-manage { flex: none; height: 26px; padding: 0 8px; font-size: 11px; }
+.acc-manage-list { display: flex; flex-direction: column; gap: 8px; }
+.acc-manage-row { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border: 1px solid #e2ebf5; border-radius: 6px; background: #fbfdff; }
+.acc-manage-main { flex: 1; min-width: 0; }
 .home-grow { flex: 1; min-height: 18px; }
 
 .launch-big {

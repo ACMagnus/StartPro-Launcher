@@ -95,6 +95,19 @@ fs.writeFileSync(path.join(nativeMissingDir, '1.8.9-diag.jar'), validJar);
   const legacyJava = legacy.checks.find((c) => c.id === 'match');
   console.log('Java 17 版本 + Java 21 环境：', legacy.ok, legacy.score, legacyJava && legacyJava.status, legacyJava && legacyJava.detail);
 
+  // 外置登录账号用 server 保存认证服务器，全面检查不能误报缺少服务器地址
+  const authGood = await runDiagnostics({
+    ...common, versionId: '1.21.4',
+    accounts: [{ id: 'ext', name: 'ExtUser', type: 'authlib', server: 'https://example.org/api/yggdrasil' }], selectedAccount: 'ext',
+  });
+  const authBad = await runDiagnostics({
+    ...common, versionId: '1.21.4',
+    accounts: [{ id: 'ext2', name: 'ExtUser2', type: 'authlib' }], selectedAccount: 'ext2',
+  });
+  const authGoodWarn = authGood.checks.some((c) => c.id === 'authlib');
+  const authBadWarn = (authBad.checks.find((c) => c.id === 'authlib') || {}).status === 'warn';
+  console.log('外置账号诊断：', authGoodWarn ? '误报' : '正常', authBadWarn ? '缺地址告警正常' : '缺地址漏报');
+
   let failed = 0;
   if (!good.ok) { console.error('完整版本不应失败'); failed++; }
   if (goodFail.length) { console.error('完整版本存在失败项'); failed++; }
@@ -109,6 +122,8 @@ fs.writeFileSync(path.join(nativeMissingDir, '1.8.9-diag.jar'), validJar);
     console.error('未识别缺失的 natives 分类器 jar：', nativeDiagLib && nativeDiagLib.detail);
     failed++;
   }
+  if (authGoodWarn) { console.error('合法的外置账号被误报缺少验证服务器地址'); failed++; }
+  if (!authBadWarn) { console.error('缺少验证服务器地址的外置账号未被警告'); failed++; }
   fs.rmSync(root, { recursive: true, force: true });
   if (failed) process.exit(1);
   console.log('全面检查引擎测试通过');

@@ -1161,7 +1161,8 @@
         : '没有找到相关项目，换个关键词试试';
     const totalHits = res && Number(res.total) > 0 ? Number(res.total) : 0;
     const shown = res && res.hits ? res.hits.length : 0;
-    const canMore = tab !== 'pack' && source === 'modrinth' && totalHits > shown && shown > 0;
+    const nextOffset = res && Number.isFinite(Number(res.nextOffset)) ? Number(res.nextOffset) : shown;
+    const canMore = tab !== 'pack' && (source === 'modrinth' || tab === 'mod') && totalHits > shown && nextOffset < totalHits && shown > 0;
     const loadMoreHtml = canMore
       ? `<div class="load-more"><button class="btn outline" id="btnLoadMore" ${pd[key + 'LoadingMore'] ? 'disabled' : ''}>${
           pd[key + 'LoadingMore'] ? '正在加载…' : `加载更多（已显示 ${shown} / ${PCL.fmtNum(totalHits)}）`
@@ -1222,7 +1223,8 @@
         if (r && r.ok === false) throw new Error(r.error || 'CurseForge 热门加载失败');
         if (pd[key + 'Token'] !== token) return;
         pd.modSearchKeyless = !!r.keyless;
-        pd[key] = { hits: r.hits || [], total: r.total || 0 };
+        const hits = r.hits || [];
+        pd[key] = { hits, total: r.total || 0, nextOffset: hits.length };
       } else {
         const r = await API.modrinth.search({
           query: '',
@@ -1233,7 +1235,8 @@
           sort: 'downloads',
         });
         if (pd[key + 'Token'] !== token) return;
-        pd[key] = r;
+        const hits = (r && r.hits) || [];
+        pd[key] = { ...(r || {}), hits, total: (r && r.total) || 0, nextOffset: hits.length };
       }
     } catch (e) {
       if (pd[key + 'Token'] !== token) return;
@@ -1273,7 +1276,8 @@
           if (r && r.ok === false) throw new Error(r.error || 'CurseForge 搜索失败');
           if (pd[meta.key + 'Token'] !== token) return;
           pd.modSearchKeyless = !!r.keyless;
-          pd[meta.key] = { hits: r.hits || [], total: r.total || 0 };
+          const hits = r.hits || [];
+          pd[meta.key] = { hits, total: r.total || 0, nextOffset: hits.length };
         } else {
           const r = await API.modrinth.search({
             query: q,
@@ -1284,7 +1288,8 @@
             sort: q ? 'relevance' : 'downloads',
           });
           if (pd[meta.key + 'Token'] !== token) return;
-          pd[meta.key] = r;
+          const hits = (r && r.hits) || [];
+          pd[meta.key] = { ...(r || {}), hits, total: (r && r.total) || 0, nextOffset: hits.length };
         }
         pd[meta.key + 'Error'] = '';
       } catch (e) {
@@ -1322,19 +1327,36 @@
       PCL.$('#btnLoadMore', root)?.setAttribute('disabled', 'disabled');
       try {
         const q = String(pd[meta.queryKey] || '').trim();
-        const r = await API.modrinth.search({
-          query: q,
-          type: meta.type,
-          gameVersion: gameVersionOfCurrent(state),
-          loader: meta.type === 'mod' ? loaderOfCurrent(state) : '',
-          limit: 18,
-          offset: res.hits.length,
-          sort: q ? 'relevance' : 'downloads',
-        });
+        const offset = Number.isFinite(Number(res.nextOffset)) ? Math.max(0, Number(res.nextOffset)) : res.hits.length;
+        const src = source();
+        const gameVersion = gameVersionOfCurrent(state);
+        const loader = loaderOfCurrent(state);
+        const r = src === 'curseforge'
+          ? await API.curseforge.search({ query: q, kind: 'mod', gameVersion, loader, pageSize: 18, index: offset })
+          : await API.modrinth.search({
+              query: q,
+              type: meta.type,
+              gameVersion,
+              loader: meta.type === 'mod' ? loader : '',
+              limit: 18,
+              offset,
+              sort: q ? 'relevance' : 'downloads',
+            });
+        if (src === 'curseforge' && r && r.ok === false) throw new Error(r.error || 'CurseForge 加载更多失败');
         if ((pd[meta.key + 'Token'] || 0) !== token) return;
+        const pageHits = (r && r.hits) || [];
         const seen = new Set(res.hits.map((h) => h.id || h.slug));
-        const merged = res.hits.concat((r.hits || []).filter((h) => !seen.has(h.id || h.slug)));
-        pd[meta.key] = { ...r, hits: merged, total: r.total || res.total || merged.length };
+        const merged = res.hits.concat(pageHits.filter((h) => !seen.has(h.id || h.slug)));
+        const total = Number(r && r.total) || Number(res.total) || merged.length;
+        pd[meta.key] = {
+          ...res,
+          ...(r || {}),
+          hits: merged,
+          total,
+          // 按服务端实际返回条数推进翻页游标，去重或单页空结果都不会卡住分页
+          nextOffset: pageHits.length ? offset + pageHits.length : total,
+        };
+        if (src === 'curseforge' && r) pd.modSearchKeyless = !!r.keyless;
       } catch (e) {
         PCL.toast('加载更多失败：' + String(e.message || e).replace(/^Error invoking remote method .*?: /, ''), 'error', 4000);
       } finally {
