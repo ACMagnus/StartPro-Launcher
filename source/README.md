@@ -2,7 +2,7 @@
 
 StartPro Launcher（简称 SPL）是以 Plain Craft Launcher 2（PCL2）界面为蓝本的开源 Minecraft 启动器：**布局与配色按 PCL2 实机截图逐页对齐**，底层是真实的 Mojang 下载与启动流程，而不是只有外壳的演示页。
 
-Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.29**。
+Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.30**。
 
 作者：**竹下一刀魂**。
 
@@ -37,7 +37,7 @@ npm run selftest     # 命令行跑真实下载链路自检（不启动界面）
 | 启动游戏 | ✅ | 按官方格式构建 JVM 参数与 classpath，处理 `inheritsFrom` 合并、参数规则（rules）、离线 UUID（与官方 MD5 算法一致），日志实时回传；旧版 natives 本地库在安装、修复与启动前共用同一套准备逻辑：统一解压到临时目录后替换并写入 `.spl-natives.json` 标记，新装版本首次启动直接命中标记不重复解压，natives 目录被清理、本地库被误删或版本从其他启动器迁移过来时自动补回，无需重装；依赖库规则按当前系统架构精确匹配（arm64 / x86_64 / x86），不再把 x86 规则误套到 x64 |
 | Fabric 安装 | ✅ | 通过 meta.fabricmc.net 安装，自动装好原版底座，版本命名同 PCL2（`1.21.4-Fabric 0.16.10`）；选 Fabric 会按 PCL 默认行为一起安装 Fabric API |
 | Mod / 数据包 / 资源包 / 光影 | ✅ | Modrinth + CurseForge 全量搜索（CurseForge 默认免 Key 镜像，PCL2 同款开箱即用）；自动落到当前版本的 `mods` / `datapacks` / `resourcepacks` / `shaderpacks`；自动递归安装必需前置 |
-| 游玩辅助（彗星端） | ✅ | 下载侧栏新增「游玩辅助」，内置彗星端 Star Moon（Meteor Client）1.21 → 26.3 全正式版 17 个版本，对应 12 个「本体 + 汉化 + 依赖」单 jar 大杂烩包；只走 Star Moon 官方直链，下载时校验 SHA-256，直接放进当前版本的 `mods` 并替换旧的 Star Moon 包；页面会根据当前版本高亮匹配项并提示 Fabric 加载器要求 |
+| 游玩辅助（彗星端） | ✅ | 下载侧栏新增「游玩辅助」，内置彗星端 Star Moon（Meteor Client）1.21 → 26.3 全正式版 17 个版本，对应 12 个「本体 + 汉化 + 依赖」单 jar 大杂烩包；只走 Star Moon 官方直链，下载时校验 SHA-256，直接放进当前版本的 `mods` 并替换旧的 Star Moon 包（含被内容管理禁用成 `.jar.disabled` 的旧包）；仅当前版本为对应 Fabric 版本时可点「下载到 mods」，其他版本行禁用并提示「先切该版本」，原版/Forge/NeoForge 提示「需 Fabric」或「版本不支持」，避免把不匹配的 jar 写进当前版本 |
 | 整合包 | ✅ | 支持 Modrinth `.mrpack` 与 CurseForge `.zip`：自动识别格式、安装基础版本与加载器、下载全部文件、写入 overrides；版本设置可导出 `.mrpack` |
 | 版本管理 | ✅ | 扫描 `versions/`，版本隔离、复制、重命名、删除、打开目录、查看主类 / Java 要求 / Mod 列表；重命名会自动同步版本目录、JSON、jar、独立设置与最近使用记录；导出单版本 ZIP 时排除存档、日志、natives、崩溃报告与符号链接，避免泄露个人数据或打进运行产物 |
 | 版本修复 | ✅ | 版本设置 → 概览 → 「检查并修复」：沿 `inheritsFrom` 回溯检查客户端 jar，0 字节、截断或与官方清单不符且不是有效 ZIP 的 jar 会重新补全（含 Fabric/Forge 底座 jar）；ZIP 校验会核对 EOCD、中央目录偏移/条目数/签名，并逐个核对全部本地文件头签名与边界，仅凭伪造 EOCD 尾部或损坏中央目录的残片会被拒绝；子版本目录已有独立且有效的客户端 jar 时直接复用，不再额外下载底座；启动、启动前检查、诊断与修复共用同一解析逻辑，损坏子 jar 不会遮蔽完整底座 jar；逐个检查依赖库与 natives、资源索引与资源对象、旧版 `virtual` / `resources` 映射，只补缺失或大小不符的文件；即使 natives 分类器 jar 完好，只要本地库缺失或被误删也会直接解压补回并写入共享标记，复用下一次启动；依赖库与补全目标先去重，重复条目不会重复统计或重复排队；支持进度条与修复结果统计（含本地库补回数量） |
@@ -59,7 +59,7 @@ npm run selftest     # 命令行跑真实下载链路自检（不启动界面）
 | 百宝箱 | ✅ | 新增存档管理（备份为 zip、还原为新世界不覆盖原存档、导入 zip 前校验条目并拒绝 ../ 路径穿越 / 绝对路径 / 符号链接、重复导入自动改名不覆盖、移入回收站）、截图管理（本地生成缩略图、大图预览、打开位置、删除）与服务器列表（读写 `servers.dat`，Minecraft Server List Ping 测速、MOTD、版本、在线人数，支持 SRV 解析与增删改，异常条目被忽略时仍保留 `servers.dat` 原始索引，后续修改/删除不会误伤其他服务器）；切换版本或游戏目录后自动刷新服务器、存档与截图列表，不再残留旧目录数据；并新增空间清理（日志 / 崩溃报告 / 回收站）与启动器日志查看（在启动器内只读查看最近 1000 行日志，可在全部日志（含轮转历史）、当前 launcher.log 与历史轮转文件之间切换，按全部 / 问题 / 仅错误筛选、关键词搜索、复制当前结果、按当前文件导出脱敏日志文件或打开日志目录），同时保留崩溃分析、检查更新、全面检查、启动参数预览等入口 |
 | 自动更新 | ✅ Windows | 启动 5 秒后自动检查官方 `update.json`，检查时自带 3 次重试，GitHub Pages 偶发 503/超时时自动回退到仓库 main 分支的 raw 清单；发现新版本可一键下载、SHA-256 校验（GitHub 直连失败自动走 gh-proxy 镜像重试），清单可携带更新包大小，下载时跳过大小探测并把大小与 SHA-256 交给下载层，完整 `.tmp` 校验后直接复用、未完成残片从断点续传；若清单 `size` 与实际包大小不一致会自动去掉大小提示重新探测并重下一次（仍强制校验 SHA-256），不会因清单字段写错而无法更新；退出旧进程后自动替换并重启。配置与存档在 `%APPDATA%`，不会被覆盖；也在「更多 → 检查更新」手动触发 |
 | 全面检查 | ✅ | 一键检查运行环境、游戏目录读写、磁盘余量、版本 JSON/jar/依赖库/资源索引、Java 匹配（与启动选择规则一致：1.17–1.20.4 可用 Java 21）、内存、账号、Mojang/BMCLAPI/Modrinth 连通性、最近日志异常；重复依赖库按唯一项统计；分通过/警告/失败三级，并给出可点击修复动作；结果页支持先「预览报告…」确认内容，再一键「复制反馈信息」或「导出报告…」，自动附带最近 5000 行脱敏启动器日志（含轮转历史）、按检查项重算评分并标注日志范围；预览长日志时默认折叠正文，可展开核对，复制/导出仍使用完整快照 |
-| 问题反馈 | ✅ | 更多 → 反馈：可先预览只读报告确认内容，再一键复制或导出诊断与日志报告，或打开 GitHub Issues；报告对令牌、API Key、密码、Cookie、Bearer 与 JSON 敏感键二次脱敏，并把本机用户目录、游戏目录（含自定义文件夹列表）、配置目录与 Java 路径（含自定义盘符/挂载点、JSON 转义与 Windows 大小写不一致路径）替换为占位符，其他未识别的 POSIX/Windows/UNC 绝对路径统一替换为 `<本地路径>`（保留镜像 URL 与相对路径）；预览后复制/导出沿用同一份报告快照，超过 200 行日志的预览默认折叠为前 80 行并可展开/收起 |
+| 问题反馈 | ✅ | 更多 → 反馈：可先预览只读报告确认内容，再一键复制或导出诊断与日志报告，或打开 GitHub Issues；报告对令牌、API Key、密码、Cookie、Bearer 与 JSON 敏感键二次脱敏，并把本机用户目录、游戏目录（含自定义文件夹列表）、配置目录与 Java 路径（含自定义盘符/挂载点、JSON 转义与 Windows 大小写不一致路径）替换为占位符，其他未识别的 POSIX（含中文首段目录）/Windows（含 `Program Files`、`My Documents` 等带空格目录）/UNC 绝对路径统一替换为 `<本地路径>`（保留镜像 URL、数字斜杠与相对路径）；预览后复制/导出沿用同一份报告快照，超过 200 行日志的预览默认折叠为前 80 行并可展开/收起 |
 | SPL 小助手 | ✅ | 内置离线知识库 + 可配置在线 AI（DeepSeek / OpenAI / Ollama / 任意 OpenAI 兼容接口）。配置后结合版本、Java、镜像、设置和最近日志回答任意问题，回复流式逐字显示；可刷新模型、测试连接，失败保留已生成内容并回退本地知识库；Key 只存本机 |
 | 热门推荐 | ✅ | 下载页的 Mod / 整合包 / 数据包 / 资源包 / 光影包进入即按下载量展示热门内容，不需要先输入关键词；搜索框仍可按关键词筛选。 |
 | 搜索分页 | ✅ | Mod / 数据包 / 资源包 / 光影包搜索和热门列表支持「加载更多」，按 18 条一页继续加载并自动去重，不再只显示第一页。 |
@@ -182,6 +182,13 @@ npm run dist          # 当前系统出安装包；--win / --mac / --linux 可�
 
 `package.json` 里已写好 `build` 配置（Windows NSIS、macOS dmg、Linux AppImage）。
 
+## v1.5.30 修复
+
+- 游玩辅助下载门禁：`renderer/js/pages/download.js` 新增 `starMoonGate`，仅当当前版本是受支持的 Fabric 版本时，才允许对应版本行点击「下载到 mods」；其余行按钮禁用并分别标注「未选版本 / 先切该版本 / 需 Fabric / 版本不支持」，悬停显示完整原因，点击处理函数内再次校验防止绕过。修复此前在 1.21.11 Fabric 版本里仍能点击 1.21.4 行、把错误版本彗星端装进当前 mods 的问题；同时修复 `primary` 按钮禁用时仍被后面的 `.btn.primary` 渐变覆盖、白字叠浅蓝对比度不足的问题（`base.css` 新增 `.btn.primary:disabled` 灰底深字规则）；禁用行降低文字透明度，页脚说明与当前版本横幅保持同步。
+- 彗星端旧包清理：`core/starmoon.js` 替换旧包时同时匹配 `.jar` 与 `.jar.disabled`，重新下载会清掉被内容管理禁用的旧 Star Moon 包以及当前版本同名的 `.disabled` 副本，最终只保留新下载的启用 jar；下载失败直接抛错，不会提前删除任何现有文件。
+- 通用路径匿名化边界：`core/diagnostics-report.js` 修复中文首段 POSIX 路径因首段正则只认 ASCII 而在最后一个 ASCII 段被截断替换、残留 `/用户/张三/文档` 前缀的问题；首段与后续段均支持中文且首段需含字母/中文/下划线，`/12/34/56` 这类数字斜杠与 `相对/中文/路径` 保持原样；未加引号的 `C:\Program Files`、`C:\Program Files (x86)`、`D:\My Documents`、`/home/me/My Games/save.dat` 等带空格系统/用户目录先整体暂存内部空格再按单段替换，避免末尾 `Files` / `Documents` / `Games` 泄漏。
+- 测试与文档：新增 `scripts/starmoon-test.js` 6 项（版本表/别名解析、错误输入、隔离目录下载与旧包/禁用包清理、同名 `.disabled` 清理、下载失败保护、非隔离共享 mods）；`scripts/diagnostics-report-test.js` 15→17 项（中文首段 POSIX 与数字斜杠、带空格目录整体匿名化）；`scripts/ui-smoke.js` 41→42 步（游玩辅助 Fabric 当前行可点、其他 16 行禁用并显示「先切该版本」、原版行「需 Fabric」、不支持版本全部禁用、恢复后点击下载出现 `star-moon-1.21.4.jar` 提示）；`package.json` 增加 `test:starmoon`；README、根目录同步副本、`运行说明.txt` 升到 1.5.30，重建 `StartPro-Web.html`。
+
 ## v1.5.29 修复
 
 - 未知本地路径通用匿名化：`core/diagnostics-report.js` 新增并导出 `redactGenericPaths`，在用户目录/游戏目录/配置目录/Java 路径等已知占位符替换之后，把残留的 Windows 盘符路径（含正/反斜杠、JSON 双反斜杠、引号内与无引号含空格路径）、UNC 共享路径与 POSIX 绝对路径（支持中文子目录）统一替换为 `<本地路径>`；处理前临时保护 `http(s)` 镜像/接口 URL，最后还原，避免查询串里的斜杠被误改，同时保留相对路径、版本号、日期与普通除法斜杠；设置 `redactUnknownPaths: false` 可关闭通用匿名化，已知占位符不会被二次改写。
@@ -260,7 +267,7 @@ npm run dist          # 当前系统出安装包；--win / --mac / --linux 可�
 node scripts/selftest.js          # 核心：真实下载 + 参数构建 + 启动链路
 node scripts/ui-smoke.js          # 界面：无头 Chromium 逐页点击，捕获 JS 异常
 node scripts/diagnostics-test.js   # 全面检查：完整版本应通过，缺库版本应报失败
-node scripts/diagnostics-report-test.js # 诊断与反馈报告：结果规整与评分重算、合并报告结构、日志筛选与二次脱敏、用户/游戏/配置/Java 路径替换、Windows 大小写不敏感与未知 POSIX/Windows/UNC 路径匿名化（15 项）
+node scripts/diagnostics-report-test.js # 诊断与反馈报告：结果规整与评分重算、合并报告结构、日志筛选与二次脱敏、用户/游戏/配置/Java 路径替换、Windows 大小写不敏感、未知 POSIX（中文首段）/Windows（带空格目录）/UNC 路径匿名化（17 项）
 node scripts/updater-test.js       # 更新检查：重试、备用源、坏清单处理、更新包 .tmp 校验复用/损坏重下与清单 size 写错自动重探（19 项）
 node scripts/net-test.js           # 下载看门狗、分段回退、断点续传与独立取消信号（41 项）：断流/卡死中断、备用源切换、校验、超时参数透传、分块失败/卡死快速回退、单连接与分段前缀续传、跨进程分段恢复与块哈希校验、identity 编码、完整 .tmp 复用、单连接/分段/fetchJson 独立取消、同目标合并下载按调用方取消与清理等待、全局取消立即移除控制器与旧作用域隔离回归
 node scripts/launch-test.js        # 启动链路：重复依赖库去重、旧版 natives 分类器检查与安装/修复/启动共用标记及自动解压/修复/缓存、Java 16/17/21 兼容、auth_session 与直连参数、参数行引号解析、UTF-8 拆块与日志行拼接
@@ -271,7 +278,8 @@ node scripts/lan-test.js           # 局域网发现：默认/自定义监听端
 node scripts/logger-test.js         # 启动器日志：info/debug 过滤、1 MB 轮转保留 3 份、令牌/API Key/密码/Bearer/JSON 敏感键脱敏、换行压平、不可写目录不抛出、按白名单文件名单独读取轮转文件（21 项）
 node scripts/log-viewer-test.js     # 启动器日志查看辅助：级别识别、问题/仅错误筛选、关键词搜索、统计、日志文件选择与范围、导出头部与二次脱敏（17 项）
 node scripts/window-state-test.js   # 主窗口位置/尺寸持久化：880×560 最小限制、多显示器恢复与夹紧、离屏回退、move/resize 防抖、最大化/全屏/最小化忽略、关闭立即冲刷与释放（19 项）
-NODE_PATH=/tmp/tools/node_modules node scripts/verify-release.js ../StartPro-Launcher-1.5.29  # 发行包完整性：asar 核心文件、生产依赖（adm-zip）与干净环境模块加载校验
+NODE_PATH=/tmp/tools/node_modules node scripts/verify-release.js ../StartPro-Launcher-1.5.30  # 发行包完整性：asar 核心文件、生产依赖（adm-zip）与干净环境模块加载校验
+node scripts/starmoon-test.js      # 游玩辅助·彗星端：版本表与别名解析、下载落盘隔离/共享目录、旧包与禁用包替换、下载失败保护（6 项）
 NODE_PATH=/tmp/tools/node_modules node scripts/content-test.js  # 内容管理：带版本号/点号的资源包与光影包文件夹启停删除、Mod 元数据与重复检测、重名与路径校验（23 项）
 node scripts/modrinth-test.js      # Modrinth 安装：资源包/数据包忽略 Mod 加载器筛选、Mod 仍严格按加载器校验（3 项）
 node scripts/curseforge-test.js    # CurseForge 安装：搜索索引与显式/自动文件选择的游戏版本、加载器严格校验，无兼容文件不下载（8 项）

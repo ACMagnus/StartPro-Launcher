@@ -410,6 +410,14 @@ body::before {
   color: #fff;
 }
 
+/* 主按钮禁用时不再保留蓝色渐变，避免白色文字叠在浅蓝上难以辨认 */
+.btn.primary:disabled {
+  background: #f4f7fa;
+  border-color: var(--line);
+  color: var(--text-3);
+  box-shadow: none;
+}
+
 .btn.outline {
   border-color: var(--accent-border);
   color: var(--accent);
@@ -3026,6 +3034,9 @@ body[data-page="version"] .view { padding: 0; display: flex; }
 .sm-row:last-child { border-bottom: 0; }
 .sm-row:hover { background: #f9fcff; }
 .sm-row.current { background: #f0f8ff; box-shadow: inset 3px 0 0 var(--accent); }
+.sm-row.blocked { background: #fcfdff; }
+.sm-row.blocked .sm-ver span:first-child, .sm-row.blocked .sm-build, .sm-row.blocked .sm-java, .sm-row.blocked .sm-size { opacity: .68; }
+.sm-row.blocked:hover { background: #f8fafd; }
 .sm-ver { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; min-width: 0; font-size: 12.5px; font-weight: 750; color: var(--text); font-variant-numeric: tabular-nums; }
 .sm-chip { display: inline-flex; align-items: center; height: 16px; padding: 0 5px; border: 1px solid #c5dbf5; border-radius: 3px; background: #eaf3ff; color: #1f64b6; font-size: 9.5px; font-weight: 600; font-style: normal; line-height: 1; white-space: nowrap; }
 .sm-chip.hot { border-color: #f2c7bb; background: #fff0eb; color: #c74a2a; }
@@ -3037,6 +3048,7 @@ body[data-page="version"] .view { padding: 0; display: flex; }
 .sm-java, .sm-size { font-size: 11.5px; color: var(--text-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .sm-btn { justify-self: end; white-space: nowrap; }
 .sm-btn svg { width: 13px; height: 13px; }
+.sm-btn:disabled { opacity: .82; }
 .sm-foot { display: flex; align-items: flex-start; gap: 5px; padding: 8px 12px; background: #fbfdff; color: var(--text-3); font-size: 10.5px; line-height: 1.55; }
 .sm-foot svg { flex: none; width: 12px; height: 12px; margin-top: 2px; }
 
@@ -3292,7 +3304,7 @@ body:has(.launch-power) .web-note{display:none}
       <div class="brand">
         <span class="brand-mark">SPL</span>
         <span class="brand-logo">StartPro</span>
-        <span class="brand-ver" id="brandVer">1.5.29</span><span class="web-tag">WEB</span>
+        <span class="brand-ver" id="brandVer">1.5.30</span><span class="web-tag">WEB</span>
       </div>
       <div class="vdtb" id="vdBar" hidden>
         <button class="vd-back" id="vdBack" title="返回">
@@ -3578,7 +3590,7 @@ window.Icons = (() => {
   }
 
   const MOCK_LAUNCHER_LOGS = [
-    '2026-12-21T07:30:00.000Z [INFO] [app] 启动器已启动 | {"version":"1.5.29","platform":"linux","logLevel":"info"}',
+    '2026-12-21T07:30:00.000Z [INFO] [app] 启动器已启动 | {"version":"1.5.30","platform":"linux","logLevel":"info"}',
     '2026-12-21T07:30:00.120Z [INFO] [window] 创建主窗口 | {"width":1024,"height":640}',
     '2026-12-21T07:30:01.200Z [INFO] [settings] 保存设置 | {"keys":["logLevel"],"logLevel":"debug"}',
     '2026-12-21T07:30:01.250Z [INFO] [settings] 日志级别已切换 | {"level":"debug","file":"浏览器预览不写入本地日志"}',
@@ -3588,7 +3600,7 @@ window.Icons = (() => {
     '2026-12-21T07:30:15.000Z [INFO] [settings] 保存设置 | {"keys":["aiApiKey"],"aiApiKey":"***"}',
   ];
   const MOCK_LAUNCHER_HISTORY = [
-    '2026-12-21T07:20:00.000Z [INFO] [app] 历史轮转日志：启动器上次运行记录 | {"version":"1.5.29","note":"rotated"}',
+    '2026-12-21T07:20:00.000Z [INFO] [app] 历史轮转日志：启动器上次运行记录 | {"version":"1.5.30","note":"rotated"}',
     '2026-12-21T07:20:02.000Z [INFO] [update] 更新检查完成 | {"hasUpdate":false}',
   ];
   const mockLogSummary = (lines) => {
@@ -3650,7 +3662,7 @@ window.Icons = (() => {
     const conclusion = counts.fail ? `发现 ${counts.fail} 个必须处理的问题` : counts.warn ? `发现 ${counts.warn} 个建议优化项` : '全部通过，可以放心启动';
     const text = [
       'StartPro Launcher 诊断与日志报告',
-      '启动器版本: 1.5.29',
+      '启动器版本: 1.5.30',
       '运行平台: 浏览器预览 · 网页版',
       `生成时间: ${new Date().toLocaleString('zh-CN', { hour12: false })}`,
       `诊断时间: ${new Date(result.generatedAt || Date.now()).toLocaleString('zh-CN', { hour12: false })}`,
@@ -7109,13 +7121,32 @@ window.Icons = (() => {
     return '';
   }
 
-  function helperHtml(state) {
+  /** 当前版本是否可以安全接收彗星端 mods；不能时返回完整原因（空字符串表示可下载） */
+  function starMoonGate(state) {
     const v = PCL.currentVersion();
     const currentId = (v && v.id) || state.settings.version || '';
     const gv = currentId ? gameVersionOfCurrent(state) : '';
     const loader = currentId ? loaderOfCurrent(state) : '';
     const loaderLabel = loader ? ({ fabric: 'Fabric', forge: 'Forge', neoforge: 'NeoForge', quilt: 'Quilt' }[loader] || loader) : '原版';
     const matched = STAR_MOON.find((x) => x.mc === gv);
+    const blocked = (x) => {
+      if (!currentId) return '还没有选择游戏版本，请先到「自动安装」装好版本再回来下载';
+      if (!matched || String(x.mc) !== String(gv)) return `当前版本是 ${currentId}（Minecraft ${gv || '未知'}），请先切到 ${x.mc} 的 Fabric 版本，再回到这里下载`;
+      if (loader !== 'fabric') return `当前版本是 ${loaderLabel}${loader ? '' : '（原版）'}，彗星端需要 Fabric，请先装好 ${gv} 的 Fabric 版本再下载`;
+      return '';
+    };
+    const shortLabel = (x) => {
+      if (!currentId) return '未选版本';
+      if (!matched) return '版本不支持';
+      if (String(x.mc) !== String(gv)) return '先切该版本';
+      if (loader !== 'fabric') return '需 Fabric';
+      return '下载到 mods';
+    };
+    return { currentId, gv, loader, loaderLabel, matched, blocked, shortLabel };
+  }
+
+  function helperHtml(state) {
+    const { currentId, gv, loader, loaderLabel, matched, blocked, shortLabel } = starMoonGate(state);
 
     let bannerCls = '';
     let bannerIco = Icons.star;
@@ -7143,17 +7174,19 @@ window.Icons = (() => {
 
     const rows = STAR_MOON.map((x) => {
       const isCur = !!gv && x.mc === gv;
+      const reason = blocked(x);
+      const label = shortLabel(x);
       const tags = [];
       if (x.latest) tags.push('<em class="sm-chip hot">最新</em>');
       if (x.alias) tags.push(`<em class="sm-chip alias">共用 ${PCL.esc(x.pkg)} 包</em>`);
       else if (x.note) tags.push(`<em class="sm-chip note">${PCL.esc(x.note)}</em>`);
       if (isCur) tags.push('<em class="sm-chip cur">当前版本</em>');
-      return `<div class="sm-row ${isCur ? 'current' : ''}" data-sm-row="${PCL.esc(x.mc)}">
+      return `<div class="sm-row ${isCur ? 'current' : ''} ${reason ? 'blocked' : ''}" data-sm-row="${PCL.esc(x.mc)}">
         <div class="sm-ver"><span>${PCL.esc(x.mc)}</span>${tags.join('')}</div>
         <div class="sm-build">${PCL.esc(x.build)}${x.alias ? `<small>star-moon-${PCL.esc(x.pkg)}.jar</small>` : ''}</div>
         <div class="sm-java">Java ${x.java}</div>
         <div class="sm-size">${(x.size / 1048576).toFixed(1)} MB</div>
-        <button type="button" class="btn small primary sm-btn" data-sm-download="${PCL.esc(x.mc)}" data-sm-pkg="${PCL.esc(x.pkg)}">${Icons.download}<span>下载到 mods</span></button>
+        <button type="button" class="btn small primary sm-btn" data-sm-download="${PCL.esc(x.mc)}" data-sm-pkg="${PCL.esc(x.pkg)}"${reason ? ` disabled title="${PCL.esc(reason)}"` : ''}>${Icons.download}<span>${PCL.esc(label)}</span></button>
       </div>`;
     }).join('');
 
@@ -7189,7 +7222,7 @@ window.Icons = (() => {
         </div>
         ${rows}
       </div>
-      <div class="sm-foot">${Icons.info}<span>每个包已内置 Meteor 本体、汉化与依赖，需要 Fabric 加载器；下载后会自动替换当前版本 mods 里的旧 Star Moon 包，避免重复冲突。</span></div>
+      <div class="sm-foot">${Icons.info}<span>每个包已内置 Meteor 本体、汉化与依赖，需要 Fabric 加载器；只允许把当前 Fabric 版本对应的包下载到 mods，其他版本请先切换版本。下载后会自动替换当前版本 mods 里的旧 Star Moon 包，避免重复冲突。</span></div>
     </div>`;
   }
 
@@ -7200,6 +7233,13 @@ window.Icons = (() => {
         if (btn.disabled) return;
         const mc = btn.dataset.smDownload;
         const pkg = btn.dataset.smPkg;
+        const gate = starMoonGate(state);
+        const item = STAR_MOON.find((x) => x.mc === mc) || { mc, pkg };
+        const reason = gate.blocked(item);
+        if (reason) {
+          PCL.toast(reason, 'warn', 4200);
+          return;
+        }
         const label = btn.querySelector('span');
         const oldText = label ? label.textContent : btn.textContent;
         btn.disabled = true;

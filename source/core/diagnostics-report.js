@@ -132,6 +132,28 @@ function redactHomePaths(text, homeDir) {
  * 通用绝对路径匿名化：在已知目录替换之后，把残留的 Windows 盘符/UNC 路径与 POSIX 绝对路径统一替换为 <本地路径>。
  * 保留 http(s) URL、相对路径、版本号/日期与普通斜杠文字，避免把日志中的镜像地址或说明误判为本地路径。
  */
+const GENERIC_SPACE_HOLD = '\u0001';
+// 常见带空格的系统/用户目录名：把内部空格暂存为占位符，避免未加引号的路径在空格处被截断
+const KNOWN_SPACED_DIRS = [
+  'Temporary Internet Files', 'Documents and Settings', 'Program Files (x86)', 'Application Support',
+  'Application Data', 'Local Settings', 'Internet Explorer', 'Windows Media Player', 'Microsoft Office',
+  'Windows Defender', 'Common Files', 'Program Files', 'My Documents', 'My Games', 'My Music',
+  'My Pictures', 'My Videos', 'Saved Games', 'Start Menu', 'Recent Items', 'User Data',
+];
+
+function escapeRegExp(s) {
+  return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function holdKnownSpacedDirs(text) {
+  let out = text;
+  for (const name of [...KNOWN_SPACED_DIRS].sort((a, b) => b.length - a.length)) {
+    const re = new RegExp(escapeRegExp(name).replace(/ /g, '[ \\t]+'), 'gi');
+    out = out.replace(re, (m) => m.replace(/[ \t]+/g, GENERIC_SPACE_HOLD));
+  }
+  return out;
+}
+
 function redactGenericPaths(text) {
   let out = String(text == null ? '' : text);
   const urls = [];
@@ -144,6 +166,7 @@ function redactGenericPaths(text) {
     urls.push(core);
     return token + tail;
   });
+  out = holdKnownSpacedDirs(out);
   const keepTail = (m) => {
     const tm = m.match(/[.,;:!?]+$/);
     const tail = tm ? tm[0] : '';
@@ -159,8 +182,10 @@ function redactGenericPaths(text) {
   out = out.replace(/(?<![A-Za-z0-9])[A-Za-z]:(?:\\{1,2}|\/)[^\s"'<>|?*，。；、（）【】\r\n]+(?:\s(?:[^\s"'<>|?*，。；、（）【】\r\n]*[\\/][^\s"'<>|?*，。；、（）【】\r\n]*)+)*/g, keepTail);
   // UNC 共享路径（\\server\share\...）
   out = out.replace(/(?<![A-Za-z0-9\\])\\\\[A-Za-z0-9._$-]+(?:\\{1,2}[^\s"'<>|?*，。；、（）【】\r\n]+)+(?:\s(?:[^\s"'<>|?*，。；、（）【】\r\n]*\\[^\s"'<>|?*，。；、（）【】\r\n]*)+)*/g, keepTail);
-  // POSIX 绝对路径：首段以 ASCII 路径字符开头，后续段允许中文；不匹配 URL 内的路径与无前导斜杠的相对路径
-  out = out.replace(/(?<![A-Za-z0-9_:\/<>])\/[A-Za-z0-9._@+%~-]+(?:\/[A-Za-z0-9._@+%~\-\u4e00-\u9fff]+)*\/?/g, keepTail);
+  // POSIX 绝对路径：各段均允许中文，且首段需包含字母/中文/下划线，避免把 "版本 /12/34/56" 这类数字斜杠误判为路径；
+  // 前置字符排除中英文路径字符、冒号与尖括号，避免截断已完成替换的占位符或相对路径。
+  out = out.replace(/(?<![A-Za-z0-9_:\/<>])(?<![\u3400-\u4dbf\u4e00-\u9fff])\/(?=[^\s\/"'<>|?*，。；、（）【】\r\n]*[A-Za-z_\u3400-\u4dbf\u4e00-\u9fff])[A-Za-z0-9._@+%~\-\u3400-\u4dbf\u4e00-\u9fff\u0001]+(?:\/[A-Za-z0-9._@+%~\-\u3400-\u4dbf\u4e00-\u9fff\u0001]+)*\/?/g, keepTail);
+  out = out.replace(/\u0001/g, ' ');
   out = out.replace(/\u0000SPLURL(\d+)\u0000/g, (m, i) => (Object.prototype.hasOwnProperty.call(urls, Number(i)) ? urls[Number(i)] : m));
   return out;
 }

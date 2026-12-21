@@ -401,6 +401,14 @@ body::before {
   color: #fff;
 }
 
+/* 主按钮禁用时不再保留蓝色渐变，避免白色文字叠在浅蓝上难以辨认 */
+.btn.primary:disabled {
+  background: #f4f7fa;
+  border-color: var(--line);
+  color: var(--text-3);
+  box-shadow: none;
+}
+
 .btn.outline {
   border-color: var(--accent-border);
   color: var(--accent);

@@ -118,10 +118,11 @@ async function install(opts = {}) {
     },
   });
 
-  // 同一个 mods 里只保留当前这一份 Star Moon，避免旧包留下造成重复/冲突
+  // 同一个 mods 里只保留当前这一份 Star Moon（含被内容管理禁用成 .jar.disabled 的旧包），
+  // 避免旧包残留造成重复条目或误启用后冲突；当前同名文件刚写完，不删除。
   const removed = [];
   for (const name of await fsp.readdir(modsDir).catch(() => [])) {
-    if (name !== fileName && /^star-moon-.*\.jar$/i.test(name)) {
+    if (name !== fileName && /^star-moon-.*\.jar(?:\.disabled)?$/i.test(name)) {
       await fsp.unlink(path.join(modsDir, name)).catch(() => {});
       removed.push(name);
     }

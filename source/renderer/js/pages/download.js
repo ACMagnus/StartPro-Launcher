@@ -97,13 +97,32 @@
     return '';
   }
 
-  function helperHtml(state) {
+  /** 当前版本是否可以安全接收彗星端 mods；不能时返回完整原因（空字符串表示可下载） */
+  function starMoonGate(state) {
     const v = PCL.currentVersion();
     const currentId = (v && v.id) || state.settings.version || '';
     const gv = currentId ? gameVersionOfCurrent(state) : '';
     const loader = currentId ? loaderOfCurrent(state) : '';
     const loaderLabel = loader ? ({ fabric: 'Fabric', forge: 'Forge', neoforge: 'NeoForge', quilt: 'Quilt' }[loader] || loader) : '原版';
     const matched = STAR_MOON.find((x) => x.mc === gv);
+    const blocked = (x) => {
+      if (!currentId) return '还没有选择游戏版本，请先到「自动安装」装好版本再回来下载';
+      if (!matched || String(x.mc) !== String(gv)) return `当前版本是 ${currentId}（Minecraft ${gv || '未知'}），请先切到 ${x.mc} 的 Fabric 版本，再回到这里下载`;
+      if (loader !== 'fabric') return `当前版本是 ${loaderLabel}${loader ? '' : '（原版）'}，彗星端需要 Fabric，请先装好 ${gv} 的 Fabric 版本再下载`;
+      return '';
+    };
+    const shortLabel = (x) => {
+      if (!currentId) return '未选版本';
+      if (!matched) return '版本不支持';
+      if (String(x.mc) !== String(gv)) return '先切该版本';
+      if (loader !== 'fabric') return '需 Fabric';
+      return '下载到 mods';
+    };
+    return { currentId, gv, loader, loaderLabel, matched, blocked, shortLabel };
+  }
+
+  function helperHtml(state) {
+    const { currentId, gv, loader, loaderLabel, matched, blocked, shortLabel } = starMoonGate(state);
 
     let bannerCls = '';
     let bannerIco = Icons.star;
@@ -131,17 +150,19 @@
 
     const rows = STAR_MOON.map((x) => {
       const isCur = !!gv && x.mc === gv;
+      const reason = blocked(x);
+      const label = shortLabel(x);
       const tags = [];
       if (x.latest) tags.push('<em class="sm-chip hot">最新</em>');
       if (x.alias) tags.push(`<em class="sm-chip alias">共用 ${PCL.esc(x.pkg)} 包</em>`);
       else if (x.note) tags.push(`<em class="sm-chip note">${PCL.esc(x.note)}</em>`);
       if (isCur) tags.push('<em class="sm-chip cur">当前版本</em>');
-      return `<div class="sm-row ${isCur ? 'current' : ''}" data-sm-row="${PCL.esc(x.mc)}">
+      return `<div class="sm-row ${isCur ? 'current' : ''} ${reason ? 'blocked' : ''}" data-sm-row="${PCL.esc(x.mc)}">
         <div class="sm-ver"><span>${PCL.esc(x.mc)}</span>${tags.join('')}</div>
         <div class="sm-build">${PCL.esc(x.build)}${x.alias ? `<small>star-moon-${PCL.esc(x.pkg)}.jar</small>` : ''}</div>
         <div class="sm-java">Java ${x.java}</div>
         <div class="sm-size">${(x.size / 1048576).toFixed(1)} MB</div>
-        <button type="button" class="btn small primary sm-btn" data-sm-download="${PCL.esc(x.mc)}" data-sm-pkg="${PCL.esc(x.pkg)}">${Icons.download}<span>下载到 mods</span></button>
+        <button type="button" class="btn small primary sm-btn" data-sm-download="${PCL.esc(x.mc)}" data-sm-pkg="${PCL.esc(x.pkg)}"${reason ? ` disabled title="${PCL.esc(reason)}"` : ''}>${Icons.download}<span>${PCL.esc(label)}</span></button>
       </div>`;
     }).join('');
 
@@ -177,7 +198,7 @@
         </div>
         ${rows}
       </div>
-      <div class="sm-foot">${Icons.info}<span>每个包已内置 Meteor 本体、汉化与依赖，需要 Fabric 加载器；下载后会自动替换当前版本 mods 里的旧 Star Moon 包，避免重复冲突。</span></div>
+      <div class="sm-foot">${Icons.info}<span>每个包已内置 Meteor 本体、汉化与依赖，需要 Fabric 加载器；只允许把当前 Fabric 版本对应的包下载到 mods，其他版本请先切换版本。下载后会自动替换当前版本 mods 里的旧 Star Moon 包，避免重复冲突。</span></div>
     </div>`;
   }
 
@@ -188,6 +209,13 @@
         if (btn.disabled) return;
         const mc = btn.dataset.smDownload;
         const pkg = btn.dataset.smPkg;
+        const gate = starMoonGate(state);
+        const item = STAR_MOON.find((x) => x.mc === mc) || { mc, pkg };
+        const reason = gate.blocked(item);
+        if (reason) {
+          PCL.toast(reason, 'warn', 4200);
+          return;
+        }
         const label = btn.querySelector('span');
         const oldText = label ? label.textContent : btn.textContent;
         btn.disabled = true;
