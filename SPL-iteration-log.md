@@ -532,3 +532,29 @@
   - 历史未完成验证项保持不变：NeoForge 1.21.4（21.4.161）实机安装受 JDK 21 默认信任库 PKIX 与 `maven.neoforged.net` 503/超时阻塞，仅离线 mock；Windows 文件替换式自更新未在真实 Windows Electron 实机验证；macOS 自动安装仅路径/命令模拟与离线测试；分段 `.tmp` 跨进程恢复在源文件内容变化时仍依赖最终 SHA-256 兜底重下。
   - GitHub Pages 偶发 503/超时（本轮发布后首轮巡检与首次核对均遇到首页/校验文件 503，重试后恢复），raw 回退稳定；属托管/网络侧抖动。
 - 本轮结束：2026-12-21 11:32（自 2026-12-21 11:00:23 起实际迭代约 31–32 分钟，满足不少于 30 分钟约束）。
+
+### 1.5.19：服务器列表索引、窗口模式与资源包下载修复
+
+- 改动：
+  - 服务器列表原始索引：`renderer/js/pages/more.js` 新增 `serverRawIndex()` / `serverByIndex()`，服务器行按钮的 `data-index` 与编辑/删除查找统一使用后端返回的 `servers.dat` 原始索引。修复 1.5.17 后端过滤空地址等异常条目后、界面仍用可见下标导致异常条目后的服务器点编辑打开“添加服务器”、保存提示不存在或删除误命中其他条目的问题；正常列表与带异常条目的列表均可编辑/删除目标服务器。
+  - 全局游戏窗口模式：`main.js` 的 `effectiveLaunch` 现在真正区分全局 `windowMode`：默认大小固定 854×480，选择自定义才使用保存的 `gameWidth/gameHeight`；版本设置 `windowMode:'custom'` 可覆盖全局，`windowMode:'default'` 可覆盖全局自定义回到 854×480，留空则跟随全局。`renderer/js/pages/settings.js` 在默认模式下禁用宽高输入并补充说明，切换模式时等待 `saveSettings` 完成后再重绘，避免旧值回显。
+  - 资源包/光影/数据包下载：`renderer/js/pages/download.js` 只对 `kind === 'mod'` 传递当前 Fabric/Forge 等加载器，`core/modrinth.js` 的 `installProject` 对非 Mod 类型强制忽略 loader 过滤，修复 Fabric 等版本下资源包下载因 Modrinth 版本列表按 `loaders` 过滤为空而失败的问题；Mod 下载仍严格按加载器筛选。新增 `scripts/modrinth-test.js` 覆盖资源包、数据包与 Mod 筛选行为。
+  - 测试与文档：`scripts/main-launch-test.js` 25→29 项（全局默认/自定义窗口与版本覆盖）；`scripts/ui-smoke.js` 26→29 步（服务器列表异常条目原始索引编辑/删除、窗口模式输入禁用/启用、资源包不携带 Mod 加载器）；新增 `scripts/modrinth-test.js` 3 项。`package.json` 增加 `test:modrinth`，版本号所有位置升至 1.5.19，README（`source/README.md` 与仓库根 `README.md` 一致）、`运行说明.txt` 同步功能与测试说明，`StartPro-Web.html` 用 `node scripts/build-web.js` 重建。
+- 验证：
+  - 语法检查：`main.js`、`preload.js`、`core`、`renderer/js`、`scripts` 全部 `node --check` 通过；`git diff --check` 通过。
+  - 离线回归：20 组测试在源码目录与发行 asar 解包副本（`env -u NODE_PATH`）各完整通过一轮：diagnostics、updater 19、net 41、launch（通过）、config 21、crash 7、installer 13、install 7、saves 6、java 19、accounts 21、version 39、servers 25、packexport 18、content 23、repair 31、authlib 4、launch-session 24、main-launch 29、modrinth 3。
+  - 界面回归：`ui-smoke.js` 29 步在桌面源码、`StartPro-Web.html` 与发行 asar 解包副本均通过且无 JS 异常（页面状态 select、running=false、versions=5、toasts=0）。
+  - 发行包与校验：`resources/app.asar` 1,539,786 B、87 条目（31 个 core 模块 + `node_modules/adm-zip@0.5.18` 23 条目），SHA-256 `962b08c695bde03d7e5e1c58c4418b0e5c13475d72ade63d512d0f400962c6e2`；`StartPro-Web.html` 600,857 B、SHA-256 `532887e579b31e4ceb98000fb96406e748b02320917ca418103ace929268a848`；README.md 32,510 B、SHA-256 `e32053234975878c6f702e8ead7ec2a42ebdcf31487d52faf51dd6a776c1d1fa`；运行说明.txt 4,908 B、SHA-256 `15fd36c169304dc1e141e1dab0a2ec44ee202acd89398effcd7ef1f859d351c5`。`verify-release.js` 14/14 在发行目录与完整包解压副本各通过一次；完整包默认压缩级别重打，105,380,643 B（较 1.5.18 仅增 1,471 B），完整包/源码包 `unzip -t` 无错误；源码包 952,469 B、96 个文件、不含 `node_modules`，解压后版本 1.5.19，复跑 net / main-launch / repair / authlib / launch-session / launch / modrinth / servers 全部通过。
+  - 真实网络自检（发行 asar 解包副本，`env -u NODE_PATH`，全新目录）：1.21.4 `--full` 23.9 s 通过；客户端 jar 27.0 MB 且 SHA-1 与官方清单一致、依赖库 70/70、资源 4041/4041、classpath 71 项缺失 0、Java 21 选择、Fabric 0.20.1 安装、Modrinth 搜索（39 条，首条 Sodium）与启动链路全部通过。
+  - 更新链路实测：1.5.19 发行 asar 解包副本 `check` 1,622 ms 读到 1.5.19（`size=105,380,643`、`hasUpdate=false`）；1.5.18 发行 asar 解包副本 `check` 735 ms 识别 1.5.19（`hasUpdate=true`），`stageUpdate` 5,720 ms（累计 6,455 ms），暂存 `resources/app.asar`、`StartPro-Web.html`、`README.md`、`运行说明.txt` 与 1.5.19 发行目录逐字节一致。
+  - 线上核对：Release `v1.5.19` 非 draft / 非 prerelease（published_at `2026-12-21T04:19:38Z`，本地 12:19:38），tag 指向功能 commit `7b54c98ec59d12172d527bce5ea84a88e93a90d8`，三个附件均 `uploaded`，GitHub 服务端 SHA-256 digest 与本地一致（完整包 `166143...`、源码包 `b918de...`、校验文件 `272d41...`）；Pages 构建状态 `built`（commit `9d9adcd303bf97a3f75e37e0c0192c110c6703b0`）；线上 `update.json` 与 raw 清单均返回 1.5.19 / 105,380,643 / `166143...`，`SHA256SUMS.txt` 200，Release 附件范围请求返回 206；首次首页探测偶发 503，重试后恢复并与仓库逐字节一致。
+  - 发布后线上巡检：12:23:32–12:34:49 共 14 轮：首页 11/14 次 200（3 次 503）；`update.json` 11/14 次 200（3 次 503）；`SHA256SUMS.txt` 13/14 次 200（1 次 503）；raw 清单 14/14 次 200；Release 附件范围请求 14/14 次 206；12:35:33–12:35:38 带重试最终复核：首页、`update.json`、`SHA256SUMS.txt`、raw 清单与 Release 附件范围请求均首次通过（200 / 206），前四项与仓库逐字节一致，Pages 构建 `built`（commit `9d9adcd`），工作区干净且 `main` 与 `origin/main` 同步
+- 发布：是。功能 commit `7b54c98`、下载站同步 commit `9d9adcd` 已推送 `origin/main`，tag `v1.5.19` 指向 `7b54c98`；Release `v1.5.19`：https://github.com/ACMagnus/StartPro-Launcher/releases/tag/v1.5.19
+  - `StartPro-Launcher-1.5.19.zip`（105,380,643 B）SHA-256：16614356043ad1fd39e591bdb6eebddbef0faed4aec295bc23eaa5f0acf3cdbb
+  - `StartPro-Launcher-1.5.19-source.zip`（952,469 B）SHA-256：b918de48775db646c8019bd484c2049a6a14810b9b8aec7693fd8b2065f23cad
+  - `StartPro-Launcher-1.5.19-SHA256SUMS.txt`（197 B）SHA-256：272d4104c1f68346f6d98f9527d4ef2ff721885dfc05b3a3e3224539802bdde1
+- 遗留/下轮优先：
+  - ZIP64、分卷、中央目录与 EOCD 之间带额外记录的特殊 ZIP 仍保守判无效并回退底座 jar，后续遇到特殊独立修改 jar 再扩展。
+  - 历史未完成验证项保持不变：NeoForge 1.21.4（21.4.161）实机安装受 JDK 21 默认信任库 PKIX 与 `maven.neoforged.net` 503/超时阻塞，仅离线 mock；Windows 文件替换式自更新未在真实 Windows Electron 实机验证；macOS 自动安装仅路径/命令模拟与离线测试；分段 `.tmp` 跨进程恢复在源文件内容变化时仍依赖最终 SHA-256 兜底重下。
+  - GitHub Pages 偶发 503/超时（本轮发布后首次首页探测遇到 503，重试后恢复），raw 回退稳定；属托管/网络侧抖动。
+- 本轮结束：2026-12-21 12:36（自 2026-12-21 12:04:45 起实际迭代约 31–32 分钟，满足不少于 30 分钟约束）。
