@@ -192,7 +192,7 @@
   }
 
   const MOCK_LAUNCHER_LOGS = [
-    '2026-12-21T07:30:00.000Z [INFO] [app] 启动器已启动 | {"version":"1.5.27","platform":"linux","logLevel":"info"}',
+    '2026-12-21T07:30:00.000Z [INFO] [app] 启动器已启动 | {"version":"1.5.28","platform":"linux","logLevel":"info"}',
     '2026-12-21T07:30:00.120Z [INFO] [window] 创建主窗口 | {"width":1024,"height":640}',
     '2026-12-21T07:30:01.200Z [INFO] [settings] 保存设置 | {"keys":["logLevel"],"logLevel":"debug"}',
     '2026-12-21T07:30:01.250Z [INFO] [settings] 日志级别已切换 | {"level":"debug","file":"浏览器预览不写入本地日志"}',
@@ -202,7 +202,7 @@
     '2026-12-21T07:30:15.000Z [INFO] [settings] 保存设置 | {"keys":["aiApiKey"],"aiApiKey":"***"}',
   ];
   const MOCK_LAUNCHER_HISTORY = [
-    '2026-12-21T07:20:00.000Z [INFO] [app] 历史轮转日志：启动器上次运行记录 | {"version":"1.5.27","note":"rotated"}',
+    '2026-12-21T07:20:00.000Z [INFO] [app] 历史轮转日志：启动器上次运行记录 | {"version":"1.5.28","note":"rotated"}',
     '2026-12-21T07:20:02.000Z [INFO] [update] 更新检查完成 | {"hasUpdate":false}',
   ];
   const mockLogSummary = (lines) => {
@@ -264,7 +264,7 @@
     const conclusion = counts.fail ? `发现 ${counts.fail} 个必须处理的问题` : counts.warn ? `发现 ${counts.warn} 个建议优化项` : '全部通过，可以放心启动';
     const text = [
       'StartPro Launcher 诊断与日志报告',
-      '启动器版本: 1.5.27',
+      '启动器版本: 1.5.28',
       '运行平台: 浏览器预览 · 网页版',
       `生成时间: ${new Date().toLocaleString('zh-CN', { hour12: false })}`,
       `诊断时间: ${new Date(result.generatedAt || Date.now()).toLocaleString('zh-CN', { hour12: false })}`,
@@ -282,6 +282,13 @@
       ...lines,
     ].join('\n');
     return { text, result, lines: lines.length, selectedFile, query: String(o.query || '').trim() };
+  };
+  const mockDiagPreviews = new Map();
+  let mockDiagPreviewSeq = 0;
+  const resolveMockDiagReport = (opts = {}) => {
+    const id = opts && typeof opts.previewId === 'string' ? opts.previewId : '';
+    if (id && mockDiagPreviews.has(id)) return mockDiagPreviews.get(id);
+    return buildMockDiagnosticsReport(opts);
   };
 
   window.API = {
@@ -419,15 +426,18 @@
       run: async (logs) => buildMockDiagnostics(logs),
       previewReport: async (opts = {}) => {
         const r = buildMockDiagnosticsReport(opts);
-        return { ok: true, text: r.text, chars: r.text.length, bytes: r.text.length, lines: r.lines, score: r.result.score, selectedFile: r.selectedFile, scopeLabel: r.selectedFile === 'all' ? '全部日志（含轮转历史）' : `单文件 ${r.selectedFile}`, result: r.result };
+        const previewId = `mock-preview-${++mockDiagPreviewSeq}`;
+        mockDiagPreviews.set(previewId, r);
+        while (mockDiagPreviews.size > 5) mockDiagPreviews.delete(mockDiagPreviews.keys().next().value);
+        return { ok: true, previewId, text: r.text, chars: r.text.length, bytes: r.text.length, lines: r.lines, score: r.result.score, selectedFile: r.selectedFile, scopeLabel: r.selectedFile === 'all' ? '全部日志（含轮转历史）' : `单文件 ${r.selectedFile}`, result: r.result };
       },
       copyReport: async (opts = {}) => {
-        const r = buildMockDiagnosticsReport(opts);
+        const r = resolveMockDiagReport(opts);
         try { if (navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(r.text); } catch (e) {}
         return { ok: true, chars: r.text.length, bytes: r.text.length, lines: r.lines, score: r.result.score, selectedFile: r.selectedFile };
       },
       exportReport: async (opts = {}) => {
-        const r = buildMockDiagnosticsReport(opts);
+        const r = resolveMockDiagReport(opts);
         return { ok: true, path: '浏览器预览不会写入本地文件', chars: r.text.length, bytes: r.text.length, lines: r.lines, score: r.result.score, selectedFile: r.selectedFile };
       }
     },

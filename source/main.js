@@ -652,6 +652,36 @@ function registerIpc() {
     });
   };
 
+  /** 收集报告中需要匿名化的已知本地路径：游戏目录（含文件夹列表）、配置目录、配置/探测到的 Java 路径 */
+  const collectReportLocalPaths = async () => {
+    const entries = [];
+    const seen = new Set();
+    const add = (rawPath, label) => {
+      if (typeof rawPath !== 'string') return;
+      const p = rawPath.trim();
+      if (!p) return;
+      const key = `${label}\u0000${p}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      entries.push({ path: p, label });
+    };
+    add(config.get('gameDir'), '<游戏目录>');
+    const folders = config.get('gameFolders');
+    if (Array.isArray(folders)) for (const folder of folders) add(folder, '<游戏目录>');
+    add(config.root, '<配置目录>');
+    const configuredJava = config.get('javaPath');
+    add(configuredJava, '<Java路径>');
+    let versionJava = '';
+    try { versionJava = effectiveLaunch(config.get('version') || '').javaPath || ''; } catch {}
+    add(versionJava, '<Java路径>');
+    try {
+      const extraJava = [...new Set([configuredJava, versionJava].filter(Boolean))];
+      const list = await launchMod.detectJavaList(extraJava);
+      if (Array.isArray(list)) for (const j of list) add(j && j.path, '<Java路径>');
+    } catch {}
+    return entries;
+  };
+
   /** 诊断与日志合并报告：优先使用界面当前的检查结果，没有结果时重新执行全面检查 */
   const buildDiagnosticsReportPayload = async (opts = {}) => {
     const o = opts && typeof opts === 'object' ? opts : {};
@@ -679,38 +709,32 @@ function registerIpc() {
       generatedAt: new Date().toISOString(),
       logLevel: launcherLog ? launcherLog.level : normalizeLogLevel(config.get('logLevel')),
       homeDir: os.homedir ? os.homedir() : '',
-      localPaths: [
-        { path: config.get('gameDir') || '', label: '<游戏目录>' },
-        { path: config.root, label: '<配置目录>' },
-      ],
+      localPaths: await collectReportLocalPaths(),
     });
     return { text, result, level, query, logs, selectedFile, includedLines };
   };
 
+  // 预览快照：复制/导出时优先复用同一份报告文本，确保用户确认过的内容与实际复制/导出一致
+  const diagPreviewCache = new Map();
+  const DIAG_PREVIEW_TTL = 15 * 60 * 1000;
+  const DIAG_PREVIEW_MAX = 5;
+  const newPreviewId = () => `pv-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  const cachedPreviewPayload = (opts) => {
+    const id = opts && typeof opts.previewId === 'string' ? opts.previewId : '';
+    if (!id) return null;
+    const hit = diagPreviewCache.get(id);
+    if (!hit) return null;
+    diagPreviewCache.delete(id);
+    if (Date.now() - hit.at > DIAG_PREVIEW_TTL) return null;
+    hit.at = Date.now();
+    diagPreviewCache.set(id, hit);
+    return hit.payload;
+  };
+  const resolveDiagnosticsReportPayload = async (opts = {}) => cachedPreviewPayload(opts) || buildDiagnosticsReportPayload(opts);
+
   handle('diagnostics:run', async (e, logs) => runFullDiagnostics(logs));
   handle('diagnostics:copyReport', async (e, opts = {}) => {
-    const payload = await buildDiagnosticsReportPayload(opts);
-    const bytes = Buffer.byteLength(payload.text, 'utf8');
-    if (bytes > 2 * 1024 * 1024) throw new Error('诊断报告过大，请改用导出');
-    clipboard.writeText(payload.text);
-    logInfo('diagnostics', '复制诊断与日志报告', {
-      score: payload.result.score,
-      lines: payload.includedLines,
-      scope: payload.selectedFile,
-      version: payload.result.version,
-    });
-    return {
-      ok: true,
-      chars: payload.text.length,
-      bytes,
-      lines: payload.includedLines,
-      score: payload.result.score,
-      selectedFile: payload.selectedFile,
-      scopeLabel: describeLogFile(payload.selectedFile),
-    };
-  });
-  handle('diagnostics:copyReport', async (e, opts = {}) => {
-    const payload = await buildDiagnosticsReportPayload(opts);
+    const payload = await resolveDiagnosticsReportPayload(opts);
     const bytes = Buffer.byteLength(payload.text, 'utf8');
     if (bytes > 2 * 1024 * 1024) throw new Error('诊断报告过大，请改用导出');
     clipboard.writeText(payload.text);
@@ -733,6 +757,13 @@ function registerIpc() {
   handle('diagnostics:previewReport', async (e, opts = {}) => {
     const payload = await buildDiagnosticsReportPayload(opts);
     const bytes = Buffer.byteLength(payload.text, 'utf8');
+    const previewId = newPreviewId();
+    diagPreviewCache.set(previewId, { at: Date.now(), payload });
+    while (diagPreviewCache.size > DIAG_PREVIEW_MAX) {
+      const oldest = diagPreviewCache.keys().next().value;
+      if (!oldest) break;
+      diagPreviewCache.delete(oldest);
+    }
     logInfo('diagnostics', '预览诊断与日志报告', {
       score: payload.result.score,
       lines: payload.includedLines,
@@ -741,6 +772,7 @@ function registerIpc() {
     });
     return {
       ok: true,
+      previewId,
       text: payload.text,
       chars: payload.text.length,
       bytes,
@@ -752,7 +784,7 @@ function registerIpc() {
     };
   });
   handle('diagnostics:exportReport', async (e, opts = {}) => {
-    const payload = await buildDiagnosticsReportPayload(opts);
+    const payload = await resolveDiagnosticsReportPayload(opts);
     const now = new Date();
     const pad = (n) => String(n).padStart(2, '0');
     const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}`;
@@ -1026,7 +1058,7 @@ function registerIpc() {
     if (!acc || acc.type !== 'msa' || !acc.accessToken) return { ok: false };
     try {
       const res = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.27' },
+        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.28' },
         signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) return { ok: false };

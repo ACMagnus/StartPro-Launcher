@@ -110,8 +110,15 @@ function redactLocalPaths(text, entries) {
     }
   }
   let out = String(text == null ? '' : text);
+  const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   for (const v of [...mapping.keys()].sort((a, b) => b.length - a.length)) {
-    out = out.split(v).join(mapping.get(v));
+    const label = mapping.get(v);
+    // Windows 盘符/反斜杠路径不区分大小写，日志里的盘符或目录名大小写可能与配置不一致
+    if (/^[A-Za-z]:/.test(v) || v.includes('\\')) {
+      out = out.replace(new RegExp(escapeRegExp(v), 'gi'), () => label);
+    } else {
+      out = out.split(v).join(label);
+    }
   }
   return out;
 }
@@ -125,7 +132,7 @@ function redactHomePaths(text, homeDir) {
  * 生成“诊断与日志”合并报告。
  * opts: result（全面检查结果，必填）、logs（已读取的日志行）、file（范围）、level/query（日志筛选）、
  * appVersion、platform、generatedAt、logLevel、homeDir（可选，用于替换本机用户目录）、
- * localPaths（可选，额外目录及占位符，例如游戏目录/配置目录）。
+ * localPaths（可选，额外目录及占位符，例如游戏目录/配置目录/Java 路径）。
  */
 function buildDiagnosticsReport(opts = {}) {
   const result = normalizeDiagnosticsResult(opts.result);
@@ -147,7 +154,7 @@ function buildDiagnosticsReport(opts = {}) {
     `检查结论: ${conclusionOf(counts)}`,
     `日志范围: ${cleanLine(describeLogFile(opts.file), 160)}`,
     `附带日志行数: ${included}`,
-    '说明: 本报告包含全面检查结果与脱敏后的启动器日志，可直接附在 GitHub Issue 中反馈问题；令牌、API Key、密码、Cookie 与 Bearer 凭据已脱敏，本机用户目录、游戏目录与配置目录会替换为 <用户目录> / <游戏目录> / <配置目录> 等占位符，提交前请再确认不含其他个人敏感信息。',
+    '说明: 本报告包含全面检查结果与脱敏后的启动器日志，可直接附在 GitHub Issue 中反馈问题；令牌、API Key、密码、Cookie 与 Bearer 凭据已脱敏，本机用户目录、游戏目录（含自定义文件夹列表）、配置目录与 Java 路径会替换为 <用户目录> / <游戏目录> / <配置目录> / <Java路径> 等占位符，提交前请再确认不含其他个人敏感信息。',
     '',
     '',
     '---- 全面检查结果 ----',

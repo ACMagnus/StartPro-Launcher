@@ -26,6 +26,7 @@ const gameDir = path.join(tmp, 'game');
 fs.mkdirSync(gameDir, { recursive: true });
 
 const handlers = {};
+const registeredChannels = [];
 const sent = [];
 const scenario = {
   pickMode: 'instant',
@@ -40,6 +41,7 @@ const scenario = {
   refreshSignals: [],
   javaTaskMode: false,
   javaTaskCalls: 0,
+  detectedJavaPaths: [],
   windows: [],
   displays: [{ id: 1, workArea: { x: 0, y: 0, width: 1920, height: 1080 } }],
   appListeners: {},
@@ -137,6 +139,11 @@ const electronStub = {
   BrowserWindow: FakeWindow,
   ipcMain: {
     handle: (channel, fn) => {
+      // 与真实 Electron 一致：同一通道重复调用 ipcMain.handle 会直接抛错，导致启动阶段失败
+      if (Object.prototype.hasOwnProperty.call(handlers, channel)) {
+        throw new Error(`Attempted to register a second handler for '${channel}'`);
+      }
+      registeredChannels.push(channel);
       handlers[channel] = fn;
     },
     on() {},
@@ -170,7 +177,7 @@ const launchStub = {
   },
   invalidateJavaCache() {},
   probeJava: async () => null,
-  detectJavaList: async () => [],
+  detectJavaList: async () => scenario.detectedJavaPaths.map((p) => ({ path: p, major: 21 })),
   javaFits: () => false,
   offlineUuid: () => '00000000-0000-0000-0000-000000000000',
 };
@@ -301,6 +308,10 @@ async function main() {
   });
   const initGetRes = await call('settings:get');
   ok('主进程 IPC 与测试配置已就绪', initGetRes.version === '1.0');
+  ok(
+    '全部 IPC 通道唯一注册（与真实 Electron 重复注册即抛错的行为一致）',
+    registeredChannels.length > 100 && registeredChannels.length === new Set(registeredChannels).size
+  );
   ok(
     'settings:set 与 settings:get 返回一致的运行时字段（内存、下载源、配置目录）',
     initSetRes.version === '1.0'
@@ -655,7 +666,7 @@ async function main() {
     checks: [
       {
         group: 'runtime', id: 'runtime', title: '运行环境', status: 'pass',
-        detail: `StartPro 1.5.27 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
+        detail: `StartPro 1.5.28 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
       },
       {
         group: 'java', id: 'match', title: 'Java 版本匹配', status: 'warn', detail: '当前版本需要 Java 21',
@@ -670,7 +681,7 @@ async function main() {
     'diagnostics:copyReport 重算评分并把脱敏诊断与全部启动器日志写入剪贴板',
     diagCopy && diagCopy.ok === true && diagCopy.score === 92 && diagCopy.lines >= 3 && diagCopy.selectedFile === 'all'
       && diagCopy.scopeLabel === '全部日志（含轮转历史）' && diagCopy.bytes === Buffer.byteLength(diagClip, 'utf8')
-      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.27')
+      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.28')
       && diagClip.includes('综合评分: 92 / 100（通过 1 · 警告 1 · 失败 0 · 提示 0）')
       && diagClip.includes('检查结论: 发现 1 个建议优化项')
       && diagClip.includes('日志范围: 全部日志（含轮转历史）') && diagClip.includes('附带日志行数: ')
@@ -700,6 +711,25 @@ async function main() {
       && diagPreview.result && diagPreview.result.score === 92 && diagPreview.result.checks.length === 2
       && scenario.clipboardText === 'UNCHANGED_BY_PREVIEW'
       && fs.readFileSync(logFile, 'utf8').includes('[diagnostics] 预览诊断与日志报告')
+  );
+  scenario.clipboardText = '';
+  const snapshotCopy = await call('diagnostics:copyReport', {
+    result: { checks: [] }, previewId: diagPreview.previewId, file: 'all', level: 'all', query: '',
+  });
+  const snapshotClip = scenario.clipboardText || '';
+  scenario.saveDialogPath = path.join(tmp, 'diag-preview-snapshot-export.txt');
+  const snapshotExport = await call('diagnostics:exportReport', {
+    result: { checks: [] }, previewId: diagPreview.previewId, file: 'all', level: 'all', query: '',
+  });
+  const snapshotExportText = fs.existsSync(scenario.saveDialogPath) ? fs.readFileSync(scenario.saveDialogPath, 'utf8') : '';
+  delete scenario.saveDialogPath;
+  fs.unlinkSync(path.join(tmp, 'diag-preview-snapshot-export.txt'));
+  ok(
+    '预览后的复制与导出原样复用预览快照，不受预览后新增日志或传入结果变化影响',
+    !!diagPreview.previewId && snapshotCopy && snapshotCopy.ok === true
+      && snapshotClip === diagPreview.text && snapshotCopy.chars === diagPreview.chars && snapshotCopy.lines === diagPreview.lines
+      && snapshotExport && snapshotExport.ok === true && snapshotExportText === diagPreview.text
+      && !snapshotClip.includes('预览诊断与日志报告 |') && snapshotClip.includes('综合评分: 92 / 100')
   );
   scenario.saveDialogPath = path.join(tmp, 'diag-report-export.txt');
   const diagExport = await call('diagnostics:exportReport', {
@@ -762,6 +792,51 @@ async function main() {
   } finally {
     global.fetch = origFetch;
   }
+
+  // 9d. 报告脱敏覆盖自定义游戏文件夹列表、配置的 Java 路径与自动探测到的 Java 路径
+  const settingsBeforeRedaction = await call('settings:get');
+  const versionSettingsBefore = await call('versions:settings:get', '1.0');
+  const extraGameFolder = path.join(tmp, 'extra-game-folder');
+  const configuredJavaPath = path.join(tmp, 'custom-java', 'bin', 'java.exe');
+  const versionJavaPath = path.join(tmp, 'version-java', 'jre', 'bin', 'java.exe');
+  const detectedJavaPath = path.join(tmp, 'detected-java', 'jdk-21', 'bin', 'java.exe');
+  scenario.detectedJavaPaths = [detectedJavaPath];
+  await call('versions:settings:set', '1.0', { javaPath: versionJavaPath });
+  await call('settings:set', { javaPath: configuredJavaPath, gameFolders: [gameDir, extraGameFolder] });
+  const pathRedactionResult = {
+    generatedAt: '2026-12-21T08:00:00.000Z',
+    version: '1.21.4',
+    checks: [
+      {
+        group: 'files', id: 'gameDir', title: '游戏目录', status: 'pass',
+        detail: `主目录 ${gameDir} · 附加目录 ${extraGameFolder}/saves`,
+      },
+      {
+        group: 'java', id: 'match', title: 'Java 版本匹配', status: 'pass',
+        detail: `配置 ${configuredJavaPath} · 版本 ${versionJavaPath} · 探测 ${detectedJavaPath}（Java 21）`,
+      },
+    ],
+  };
+  const pathRedactionPreview = await call('diagnostics:previewReport', {
+    result: pathRedactionResult, file: 'all', level: 'all', query: '',
+  });
+  const pathRedactionText = (pathRedactionPreview && pathRedactionPreview.text) || '';
+  ok(
+    '报告脱敏覆盖全部自定义游戏文件夹、配置/版本/自动探测的 Java 路径',
+    pathRedactionPreview && pathRedactionPreview.ok === true
+      && pathRedactionText.includes('主目录 <游戏目录>') && pathRedactionText.includes('附加目录 <游戏目录>/saves')
+      && pathRedactionText.includes('配置 <Java路径> · 版本 <Java路径> · 探测 <Java路径>')
+      && !pathRedactionText.includes('extra-game-folder') && !pathRedactionText.includes('custom-java')
+      && !pathRedactionText.includes('version-java') && !pathRedactionText.includes('detected-java') && !pathRedactionText.includes('jdk-21')
+  );
+  scenario.detectedJavaPaths = [];
+  await call('versions:settings:set', '1.0', { javaPath: versionSettingsBefore.javaPath || '' });
+  await call('settings:set', {
+    javaPath: settingsBeforeRedaction.javaPath || '',
+    gameFolders: Array.isArray(settingsBeforeRedaction.gameFolders) && settingsBeforeRedaction.gameFolders.length
+      ? settingsBeforeRedaction.gameFolders
+      : [gameDir],
+  });
 
   // 10. 主窗口位置与尺寸持久化：主屏居中、防抖保存、最小尺寸、最大化忽略、关闭冲刷、恢复与离屏回退
   const mainWin = scenario.windows[0];

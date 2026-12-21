@@ -173,6 +173,7 @@
       logs: Array.isArray(baseOpts.logs) ? baseOpts.logs : (PCL.state.logs || []),
     };
     if (payload && payload.result) base.result = payload.result;
+    if (payload && payload.previewId) base.previewId = payload.previewId;
     const chars = Number.isFinite(Number(payload && payload.chars))
       ? Number(payload.chars)
       : String((payload && payload.text) || '').length;
@@ -188,7 +189,7 @@
           <span><b>${chars}</b> 字符</span>
           <span class="dg-preview-scope">${esc((payload && payload.scopeLabel) || '')}</span>
         </div>
-        <div class="dg-preview-note">下面就是即将复制/导出的完整报告（检查结果 + 脱敏日志）。请先确认没有不希望公开的信息，再复制或导出。</div>
+        <div class="dg-preview-note">下面就是即将复制/导出的完整报告（检查结果 + 脱敏日志），复制和导出会原样沿用本次预览快照。请先确认没有不希望公开的信息，再复制或导出。</div>
         <pre class="dg-preview-text" id="dgPreviewText" tabindex="0">${esc((payload && payload.text) || '')}</pre>
         <div class="dg-preview-status" id="dgPvStatus">预览为只读文本，关闭本窗口不会发送任何内容。</div>
       </div>`,
