@@ -166,6 +166,19 @@
     return { el: wrap, close };
   };
 
+  // 去除 Electron IPC 包装前缀，供弹窗确认/输入回调等异步操作统一展示失败原因
+  PCL.errorText = (e) => {
+    const raw = e && typeof e === 'object' && 'message' in e ? e.message : e;
+    const text = String(raw == null ? '' : raw)
+      .replace(/^Error invoking remote method '[^']+':\s*/i, '')
+      .replace(/^Error:\s*/i, '')
+      .trim();
+    return text || '未知错误';
+  };
+  PCL.reportActionError = (title, e) => {
+    PCL.toast(`${title ? title + '失败' : '操作失败'}：${PCL.errorText(e)}`, 'error', 5000);
+  };
+
   PCL.confirm = (title, text, onOk, okText = '确定') =>
     PCL.modal({
       title,
@@ -175,7 +188,12 @@
       onMount: (wrap, close) => {
         wrap.querySelector('[data-ok]').addEventListener('click', async () => {
           close();
-          await onOk();
+          try {
+            await onOk();
+          } catch (e) {
+            // 弹窗关闭后回调仍可能异步失败（例如删除版本内容时磁盘被占用）：必须给出提示，不能留成未处理异常
+            PCL.reportActionError(title, e);
+          }
         });
       },
     });
@@ -193,7 +211,11 @@
         const submit = async () => {
           const v = input.value.trim();
           close();
-          await onOk(v);
+          try {
+            await onOk(v);
+          } catch (e) {
+            PCL.reportActionError(title, e);
+          }
         };
         wrap.querySelector('[data-ok]').addEventListener('click', submit);
         input.addEventListener('keydown', (e) => e.key === 'Enter' && submit());

@@ -848,7 +848,17 @@
       }
 
       const save = async (patch, rerender = false) => {
-        const v = await API.versions.setSettings(id, patch);
+        let v;
+        try {
+          v = await API.versions.setSettings(id, patch);
+        } catch (e) {
+          // 保存失败时不能保留界面里看似已修改的控件值：提示原因并按上次成功保存的设置重绘回滚
+          PCL.reportActionError('保存版本设置', e);
+          if (state.page === 'version' && (state.params.id || state.settings.version) === id) {
+            await PCL.render();
+          }
+          return false;
+        }
         state.pageData.vSettings = { id, ...v };
         // 版本隔离开关会改变 mods / 资源包 / 光影包 / servers.dat 的实际目录：
         // 立即丢弃当前版本的详情与内容缓存并刷新版本列表，避免继续展示/操作旧目录里的文件
@@ -861,6 +871,7 @@
         }
         if (rerender) PCL.render();
         else PCL.toast('已保存', 'success', 1200);
+        return true;
       };
 
       PCL.$('#vdIso', root)?.addEventListener('change', (e) => save({ isolation: e.target.value }));

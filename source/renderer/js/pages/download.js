@@ -859,8 +859,8 @@
           busy = true;
           installBtn.disabled = true;
           installBtn.textContent = '安装中…';
+          let r;
           try {
-            let r;
             if (loader === 'fabric') {
               if (!loaderVersion) throw new Error('请先选择 Fabric 版本');
               r = await API.install.fabric({
@@ -886,16 +886,21 @@
               r = await API.install.version(gv, name);
             }
             if (r && r.ok === false) throw new Error(r.error || '安装失败');
-            await afterInstall(state, r);
-            close();
           } catch (e) {
+            // 只有安装本身失败才恢复按钮并把错误留在弹窗里；安装后的保存当前版本/刷新列表失败另行提示
             busy = false;
-            installBtn.disabled = false;
-            installBtn.textContent = '开始安装';
+            if (installBtn.isConnected) {
+              installBtn.disabled = false;
+              installBtn.textContent = '开始安装';
+            }
             const text = lwErr(e);
-            setMsg(text, 'err');
+            if (wrap.isConnected) setMsg(text, 'err');
             PCL.toast(text, 'error', 5000);
+            return;
           }
+          // 安装已经成功：先关闭向导，再保存当前版本与刷新列表；这两个收尾步骤失败不能倒灌成安装失败
+          if (wrap.isConnected) close();
+          await afterInstall(state, r);
           PCL.render();
         });
       },
@@ -909,11 +914,20 @@
       return;
     }
     const id = r.id || (state.pageData.loader === '' ? state.pageData.gameVersion : '');
-    if (id) {
+    if (!id) return;
+    let switched = true;
+    try {
       await PCL.saveSettings({ version: id });
-      state.versions = await API.versions.list();
-      PCL.toast(`已安装 ${id}`, 'success', 3000);
+    } catch (e) {
+      switched = false;
+      PCL.toast(`已安装 ${id}，但设为当前版本失败：${lwErr(e)}`, 'error', 6000);
     }
+    try {
+      state.versions = await API.versions.list();
+    } catch (e) {
+      PCL.toast('刷新版本列表失败：' + lwErr(e), 'error', 5000);
+    }
+    PCL.toast(switched ? `已安装 ${id}` : `已安装 ${id}（当前版本未切换）`, switched ? 'success' : 'info', 3200);
   }
 
 
