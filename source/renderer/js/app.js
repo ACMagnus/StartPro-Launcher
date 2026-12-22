@@ -642,7 +642,7 @@
   };
 
   /* ------------------------------ 设置读写 ------------------------------ */
-  const PERSONAL_SETTING_KEYS = ['themeColor', 'colorBackground', 'backgroundImage', 'backgroundMusic', 'titleBar', 'showPclIcon', 'skinFile', 'skinModel'];
+  const PERSONAL_SETTING_KEYS = ['themeColor', 'colorBackground', 'backgroundImage', 'backgroundMusic', 'playMusic', 'titleBar', 'showPclIcon', 'skinFile', 'skinModel'];
 
   // 切换文件夹或版本后，清理「更多」页缓存的存档/截图/服务器列表，避免展示旧目录数据
   PCL.syncGameDataCaches = (prev = {}, next = {}) => {
@@ -939,7 +939,7 @@
     // 首页显示后再利用空闲时间预取其余页面脚本，既不影响首屏，首次切换页面也无需等待
     preloadPagesIdle();
 
-    // 自动更新：不占启动关键路径。弹窗/游戏中自动延后，避免因为用户当时不在首页而永久跳过。
+    // 自动更新：不占启动关键路径。弹窗/游戏中自动延后，检查期间进入这些状态也会稍后重试。
     PCL.updateAuto = { checked: false, running: false, timer: null };
     const autoUpdateTick = async () => {
       if (!PCL.state.settings || PCL.state.settings.autoCheckUpdates === false) return;
@@ -959,8 +959,14 @@
       }
       PCL.updateAuto.running = true;
       try {
-        await more.checkUpdate(true);
-        PCL.updateAuto.checked = true;
+        const r = await more.checkUpdate(true);
+        if (r && r.deferred) {
+          // 检查期间游戏启动或弹窗打开：保持未检查状态，稍后重试而不是永久跳过
+          PCL.updateAuto.checked = false;
+          PCL.updateAuto.timer = setTimeout(autoUpdateTick, 5000);
+        } else {
+          PCL.updateAuto.checked = true;
+        }
       } catch {
         PCL.updateAuto.checked = true;
       } finally {

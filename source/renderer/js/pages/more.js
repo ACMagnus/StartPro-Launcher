@@ -1038,9 +1038,9 @@
       if (!auto) PCL.toast(`已是最新版本 ${r.current}`, 'success', 2400);
       return r;
     }
-    if (auto && PCL.state.page !== 'home') {
-      PCL.toast(`发现新版本 ${r.version}：可在「更多 → 关于」查看`, 'info', 6500);
-      return r;
+    if (auto && (PCL.state.running || document.querySelector('#modals .overlay'))) {
+      // 自动检查耗时期间用户开始游戏或打开了其他弹窗：交给定时器稍后重试，不把提示吞掉
+      return { ...r, deferred: true };
     }
     PCL.modal({
       title: `发现新版本 ${r.version}`,

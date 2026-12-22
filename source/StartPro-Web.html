@@ -3323,7 +3323,7 @@ body:has(.launch-power) .web-note{display:none}
       <div class="brand">
         <span class="brand-mark">SPL</span>
         <span class="brand-logo">StartPro</span>
-        <span class="brand-ver" id="brandVer">1.5.49</span><span class="web-tag">WEB</span>
+        <span class="brand-ver" id="brandVer">1.5.50</span><span class="web-tag">WEB</span>
       </div>
       <div class="vdtb" id="vdBar" hidden>
         <button class="vd-back" id="vdBack" title="返回">
@@ -3659,7 +3659,7 @@ window.Icons = (() => {
   ]);
 
   const MOCK_LAUNCHER_LOGS = [
-    '2026-12-21T07:30:00.000Z [INFO] [app] 启动器已启动 | {"version":"1.5.49","platform":"linux","logLevel":"info"}',
+    '2026-12-21T07:30:00.000Z [INFO] [app] 启动器已启动 | {"version":"1.5.50","platform":"linux","logLevel":"info"}',
     '2026-12-21T07:30:00.120Z [INFO] [window] 创建主窗口 | {"width":1024,"height":640}',
     '2026-12-21T07:30:01.200Z [INFO] [settings] 保存设置 | {"keys":["logLevel"],"logLevel":"debug"}',
     '2026-12-21T07:30:01.250Z [INFO] [settings] 日志级别已切换 | {"level":"debug","file":"浏览器预览不写入本地日志"}',
@@ -3669,7 +3669,7 @@ window.Icons = (() => {
     '2026-12-21T07:30:15.000Z [INFO] [settings] 保存设置 | {"keys":["aiApiKey"],"aiApiKey":"***"}',
   ];
   const MOCK_LAUNCHER_HISTORY = [
-    '2026-12-21T07:20:00.000Z [INFO] [app] 历史轮转日志：启动器上次运行记录 | {"version":"1.5.49","note":"rotated"}',
+    '2026-12-21T07:20:00.000Z [INFO] [app] 历史轮转日志：启动器上次运行记录 | {"version":"1.5.50","note":"rotated"}',
     '2026-12-21T07:20:02.000Z [INFO] [update] 更新检查完成 | {"hasUpdate":false}',
   ];
   const mockLogSummary = (lines) => {
@@ -3731,7 +3731,7 @@ window.Icons = (() => {
     const conclusion = counts.fail ? `发现 ${counts.fail} 个必须处理的问题` : counts.warn ? `发现 ${counts.warn} 个建议优化项` : '全部通过，可以放心启动';
     const text = [
       'StartPro Launcher 诊断与日志报告',
-      '启动器版本: 1.5.49',
+      '启动器版本: 1.5.50',
       '运行平台: 浏览器预览 · 网页版',
       `生成时间: ${new Date().toLocaleString('zh-CN', { hour12: false })}`,
       `诊断时间: ${new Date(result.generatedAt || Date.now()).toLocaleString('zh-CN', { hour12: false })}`,
@@ -5062,7 +5062,7 @@ window.Icons = (() => {
   };
 
   /* ------------------------------ 设置读写 ------------------------------ */
-  const PERSONAL_SETTING_KEYS = ['themeColor', 'colorBackground', 'backgroundImage', 'backgroundMusic', 'titleBar', 'showPclIcon', 'skinFile', 'skinModel'];
+  const PERSONAL_SETTING_KEYS = ['themeColor', 'colorBackground', 'backgroundImage', 'backgroundMusic', 'playMusic', 'titleBar', 'showPclIcon', 'skinFile', 'skinModel'];
 
   // 切换文件夹或版本后，清理「更多」页缓存的存档/截图/服务器列表，避免展示旧目录数据
   PCL.syncGameDataCaches = (prev = {}, next = {}) => {
@@ -5359,7 +5359,7 @@ window.Icons = (() => {
     // 首页显示后再利用空闲时间预取其余页面脚本，既不影响首屏，首次切换页面也无需等待
     preloadPagesIdle();
 
-    // 自动更新：不占启动关键路径。弹窗/游戏中自动延后，避免因为用户当时不在首页而永久跳过。
+    // 自动更新：不占启动关键路径。弹窗/游戏中自动延后，检查期间进入这些状态也会稍后重试。
     PCL.updateAuto = { checked: false, running: false, timer: null };
     const autoUpdateTick = async () => {
       if (!PCL.state.settings || PCL.state.settings.autoCheckUpdates === false) return;
@@ -5379,8 +5379,14 @@ window.Icons = (() => {
       }
       PCL.updateAuto.running = true;
       try {
-        await more.checkUpdate(true);
-        PCL.updateAuto.checked = true;
+        const r = await more.checkUpdate(true);
+        if (r && r.deferred) {
+          // 检查期间游戏启动或弹窗打开：保持未检查状态，稍后重试而不是永久跳过
+          PCL.updateAuto.checked = false;
+          PCL.updateAuto.timer = setTimeout(autoUpdateTick, 5000);
+        } else {
+          PCL.updateAuto.checked = true;
+        }
       } catch {
         PCL.updateAuto.checked = true;
       } finally {
@@ -11170,9 +11176,9 @@ window.Icons = (() => {
       if (!auto) PCL.toast(`已是最新版本 ${r.current}`, 'success', 2400);
       return r;
     }
-    if (auto && PCL.state.page !== 'home') {
-      PCL.toast(`发现新版本 ${r.version}：可在「更多 → 关于」查看`, 'info', 6500);
-      return r;
+    if (auto && (PCL.state.running || document.querySelector('#modals .overlay'))) {
+      // 自动检查耗时期间用户开始游戏或打开了其他弹窗：交给定时器稍后重试，不把提示吞掉
+      return { ...r, deferred: true };
     }
     PCL.modal({
       title: `发现新版本 ${r.version}`,
