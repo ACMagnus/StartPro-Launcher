@@ -680,7 +680,9 @@
   };
 
   PCL.saveSettings = async (patch, silent = true) => {
-    const prev = PCL.state.settings || {};
+    // 快照旧设置：调用方可能在等待 IPC 返回期间直接修改 PCL.state.settings，
+    // 不能让旧对象被原地改写而漏掉目录/版本/隔离变化检测。
+    const prev = { ...(PCL.state.settings || {}) };
     PCL.state.settings = await API.settings.set(patch);
     const isolationChanged = !!(patch && Object.prototype.hasOwnProperty.call(patch, 'versionIsolation'))
       && (!!prev.versionIsolation !== !!PCL.state.settings.versionIsolation);

@@ -210,6 +210,15 @@
   }
 
   function mountGame(root, state) {
+    const applyPickedSkin = async (r) => {
+      // 主进程 pickSkin 会同时把 skinModel 设为 custom；这里同步本地状态并重新加载皮肤预览，
+      // 避免选完皮肤后界面仍高亮旧模型、主页头像也不更新，直到重启才生效。
+      if (r && r.path) PCL.state.settings.skinFile = r.path;
+      PCL.state.settings.skinModel = 'custom';
+      await PCL.applyPersonal();
+      PCL.toast('已选择自定义皮肤', 'success');
+      PCL.render();
+    };
     PCL.$$('[data-skin]', root).forEach((el) =>
       el.addEventListener('click', async () => {
         if (el.dataset.skin === 'custom' && !state.settings.skinFile) {
@@ -218,8 +227,7 @@
             if (!r.cancelled) PCL.toast(r.error || '选择皮肤失败', 'error');
             return;
           }
-          PCL.toast('已选择自定义皮肤', 'success');
-          PCL.render();
+          await applyPickedSkin(r);
           return;
         }
         await PCL.saveSettings({ skinModel: el.dataset.skin });
@@ -232,8 +240,7 @@
         if (!r.cancelled) PCL.toast(r.error || '选择皮肤失败', 'error');
         return;
       }
-      PCL.toast('已选择自定义皮肤', 'success');
-      PCL.render();
+      await applyPickedSkin(r);
     });
     PCL.$('#setSkinClear', root)?.addEventListener('click', async () => {
       await PCL.saveSettings({ skinFile: '', skinModel: 'steve' });
@@ -243,9 +250,10 @@
 
     PCL.$('#setGameTitle', root)?.addEventListener('change', (e) => PCL.saveSettings({ gameTitle: e.target.value.trim() }));
     PCL.$('#setCustomInfo', root)?.addEventListener('change', (e) => PCL.saveSettings({ customInfo: e.target.value.trim() }));
-    PCL.$('#setIsolation', root)?.addEventListener('change', (e) => {
-      PCL.saveSettings({ versionIsolation: e.target.value === '1' });
-      state.settings.versionIsolation = e.target.value === '1';
+    PCL.$('#setIsolation', root)?.addEventListener('change', async (e) => {
+      const enabled = e.target.value === '1';
+      await PCL.saveSettings({ versionIsolation: enabled });
+      PCL.$$('[data-switch="versionIsolation"]', root).forEach((x) => x.classList.toggle('on', enabled));
     });
     PCL.$('#setVisibility', root)?.addEventListener('change', (e) => PCL.saveSettings({ launcherVisibility: e.target.value }));
     PCL.$('#setPriority', root)?.addEventListener('change', (e) => PCL.saveSettings({ processPriority: e.target.value }));
