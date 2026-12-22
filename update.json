@@ -1,8 +1,8 @@
 {
-  "version": "1.5.38",
-  "notes": "下载兼容性更准确：CurseForge 文件名含 Server 的 Mod 可正常安装；CurseForge 整合包与 Modrinth 必需前置依赖会按当前游戏版本/加载器筛选，不再静默下载不匹配文件，并支持 manifest.overrides 自定义覆盖目录。CurseForge 16 项、Modrinth 6 项、界面冒烟 56 步，27 组离线回归、七环境界面冒烟、源码与发行 asar 真实自检及发行完整性校验 14/14 通过。",
-  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.38/StartPro-Launcher-1.5.38.zip",
-  "sha256": "2d4b43bc493f81b201e4a8e72300e6c9feee8add1ae7e62739dc9657b4591c3f",
-  "size": 105462580,
+  "version": "1.5.39",
+  "notes": "模组安装更可靠：Modrinth 与 CurseForge 单个 Mod 安装改为事务式暂存，主文件与各级必需前置全部下载并校验成功后才统一落位；前置缺失、下载失败或嵌套失败时回滚清理，不留缺前置的主 Mod 或破坏已有同名文件。Modrinth 9 项、CurseForge 20 项、界面冒烟 56 步，27 组离线回归多环境、源码与 asar 自检及发行完整性校验 14/14 通过。",
+  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.39/StartPro-Launcher-1.5.39.zip",
+  "sha256": "4d546a15686897d3f0a816c457f0b02eb14b7dbd66373536daeca60c0b6d8e11",
+  "size": 105464282,
   "publishedAt": "2026-12-22"
 }
