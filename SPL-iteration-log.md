@@ -1816,3 +1816,40 @@
   - `crashDirs` 目前按路径字符串白名单（Windows 下忽略大小写），尚未解析符号链接真实路径；`setWindowOpenHandler` 对新窗口链接失败只写主进程 warn 日志而无界面 toast。
   - 历史遗留同前：ZIP64/分卷/特殊 ZIP、分段 `.tmp` 跨进程恢复、NeoForge/Forge 实机安装、Quilt 镜像回退（BMCLAPI 404）；下载站移动端 390px 布局不在迭代优化范围；外部网络 503/超时仍偶发。
 - 本轮结束：2026-12-23 05:53（自 2026-12-23 05:10:51 起实际迭代约 42 分钟）。
+
+### 1.5.60：崩溃目录打开版本适配与符号链接边界校验
+
+- 起始检查：2026-12-23 06:11:45 开始；工作区干净，`HEAD=origin/main=4b68d636d739437792314989bf4fb73ca9773aa7`（`Log 1.5.59 iteration`），远端无新提交；源码 `package.json` 为 1.5.59；两份迭代日志逐字节一致，末尾为完整 1.5.59 记录，无错峰改动。
+- 确认的问题与旧代码复现：
+  1. **配置未选版本时，崩溃分析能读到隔离日志，但「打开崩溃目录」被误判越界**：`renderer/js/pages/more.js` 的 `analyzeCrash()` 用 `PCL.currentVersion()`（`PCL.state.settings.version` 无效或为空时回退 `versions[0]`）作为 `crash:analyze` 的版本并读取隔离目录；`main.js` 的 `crash:openDir` 却固定用 `config.get('version') || ''` 生成白名单。当全局 `version` 为空时白名单只有全局 `crash-reports`/`logs`，点击弹窗里的「打开崩溃目录」会提示「崩溃目录不在当前游戏目录内」。`preload.js` / 渲染层也未把分析版本传给打开接口。
+  2. **崩溃目录白名单只做路径字符串比较，未解析符号链接真实路径**：`crash:openDir` 按 `path.resolve` 后的大小写不敏感字符串匹配，`/game/crash-reports` 若是指向游戏目录外的符号链接/junction，在字符串层仍命中允许目录并会交给 `shell.openPath`。上一轮已将该项列为下轮优先。
+  - 旧代码复现：把新增测试复制到 1.5.59 基线副本 `/tmp/spl1560-repro-old` 运行。`scripts/main-launch-test.js` RC=1，在「配置未选版本时，崩溃分析可凭本次分析版本打开其隔离崩溃目录」处报 `FAIL Error: 崩溃目录不在当前游戏目录内`（`/tmp/spl1560-old-main.log`）；`scripts/ui-smoke.js` RC=1，前 103 步表面跑完但收尾捕获 `EVAL: Error: 打开崩溃目录未沿用本次分析的版本: {"openArgs":["/tmp/.minecraft/crash-reports"],"expectedVer":"1.21.4-Fabric 0.16.10"}`（`/tmp/spl1560-old-ui.log`）。
+- 本轮改动：
+  - `main.js` 的 `crash:openDir` 改为接收第二个参数 `versionId`：显式传字符串时按该版本 + `effectiveLaunch(id).isolation` 生成白名单，未传（旧调用）时回退 `config.get('version') || ''`；非字符串版本标识直接报「版本标识无效」；通过 `crash.resolveCrashOpenDir` 校验后再走 `openDirectoryChecked`，成功返回 `{ok:true, dir: target}`。
+  - `core/crash.js` 新增并导出 `resolveCrashOpenDir({gameDir, versionId, isolation, dir})`：先做 `crashDirs` 白名单路径匹配（Windows 忽略大小写），目标存在且是文件夹时用 `fs.promises.realpath` 解析真实路径，要求真实目标仍在游戏目录真实路径之内（`isInsideOrSame` 按平台大小写比较），符号链接/junction 指向游戏目录外返回 `{ok:false, error:'崩溃目录不在当前游戏目录内'}`；指向游戏目录内仍放行；目标缺失/不是文件夹保留 `ok:true`，由主进程继续给出「崩溃目录不存在或已被移动」「崩溃目录不是文件夹」。
+  - `preload.js` 的 `crash.openDir(dir, versionId)` 透传分析版本；`renderer/js/pages/more.js` 的 `analyzeCrash()` 捕获本次 `versionId` 并在打开目录按钮调用 `API.crash.openDir(r.dir, versionId)`，避免弹窗打开期间切换配置版本后打开错目录。
+  - 测试：`scripts/main-launch-test.js` 128→131 项，新增「配置未选版本时崩溃分析凭本次分析版本打开其隔离崩溃目录」「未传分析版本时仍按配置白名单拒绝隔离目录」「符号链接指向游戏目录外拒绝、指向游戏目录内仍可打开」（测试内建真实目录符号链接，并在结束后恢复 settings）；`scripts/ui-smoke.js` 仍为 103 步，增强「百宝箱·崩溃目录打开失败提示具体操作」：断言 `crash.analyze` 收到 `PCL.currentVersion().id`、`crash.openDir` 收到目录与同一版本号两参数，保留具体 toast 与无未处理异常断言。
+  - 版本与文档：`package.json`、`package-lock.json`、`main.js` UA、`core/{accounts,curseforge,diagnostics,modrinth,net}.js`、`renderer/index.html`、`renderer/js/api.js`、`scripts/{diagnostics-report-test,logger-test,log-viewer-test,main-launch-test,ui-smoke}.js`、`运行说明.txt` 全部从 1.5.59 升至 1.5.60；两份 README 当前版本、崩溃分析表项、新增 `## v1.5.60 修复`、main-launch-test 131 项与 `verify-release` 示例路径更新并逐字节一致；重建 `StartPro-Web.html` 700,361 B，含 4 处 `1.5.60`、0 处 `1.5.59`。
+- 验证结果（全部在发布前完成）：
+  - 语法：84 个 JS 文件 `node --check` 全部通过（`JS_CHECKED=84 FAIL=0`）；`git diff --check` 通过。
+  - 离线回归：28 组测试在源码（`/tmp/spl1560-tests/`）、发行 asar 解包 `/tmp/spl1560-asar-env`（`env -u NODE_PATH`，`/tmp/spl1560-tests-asar-env/`）、源码包解压 `/tmp/spl1560-src-unzip`（`/tmp/spl1560-tests-src-unzip/`）三环境均 `TOTAL=28 FAIL=0`；`main-launch-test.log` 三环境均为 131/131，`crash-test.log` 三环境均为 9/9，其余 26 组计数与 1.5.59 相同。
+  - 界面冒烟：103 步在 6 个环境全部通过，每份日志 103 个 ` … ok`、尾行「界面冒烟测试通过：无 JS 异常」、RC=0：源码 `renderer/index.html`（`/tmp/spl1560-ui-src.log`）、源码 `StartPro-Web.html`（`/tmp/spl1560-ui-src-web.log`）、asar 解包 `renderer/index.html`（`/tmp/spl1560-ui-asar-index.log`）、发行目录 `StartPro-Web.html`（`/tmp/spl1560-ui-release-web.log`）、源码包解压 `StartPro-Web.html`（`/tmp/spl1560-ui-src-unzip-web.log`）、完整包解压 `StartPro-Web.html`（`/tmp/spl1560-ui-full-web.log`）；网页单页运行器 `/tmp/spl1560-ui-web.js`。
+  - 真实网络自检：`PCL2_TEST_DIR=/tmp/spl1560-selftest NODE_PATH=/home/user/Doubao/chats/38455284722211330/PCL2-Remake/node_modules node scripts/selftest.js 1.21.4 --full` 通过，用时 24.3 s，日志 `/tmp/spl1560-selftest.log`：1.21.4 客户端 27.0 MB SHA-1 与官方一致、classpath 71 项缺失 0 / Java 21、命令行 `-Dminecraft.launcher.version=1.5.60`、Fabric 0.20.1 classpath 79 项、Modrinth 39 条首条 Sodium、启动链路 OK、退出码 0。
+  - 发行完整性：release `resources/app.asar` 单独 `verify-release` 12/12（`/tmp/spl1560-verify-asar.log`，1,758,720 B、92 条目、SHA-256 `8c3c7060616dd7c12d8d254810e4136cc5bb2694a1d752cb903d3dcd4c4d7df5`）；发行目录 14/14（`/tmp/spl1560-verify-release.log`）；完整包解压 `/tmp/spl1560-full-unzip/StartPro-Launcher-1.5.60` 14/14（`/tmp/spl1560-verify-full.log`）。`StartPro-Web.html` 700,361 B、SHA-256 `012d99820a84f99aea1654f02864a7a4f73c328ba49eefaf24b61e1fac8338d7`（源码/发行目录/完整包一致）。
+- 发布：是，已发布 v1.5.60（https://github.com/ACMagnus/StartPro-Launcher/releases/tag/v1.5.60 ）。
+  - 功能提交 `e8f1ab5f83a03806314a64aaf1341922e354f395`（`Release 1.5.60: bind crash directory open to analyzed version and resolve symlinks`，22 files changed, 194 insertions(+), 69 deletions(-)），附注标签 `v1.5.60`（tag 对象 `78cb4aff916d6ebf27e2538d112623e379930880`，指向 `e8f1ab5…`）；`git push origin main` 与 `git push origin v1.5.60` 成功。
+  - `gh release create v1.5.60` 成功：Release 非 draft/非 prerelease，`publishedAt=2026-12-22T22:42:02Z`（北京时间 2026-12-23 06:42:02），三附件 state 均 `uploaded`，`gh release list -L 3` 显示 1.5.60 为 Latest。首次尝试带 `--latest` 报 `unknown flag: --latest`，改为默认发布成功。
+  - `StartPro-Launcher-1.5.60.zip`（105,504,683 B、29 条目）SHA-256：`800582b9d1f3c50bccd1ab1b8f3b358b4d2ecf99a2224c3b7e68ba479b5ccd9b`。
+  - `StartPro-Launcher-1.5.60-source.zip`（1,172,534 B、109 文件、无 `node_modules`）SHA-256：`4013a20c43f3b780f7450778421e3ada0ca0b9e1bef8586c381976591b33ee81`。
+  - `StartPro-Launcher-1.5.60-SHA256SUMS.txt`（197 B）SHA-256：`18ce0802cbcb9c9536919a0b6f9af23b9175921761adb336d43ea7356d2e65b9`。
+  - 下载站同步提交 `262e53a53909c20e09b77265378176b92d106fb8`（`Sync download site to 1.5.60`，已推送）：`index.html` 383,941 B、导航/首屏/流程说明/下载卡及下载链接切到 1.5.60，文案改为「崩溃目录版本适配与符号链接加固」，两包 SHA-256 更新为实际值，新增 1.5.60 当前日志卡并把 1.5.59 改为「版本回顾」（同时移除旧卡 `current` 类）；`update.json` 937 B、version 1.5.60、notes 概括本轮修复与回归、url 指向 v1.5.60 完整包、sha256/size 为实际值、publishedAt `2026-12-23`；`SHA256SUMS.txt` 与根目录 1.5.60 校验文件逐字节一致。
+- 发布后复核：
+  - Release 附件回下载：`gh release download v1.5.60 -D /tmp/spl1560-release-download` 回下载完整包、源码包与校验文件，三份均与本地 `cmp` 逐字节一致，`sha256sum -c` 两包均 OK；完整包直链 `curl -sIL` 经 302 返回 HTTP 200、`content-type: application/octet-stream`、`content-length: 105504683`。
+  - 线上核对：带 cache-busting 轮询两轮，第二轮三文件均与仓库逐字节一致：`index.html` 383,941 B（SHA-256 `a53dc23d42e9bbf446c3082dceee9a14284fa5a8ab24d6dd5ab1d585b4c6d829`）、`update.json` 937 B（SHA-256 `79346e392468a6a1254b320148dc715bfddbb024db9f80c05b26d7ac5f3cf986`，version 1.5.60、size 105504683、sha256 为实际值）、`SHA256SUMS.txt` 197 B（SHA-256 `18ce0802…`）；证据 `/tmp/spl1560-online-index.html`、`/tmp/spl1560-online-update.json`、`/tmp/spl1560-online-SHA256SUMS.txt`。
+  - 在线更新链路：仓库源码用 `core/updater.js` 模拟旧版 1.5.59 调用 `check('', '1.5.59')`，识别 1.5.60（`hasUpdate:true`、`size:105504683`、`sha256:800582b9…`、URL 指向 v1.5.60 完整包）；`stageUpdate` 下载、校验并解压至 `/tmp/spl1560-online-stage/staging-1.5.60/StartPro-Launcher-1.5.60`，暂存 `resources/app.asar` 1,758,720 B、SHA-256 `8c3c7060…`，`StartPro-Web.html` 700,361 B、SHA-256 `012d9982…`，与发行目录一致；`StartPro Launcher.exe`、`start.bat` 均存在，输出 `ONLINE_UPDATE_CHAIN_OK`（`/tmp/spl1560-online-update.log`）。
+- 遗留/下轮优先：
+  - Windows 实机 Electron、真实 `shell.openPath` / 更新替换脚本与真实点击安装仍未在 Windows 实机验证；Windows junction/符号链接的真实路径行为目前由 Linux 符号链接自动化与代码路径 `path.relative` 大小写归一覆盖，可在 Windows 实机补测。
+  - 本轮只对 `crash:openDir` 打开阶段增加真实路径边界；`crash:analyze` 扫描 `crash-reports`/`logs` 时仍按 `crashDirs` 路径直接读取，若日志目录本身是指向外部的大目录仍会被分析读取，后续可评估是否在收集候选时也解析真实路径。
+  - 存档与截图的路径解析（`core/saves.js`、`core/screenshots.js`）仍是字符串前缀包含校验，未解析符号链接真实路径；可评估统一路径边界辅助并避免影响用户主动软链存档的合法性。
+  - 历史遗留同前：ZIP64/分卷/特殊 ZIP、分段 `.tmp` 跨进程恢复、NeoForge/Forge 实机安装、Quilt 镜像回退（BMCLAPI 404）；下载站移动端 390px 布局不在迭代优化范围；外部网络 503/超时仍偶发。
+- 本轮结束：2026-12-23 06:44（自 2026-12-23 06:11:45 起实际迭代约 32 分钟）。
