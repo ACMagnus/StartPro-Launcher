@@ -226,9 +226,10 @@
             // 走统一的保存入口，确保自动补选/清空版本时同步清理旧版本的服务器等缓存
             await PCL.saveSettings({ version: nextVersion });
           } catch (e) {
-            state.settings.version = nextVersion;
-            if (PCL.syncGameDataCaches) PCL.syncGameDataCaches({ ...state.settings, version: prevVersion }, state.settings);
-            PCL.toast('自动切换版本失败：' + String(e.message || e), 'error');
+            // 保存失败时主进程与渲染层都保留旧版本，不能把本地状态改成未落盘的 nextVersion
+            state.settings.version = prevVersion;
+            if (PCL.syncGameDataCaches) PCL.syncGameDataCaches(prevSettings, state.settings);
+            PCL.toast('自动切换版本失败：' + PCL.errorText(e), 'error', 4200);
           }
         }
         PCL.render();

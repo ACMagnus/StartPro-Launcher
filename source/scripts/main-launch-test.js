@@ -406,6 +406,24 @@ async function main() {
       && Array.isArray(trimmedDirRes.gameFolders) && trimmedDirRes.gameFolders.filter((x) => x === gameDir).length === 1
   );
 
+  // 配置落盘失败：settings:set 必须抛错而不是返回未落盘的新值，内存与 IPC 仍需保持上一份有效配置
+  const cfgFile = path.join(paths.userData, 'config.json');
+  await call('settings:set', { customInfo: 'SaveProbe', maxMemory: 2048 });
+  const keepCfg = cfgFile + '.keep';
+  fs.renameSync(cfgFile, keepCfg);
+  fs.mkdirSync(cfgFile);
+  const failedSet = await settle(Promise.resolve().then(() => call('settings:set', { customInfo: 'ShouldNotSave', maxMemory: 1024 })));
+  const afterFailedSet = await call('settings:get');
+  ok('settings:set 磁盘写入失败时抛错并回滚内存配置，不返回假保存结果',
+    !!failedSet.error && /保存配置失败/.test(failedSet.error.message || '')
+      && afterFailedSet.customInfo === 'SaveProbe' && afterFailedSet.maxMemory === 2048);
+  fs.rmdirSync(cfgFile);
+  fs.renameSync(keepCfg, cfgFile);
+  const recoveredSet = await call('settings:set', { customInfo: 'AfterRecovery' });
+  const persistedRecovery = JSON.parse(fs.readFileSync(cfgFile, 'utf8'));
+  ok('配置文件恢复可写后 settings:set 正常保存并落盘',
+    recoveredSet.customInfo === 'AfterRecovery' && persistedRecovery.customInfo === 'AfterRecovery');
+
   // 1. 准备阶段并发启动被拒绝，且启动中的版本不能被删除/重命名/修复
   scenario.pickMode = 'defer';
   const startA = call('launch:start', '1.0');
@@ -865,7 +883,7 @@ async function main() {
     checks: [
       {
         group: 'runtime', id: 'runtime', title: '运行环境', status: 'pass',
-        detail: `StartPro 1.5.52 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
+        detail: `StartPro 1.5.53 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
       },
       {
         group: 'java', id: 'match', title: 'Java 版本匹配', status: 'warn', detail: '当前版本需要 Java 21',
@@ -880,7 +898,7 @@ async function main() {
     'diagnostics:copyReport 重算评分并把脱敏诊断与全部启动器日志写入剪贴板',
     diagCopy && diagCopy.ok === true && diagCopy.score === 92 && diagCopy.lines >= 3 && diagCopy.selectedFile === 'all'
       && diagCopy.scopeLabel === '全部日志（含轮转历史）' && diagCopy.bytes === Buffer.byteLength(diagClip, 'utf8')
-      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.52')
+      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.53')
       && diagClip.includes('综合评分: 92 / 100（通过 1 · 警告 1 · 失败 0 · 提示 0）')
       && diagClip.includes('检查结论: 发现 1 个建议优化项')
       && diagClip.includes('日志范围: 全部日志（含轮转历史）') && diagClip.includes('附带日志行数: ')

@@ -109,6 +109,32 @@ try {
     okSave === false && !!badSave.lastSaveError && leftoverTemps(d6).length === 0);
   fs.rmSync(d6, { recursive: true, force: true });
 
+  // 6b. Config.set 保存失败必须回滚内存；strict 模式向上抛错，避免 IPC 返回“假保存”
+  const d6b = dir('save-fail-set');
+  const setFail = new Config(d6b);
+  setFail.set({ customInfo: 'Stable', maxMemory: 2048 });
+  fs.rmSync(path.join(d6b, 'config.json'), { force: true });
+  fs.mkdirSync(path.join(d6b, 'config.json'));
+  setFail.set({ customInfo: 'Unsaved', maxMemory: 1024 });
+  ok('Config.set 普通模式保存失败时回滚内存配置并记录错误',
+    setFail.get('customInfo') === 'Stable' && setFail.get('maxMemory') === 2048
+      && !!setFail.lastSaveError && leftoverTemps(d6b).length === 0);
+  let strictErr = null;
+  try {
+    setFail.set({ customInfo: 'StrictUnsaved' }, { strict: true });
+  } catch (e) {
+    strictErr = e;
+  }
+  ok('Config.set strict 模式保存失败时抛错且内存仍保持上一份有效值',
+    !!strictErr && /保存配置失败/.test(strictErr.message)
+      && setFail.get('customInfo') === 'Stable' && !!setFail.lastSaveError
+      && leftoverTemps(d6b).length === 0);
+  fs.rmSync(path.join(d6b, 'config.json'), { recursive: true, force: true });
+  setFail.set({ customInfo: 'Recovered' }, { strict: true });
+  ok('存储恢复后 Config.set strict 可正常保存新值',
+    setFail.get('customInfo') === 'Recovered'
+      && JSON.parse(fs.readFileSync(path.join(d6b, 'config.json'), 'utf8')).customInfo === 'Recovered');
+
   // 7. 配置备份：导出不含敏感字段与路径，导入剔除原型污染键并保留正常嵌套设置
   const exported = buildBackup({
     customInfo: 'MyPack',

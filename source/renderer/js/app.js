@@ -179,6 +179,25 @@
     PCL.toast(`${title ? title + '失败' : '操作失败'}：${PCL.errorText(e)}`, 'error', 5000);
   };
 
+  // 事件回调里没有显式 catch 的异步失败统一提示，避免 Promise 拒绝变成无反馈的未处理异常；
+  // 调用方自己 try/catch 时会展示更具体的提示，不会进入这里。
+  window.addEventListener('unhandledrejection', (ev) => {
+    const reason = ev && ev.reason;
+    const action = reason && reason.splAction ? reason.splAction : '';
+    console.warn('[StartPro] 未处理的异步错误：', reason);
+    try {
+      PCL.toast(`${action || '操作'}失败：${PCL.errorText(reason)}`, 'error', 5000);
+    } catch {}
+    if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
+    if (action === '保存设置') {
+      const page = PCL.state && PCL.state.page;
+      // 设置/版本选择页的开关与输入框可能是先改 DOM 再异步保存，失败后按已保存配置重绘回滚
+      if (page === 'settings' || page === 'select') {
+        Promise.resolve().then(() => { try { PCL.render(); } catch {} });
+      }
+    }
+  });
+
   PCL.confirm = (title, text, onOk, okText = '确定') =>
     PCL.modal({
       title,
@@ -722,7 +741,17 @@
     // 快照旧设置：调用方可能在等待 IPC 返回期间直接修改 PCL.state.settings，
     // 不能让旧对象被原地改写而漏掉目录/版本/隔离变化检测。
     const prev = { ...(PCL.state.settings || {}) };
-    PCL.state.settings = await API.settings.set(patch);
+    let next;
+    try {
+      next = await API.settings.set(patch);
+    } catch (e) {
+      // 主进程已回滚未落盘的修改；渲染层同样保留旧状态，避免界面显示“假保存”
+      PCL.state.settings = prev;
+      const err = new Error(PCL.errorText(e));
+      err.splAction = '保存设置';
+      throw err;
+    }
+    PCL.state.settings = next;
     const isolationChanged = !!(patch && Object.prototype.hasOwnProperty.call(patch, 'versionIsolation'))
       && (!!prev.versionIsolation !== !!PCL.state.settings.versionIsolation);
     PCL.syncGameDataCaches(prev, PCL.state.settings);

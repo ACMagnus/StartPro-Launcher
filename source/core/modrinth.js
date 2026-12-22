@@ -16,7 +16,7 @@ const { installForge, installNeoForge } = require('./forge');
 const { safeJoin, packTarget, snapshotVersionIds, cleanupNewVersionDirs } = require('./packutil');
 
 const API = 'https://api.modrinth.com/v2';
-const UA = 'StartPro/1.5.52';
+const UA = 'StartPro/1.5.53';
 
 async function api(pathname) {
   const res = await fetch(`${API}${pathname}`, {

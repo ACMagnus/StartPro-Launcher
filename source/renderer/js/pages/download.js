@@ -930,6 +930,23 @@
     PCL.toast(switched ? `已安装 ${id}` : `已安装 ${id}（当前版本未切换）`, switched ? 'success' : 'info', 3200);
   }
 
+  // 整合包已经解压安装成功后：保存当前版本/刷新版本列表属于收尾步骤，失败要独立提示，不能报成“安装失败”
+  async function finishPackInstalled(state, id) {
+    let switched = true;
+    try {
+      await PCL.saveSettings({ version: id });
+    } catch (e) {
+      switched = false;
+      PCL.toast(`整合包已安装：${id}，但设为当前版本失败：${PCL.errorText(e)}`, 'error', 6000);
+    }
+    try {
+      state.versions = await API.versions.list();
+    } catch (e) {
+      PCL.toast('刷新版本列表失败：' + PCL.errorText(e), 'error', 5000);
+    }
+    PCL.toast(switched ? `整合包已安装：${id}` : `整合包已安装：${id}（当前版本未切换）`, switched ? 'success' : 'info', 4500);
+  }
+
 
   /* ---------------------- 手动安装 ---------------------- */
   function manualHtml() {
@@ -1436,20 +1453,24 @@
     input?.addEventListener('keydown', (e) => e.key === 'Enter' && search());
 
     PCL.$('#btnLocalPack', root)?.addEventListener('click', async () => {
-      const file = await API.install.choosePack();
-      if (!file) return;
+      let file;
       try {
-        const r = await API.install.pack(file);
-        if (r && r.ok === false) throw new Error(r.error || '安装失败');
-        if (r && r.id) {
-          state.versions = await API.versions.list();
-          await PCL.saveSettings({ version: r.id });
-          PCL.toast(`整合包已安装：${r.id}`, 'success', 4000);
-          PCL.render();
-        }
+        file = await API.install.choosePack();
       } catch (e) {
-        PCL.toast('安装整合包失败：' + String(e.message || e).replace(/^Error invoking remote method .*?: /, ''), 'error', 5000);
+        PCL.toast('选择整合包失败：' + PCL.errorText(e), 'error', 5000);
+        return;
       }
+      if (!file) return;
+      let r;
+      try {
+        r = await API.install.pack(file);
+        if (r && r.ok === false) throw new Error(r.error || '安装失败');
+      } catch (e) {
+        PCL.toast('安装整合包失败：' + PCL.errorText(e), 'error', 5000);
+        return;
+      }
+      if (r && r.id) await finishPackInstalled(state, r.id);
+      PCL.render();
     });
 
     PCL.$$('[data-install]', root).forEach((btn) =>
@@ -1457,9 +1478,10 @@
         const card = btn.closest('.result-card');
         btn.disabled = true;
         btn.textContent = '安装中…';
+        let r;
         try {
           // 这里必须安装整个整合包，而不是把 .mrpack 当 Mod 丢进 mods 文件夹
-          const r = source() === 'curseforge'
+          r = source() === 'curseforge'
             ? await API.curseforge.installPackProject({
                 projectId: btn.dataset.install,
                 fileId: btn.dataset.file,
@@ -1474,17 +1496,16 @@
                 loader: loaderOfCurrent(state),
               });
           if (r && r.ok === false) throw new Error(r.error || '安装失败');
-          if (r && r.id) {
-            state.versions = await API.versions.list();
-            await PCL.saveSettings({ version: r.id });
-            PCL.toast(`整合包已安装：${r.id}`, 'success', 4500);
-            PCL.render();
-          }
         } catch (e) {
-          PCL.toast('安装整合包失败：' + String(e.message || e).replace(/^Error invoking remote method .*?: /, ''), 'error', 5000);
+          r = null;
+          PCL.toast('安装整合包失败：' + PCL.errorText(e), 'error', 5000);
         } finally {
           btn.disabled = false;
           btn.textContent = '安装';
+        }
+        if (r && r.id) {
+          await finishPackInstalled(state, r.id);
+          PCL.render();
         }
       })
     );

@@ -3323,7 +3323,7 @@ body:has(.launch-power) .web-note{display:none}
       <div class="brand">
         <span class="brand-mark">SPL</span>
         <span class="brand-logo">StartPro</span>
-        <span class="brand-ver" id="brandVer">1.5.52</span><span class="web-tag">WEB</span>
+        <span class="brand-ver" id="brandVer">1.5.53</span><span class="web-tag">WEB</span>
       </div>
       <div class="vdtb" id="vdBar" hidden>
         <button class="vd-back" id="vdBack" title="返回">
@@ -3659,7 +3659,7 @@ window.Icons = (() => {
   ]);
 
   const MOCK_LAUNCHER_LOGS = [
-    '2026-12-21T07:30:00.000Z [INFO] [app] 启动器已启动 | {"version":"1.5.52","platform":"linux","logLevel":"info"}',
+    '2026-12-21T07:30:00.000Z [INFO] [app] 启动器已启动 | {"version":"1.5.53","platform":"linux","logLevel":"info"}',
     '2026-12-21T07:30:00.120Z [INFO] [window] 创建主窗口 | {"width":1024,"height":640}',
     '2026-12-21T07:30:01.200Z [INFO] [settings] 保存设置 | {"keys":["logLevel"],"logLevel":"debug"}',
     '2026-12-21T07:30:01.250Z [INFO] [settings] 日志级别已切换 | {"level":"debug","file":"浏览器预览不写入本地日志"}',
@@ -3669,7 +3669,7 @@ window.Icons = (() => {
     '2026-12-21T07:30:15.000Z [INFO] [settings] 保存设置 | {"keys":["aiApiKey"],"aiApiKey":"***"}',
   ];
   const MOCK_LAUNCHER_HISTORY = [
-    '2026-12-21T07:20:00.000Z [INFO] [app] 历史轮转日志：启动器上次运行记录 | {"version":"1.5.52","note":"rotated"}',
+    '2026-12-21T07:20:00.000Z [INFO] [app] 历史轮转日志：启动器上次运行记录 | {"version":"1.5.53","note":"rotated"}',
     '2026-12-21T07:20:02.000Z [INFO] [update] 更新检查完成 | {"hasUpdate":false}',
   ];
   const mockLogSummary = (lines) => {
@@ -3731,7 +3731,7 @@ window.Icons = (() => {
     const conclusion = counts.fail ? `发现 ${counts.fail} 个必须处理的问题` : counts.warn ? `发现 ${counts.warn} 个建议优化项` : '全部通过，可以放心启动';
     const text = [
       'StartPro Launcher 诊断与日志报告',
-      '启动器版本: 1.5.52',
+      '启动器版本: 1.5.53',
       '运行平台: 浏览器预览 · 网页版',
       `生成时间: ${new Date().toLocaleString('zh-CN', { hour12: false })}`,
       `诊断时间: ${new Date(result.generatedAt || Date.now()).toLocaleString('zh-CN', { hour12: false })}`,
@@ -4599,6 +4599,25 @@ window.Icons = (() => {
     PCL.toast(`${title ? title + '失败' : '操作失败'}：${PCL.errorText(e)}`, 'error', 5000);
   };
 
+  // 事件回调里没有显式 catch 的异步失败统一提示，避免 Promise 拒绝变成无反馈的未处理异常；
+  // 调用方自己 try/catch 时会展示更具体的提示，不会进入这里。
+  window.addEventListener('unhandledrejection', (ev) => {
+    const reason = ev && ev.reason;
+    const action = reason && reason.splAction ? reason.splAction : '';
+    console.warn('[StartPro] 未处理的异步错误：', reason);
+    try {
+      PCL.toast(`${action || '操作'}失败：${PCL.errorText(reason)}`, 'error', 5000);
+    } catch {}
+    if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
+    if (action === '保存设置') {
+      const page = PCL.state && PCL.state.page;
+      // 设置/版本选择页的开关与输入框可能是先改 DOM 再异步保存，失败后按已保存配置重绘回滚
+      if (page === 'settings' || page === 'select') {
+        Promise.resolve().then(() => { try { PCL.render(); } catch {} });
+      }
+    }
+  });
+
   PCL.confirm = (title, text, onOk, okText = '确定') =>
     PCL.modal({
       title,
@@ -5142,7 +5161,17 @@ window.Icons = (() => {
     // 快照旧设置：调用方可能在等待 IPC 返回期间直接修改 PCL.state.settings，
     // 不能让旧对象被原地改写而漏掉目录/版本/隔离变化检测。
     const prev = { ...(PCL.state.settings || {}) };
-    PCL.state.settings = await API.settings.set(patch);
+    let next;
+    try {
+      next = await API.settings.set(patch);
+    } catch (e) {
+      // 主进程已回滚未落盘的修改；渲染层同样保留旧状态，避免界面显示“假保存”
+      PCL.state.settings = prev;
+      const err = new Error(PCL.errorText(e));
+      err.splAction = '保存设置';
+      throw err;
+    }
+    PCL.state.settings = next;
     const isolationChanged = !!(patch && Object.prototype.hasOwnProperty.call(patch, 'versionIsolation'))
       && (!!prev.versionIsolation !== !!PCL.state.settings.versionIsolation);
     PCL.syncGameDataCaches(prev, PCL.state.settings);
@@ -6154,9 +6183,10 @@ window.Icons = (() => {
             // 走统一的保存入口，确保自动补选/清空版本时同步清理旧版本的服务器等缓存
             await PCL.saveSettings({ version: nextVersion });
           } catch (e) {
-            state.settings.version = nextVersion;
-            if (PCL.syncGameDataCaches) PCL.syncGameDataCaches({ ...state.settings, version: prevVersion }, state.settings);
-            PCL.toast('自动切换版本失败：' + String(e.message || e), 'error');
+            // 保存失败时主进程与渲染层都保留旧版本，不能把本地状态改成未落盘的 nextVersion
+            state.settings.version = prevVersion;
+            if (PCL.syncGameDataCaches) PCL.syncGameDataCaches(prevSettings, state.settings);
+            PCL.toast('自动切换版本失败：' + PCL.errorText(e), 'error', 4200);
           }
         }
         PCL.render();
@@ -6669,29 +6699,44 @@ window.Icons = (() => {
           }
           installBtn.disabled = true;
           installBtn.textContent = '安装中…';
+          let r;
           try {
-            const r = await API.versions.installLoader({
+            r = await API.versions.installLoader({
               gameVersion: base,
               loader,
               loaderVersion: verSel.value,
               name: nameInput.value.trim(),
             });
             if (!r || r.ok === false) throw new Error((r && r.error) || '安装失败');
-            await PCL.saveSettings({ version: r.id });
-            PCL.state.versions = await API.versions.list();
-            close();
-            PCL.toast(`已安装 ${r.id}${r.fabricApi ? '，Fabric API 已就绪' : ''}`, 'success', 4500);
-            if (r.fabricApiError) PCL.toast('Fabric API 下载失败：' + r.fabricApiError, 'error', 5000);
-            PCL.state.pageData.versionDetail = null;
-            PCL.state.pageData.vSettings = null;
-            PCL.state.pageData.vTab = 'mods';
-            if (PCL.state.page === 'version') PCL.go('version', { id: r.id });
-            else PCL.render();
           } catch (e) {
-            PCL.toast('安装加载器失败：' + String(e.message || e).replace(/^Error invoking remote method .*?: /, ''), 'error', 5000);
-            installBtn.disabled = false;
-            installBtn.textContent = '开始安装';
+            // 只有加载器安装本身失败才恢复安装按钮；安装成功后的收尾失败单独提示，避免重复安装
+            PCL.toast('安装加载器失败：' + PCL.errorText(e), 'error', 5000);
+            if (installBtn.isConnected) {
+              installBtn.disabled = false;
+              installBtn.textContent = '开始安装';
+            }
+            return;
           }
+          close();
+          let switched = true;
+          try {
+            await PCL.saveSettings({ version: r.id });
+          } catch (e) {
+            switched = false;
+            PCL.toast(`已安装 ${r.id}，但设为当前版本失败：${PCL.errorText(e)}`, 'error', 6000);
+          }
+          try {
+            PCL.state.versions = await API.versions.list();
+          } catch (e) {
+            PCL.toast('刷新版本列表失败：' + PCL.errorText(e), 'error', 5000);
+          }
+          PCL.toast(`已安装 ${r.id}${r.fabricApi ? '，Fabric API 已就绪' : ''}${switched ? '' : '（当前版本未切换）'}`, switched ? 'success' : 'info', 4500);
+          if (r.fabricApiError) PCL.toast('Fabric API 下载失败：' + r.fabricApiError, 'error', 5000);
+          PCL.state.pageData.versionDetail = null;
+          PCL.state.pageData.vSettings = null;
+          PCL.state.pageData.vTab = 'mods';
+          if (PCL.state.page === 'version') PCL.go('version', { id: r.id });
+          else PCL.render();
         });
       },
     });
@@ -7167,22 +7212,35 @@ window.Icons = (() => {
               if (name === id) { if (err) err.textContent = '新名称和原版本相同'; return; }
               saveBtn.disabled = true;
               saveBtn.textContent = '重命名中…';
+              let r;
               try {
-                const r = await API.versions.rename(id, name);
+                r = await API.versions.rename(id, name);
                 if (!r || r.ok === false) throw new Error((r && r.error) || '重命名失败');
-                close();
-                PCL.toast(`已重命名为 ${r.id}`, 'success', 2400);
-                PCL.state.pageData.versionDetail = null;
-                PCL.state.pageData.vSettings = null;
-                PCL.state.pageData.content = null;
-                PCL.state.versions = await API.versions.list();
-                if (state.settings.version === id) await PCL.saveSettings({ version: r.id });
-                await PCL.go('version', { id: r.id });
               } catch (e) {
-                if (err) err.textContent = String(e.message || e).replace(/^Error invoking remote method .*?: /, '');
+                if (err) err.textContent = PCL.errorText(e);
                 saveBtn.disabled = false;
                 saveBtn.textContent = '重命名';
+                return;
               }
+              // 重命名已经在磁盘生效：后续刷新列表/同步当前版本失败要独立提示，不能回灌成“重命名失败”
+              close();
+              PCL.toast(`已重命名为 ${r.id}`, 'success', 2400);
+              PCL.state.pageData.versionDetail = null;
+              PCL.state.pageData.vSettings = null;
+              PCL.state.pageData.content = null;
+              try {
+                PCL.state.versions = await API.versions.list();
+              } catch (e) {
+                PCL.toast(`已重命名为 ${r.id}，但刷新版本列表失败：${PCL.errorText(e)}`, 'error', 6000);
+              }
+              if (state.settings.version === id) {
+                try {
+                  await PCL.saveSettings({ version: r.id });
+                } catch (e) {
+                  PCL.toast(`已重命名为 ${r.id}，但更新当前版本设置失败：${PCL.errorText(e)}`, 'error', 6000);
+                }
+              }
+              await PCL.go('version', { id: r.id });
             };
             saveBtn?.addEventListener('click', submit);
             input?.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
@@ -8305,6 +8363,23 @@ window.Icons = (() => {
     PCL.toast(switched ? `已安装 ${id}` : `已安装 ${id}（当前版本未切换）`, switched ? 'success' : 'info', 3200);
   }
 
+  // 整合包已经解压安装成功后：保存当前版本/刷新版本列表属于收尾步骤，失败要独立提示，不能报成“安装失败”
+  async function finishPackInstalled(state, id) {
+    let switched = true;
+    try {
+      await PCL.saveSettings({ version: id });
+    } catch (e) {
+      switched = false;
+      PCL.toast(`整合包已安装：${id}，但设为当前版本失败：${PCL.errorText(e)}`, 'error', 6000);
+    }
+    try {
+      state.versions = await API.versions.list();
+    } catch (e) {
+      PCL.toast('刷新版本列表失败：' + PCL.errorText(e), 'error', 5000);
+    }
+    PCL.toast(switched ? `整合包已安装：${id}` : `整合包已安装：${id}（当前版本未切换）`, switched ? 'success' : 'info', 4500);
+  }
+
 
   /* ---------------------- 手动安装 ---------------------- */
   function manualHtml() {
@@ -8811,20 +8886,24 @@ window.Icons = (() => {
     input?.addEventListener('keydown', (e) => e.key === 'Enter' && search());
 
     PCL.$('#btnLocalPack', root)?.addEventListener('click', async () => {
-      const file = await API.install.choosePack();
-      if (!file) return;
+      let file;
       try {
-        const r = await API.install.pack(file);
-        if (r && r.ok === false) throw new Error(r.error || '安装失败');
-        if (r && r.id) {
-          state.versions = await API.versions.list();
-          await PCL.saveSettings({ version: r.id });
-          PCL.toast(`整合包已安装：${r.id}`, 'success', 4000);
-          PCL.render();
-        }
+        file = await API.install.choosePack();
       } catch (e) {
-        PCL.toast('安装整合包失败：' + String(e.message || e).replace(/^Error invoking remote method .*?: /, ''), 'error', 5000);
+        PCL.toast('选择整合包失败：' + PCL.errorText(e), 'error', 5000);
+        return;
       }
+      if (!file) return;
+      let r;
+      try {
+        r = await API.install.pack(file);
+        if (r && r.ok === false) throw new Error(r.error || '安装失败');
+      } catch (e) {
+        PCL.toast('安装整合包失败：' + PCL.errorText(e), 'error', 5000);
+        return;
+      }
+      if (r && r.id) await finishPackInstalled(state, r.id);
+      PCL.render();
     });
 
     PCL.$$('[data-install]', root).forEach((btn) =>
@@ -8832,9 +8911,10 @@ window.Icons = (() => {
         const card = btn.closest('.result-card');
         btn.disabled = true;
         btn.textContent = '安装中…';
+        let r;
         try {
           // 这里必须安装整个整合包，而不是把 .mrpack 当 Mod 丢进 mods 文件夹
-          const r = source() === 'curseforge'
+          r = source() === 'curseforge'
             ? await API.curseforge.installPackProject({
                 projectId: btn.dataset.install,
                 fileId: btn.dataset.file,
@@ -8849,17 +8929,16 @@ window.Icons = (() => {
                 loader: loaderOfCurrent(state),
               });
           if (r && r.ok === false) throw new Error(r.error || '安装失败');
-          if (r && r.id) {
-            state.versions = await API.versions.list();
-            await PCL.saveSettings({ version: r.id });
-            PCL.toast(`整合包已安装：${r.id}`, 'success', 4500);
-            PCL.render();
-          }
         } catch (e) {
-          PCL.toast('安装整合包失败：' + String(e.message || e).replace(/^Error invoking remote method .*?: /, ''), 'error', 5000);
+          r = null;
+          PCL.toast('安装整合包失败：' + PCL.errorText(e), 'error', 5000);
         } finally {
           btn.disabled = false;
           btn.textContent = '安装';
+        }
+        if (r && r.id) {
+          await finishPackInstalled(state, r.id);
+          PCL.render();
         }
       })
     );
@@ -9151,6 +9230,20 @@ window.Icons = (() => {
 
   const COLORS = ['#1e6fd9', '#2e9e6b', '#e07a2c', '#c94b4b', '#7a5cd6', '#2b3a4d'];
 
+  // 设置项事件回调统一走这里：保存失败时提示清理后的原因并按已保存配置重绘回滚控件，
+  // 避免 Promise 拒绝变成未处理异常或界面保留“假保存”的值。
+  async function saveSettingsSafely(patch) {
+    try {
+      return await PCL.saveSettings(patch);
+    } catch (e) {
+      PCL.reportActionError('保存设置', e);
+      if (PCL.state.page === 'settings') {
+        try { await PCL.render(); } catch {}
+      }
+      return null;
+    }
+  }
+
   // 更改游戏目录后主进程会清空旧目录的版本选择；若新目录已有版本，自动选中最新的第一个，
   // 避免主页显示着版本但「版本设置」因 settings.version 为空而无反应、下载页一直显示未选择版本。
   async function applyGameDirChange(state, dir) {
@@ -9401,22 +9494,24 @@ window.Icons = (() => {
       PCL.render();
     });
 
-    PCL.$('#setGameTitle', root)?.addEventListener('change', (e) => PCL.saveSettings({ gameTitle: e.target.value.trim() }));
-    PCL.$('#setCustomInfo', root)?.addEventListener('change', (e) => PCL.saveSettings({ customInfo: e.target.value.trim() }));
+    PCL.$('#setGameTitle', root)?.addEventListener('change', (e) => { void saveSettingsSafely({ gameTitle: e.target.value.trim() }); });
+    PCL.$('#setCustomInfo', root)?.addEventListener('change', (e) => { void saveSettingsSafely({ customInfo: e.target.value.trim() }); });
     PCL.$('#setIsolation', root)?.addEventListener('change', async (e) => {
       const enabled = e.target.value === '1';
       await PCL.saveSettings({ versionIsolation: enabled });
       PCL.$$('[data-switch="versionIsolation"]', root).forEach((x) => x.classList.toggle('on', enabled));
     });
-    PCL.$('#setVisibility', root)?.addEventListener('change', (e) => PCL.saveSettings({ launcherVisibility: e.target.value }));
-    PCL.$('#setPriority', root)?.addEventListener('change', (e) => PCL.saveSettings({ processPriority: e.target.value }));
-    PCL.$('#setFullscreen', root)?.addEventListener('change', (e) => PCL.saveSettings({ fullscreen: e.target.value === '1' }));
-    PCL.$('#setOptimizeMem', root)?.addEventListener('change', (e) => {
-      PCL.saveSettings({ optimizeMem: e.target.value === '1' });
-      PCL.toast(e.target.value === '1' ? '已开启全局 G1GC 内存优化' : '已关闭全局内存优化', 'success', 1800);
+    PCL.$('#setVisibility', root)?.addEventListener('change', (e) => { void saveSettingsSafely({ launcherVisibility: e.target.value }); });
+    PCL.$('#setPriority', root)?.addEventListener('change', (e) => { void saveSettingsSafely({ processPriority: e.target.value }); });
+    PCL.$('#setFullscreen', root)?.addEventListener('change', (e) => { void saveSettingsSafely({ fullscreen: e.target.value === '1' }); });
+    PCL.$('#setOptimizeMem', root)?.addEventListener('change', async (e) => {
+      const on = e.target.value === '1';
+      if (await saveSettingsSafely({ optimizeMem: on })) {
+        PCL.toast(on ? '已开启全局 G1GC 内存优化' : '已关闭全局内存优化', 'success', 1800);
+      }
     });
-    PCL.$('#setGlobalJvmArgs', root)?.addEventListener('change', (e) => PCL.saveSettings({ jvmArgs: e.target.value.trim() }));
-    PCL.$('#setGlobalGameArgs', root)?.addEventListener('change', (e) => PCL.saveSettings({ gameArgs: e.target.value.trim() }));
+    PCL.$('#setGlobalJvmArgs', root)?.addEventListener('change', (e) => { void saveSettingsSafely({ jvmArgs: e.target.value.trim() }); });
+    PCL.$('#setGlobalGameArgs', root)?.addEventListener('change', (e) => { void saveSettingsSafely({ gameArgs: e.target.value.trim() }); });
     PCL.$('#setWindowMode', root)?.addEventListener('change', async (e) => {
       await PCL.saveSettings({ windowMode: e.target.value });
       PCL.render();
@@ -9433,6 +9528,7 @@ window.Icons = (() => {
         }
       } catch (e) {
         input.value = String(PCL.normalizeGameDimension(PCL.state.settings[key], fallback));
+        PCL.reportActionError('保存游戏窗口大小', e);
       }
     };
     PCL.$('#setW', root)?.addEventListener('change', (e) => saveGameDimension(e.target, 'gameWidth', '窗口宽度', 854));
@@ -10066,7 +10162,7 @@ window.Icons = (() => {
         PCL.toast('游戏目录已更新', 'success', 1600);
         PCL.render();
       } catch (err) {
-        PCL.toast('切换游戏目录失败：' + String((err && err.message) || err), 'error', 4200);
+        PCL.toast('切换游戏目录失败：' + PCL.errorText(err), 'error', 4200);
       } finally {
         if (btn) btn.disabled = false;
       }
@@ -10087,7 +10183,7 @@ window.Icons = (() => {
       } catch (err) {
         input.disabled = false;
         input.value = state.settings.gameDir || '';
-        PCL.toast('切换游戏目录失败：' + String((err && err.message) || err), 'error', 4200);
+        PCL.toast('切换游戏目录失败：' + PCL.errorText(err), 'error', 4200);
       }
     });
     PCL.$$('input[name="mirror"]', root).forEach((r) =>
@@ -10146,20 +10242,17 @@ window.Icons = (() => {
         PCL.toast('打开日志目录失败：' + String(e.message || e).replace(/^Error invoking remote method .*?: /, ''), 'error', 3200);
       }
     });
-    PCL.$('#setUpdateUrl', root)?.addEventListener('change', (e) => {
-      PCL.saveSettings({ updateManifestUrl: e.target.value.trim() });
-      PCL.toast('更新清单地址已保存', 'success', 1600);
+    PCL.$('#setUpdateUrl', root)?.addEventListener('change', async (e) => {
+      if (await saveSettingsSafely({ updateManifestUrl: e.target.value.trim() })) PCL.toast('更新清单地址已保存', 'success', 1600);
     });
-    PCL.$('#setCfKey', root)?.addEventListener('change', (e) => {
-      PCL.saveSettings({ curseForgeApiKey: e.target.value.trim() });
-      PCL.toast('CurseForge 官方 Key 已保存', 'success', 1600);
+    PCL.$('#setCfKey', root)?.addEventListener('change', async (e) => {
+      if (await saveSettingsSafely({ curseForgeApiKey: e.target.value.trim() })) PCL.toast('CurseForge 官方 Key 已保存', 'success', 1600);
     });
     PCL.$('#btnCfKey', root)?.addEventListener('click', () =>
       API.openExternal('https://console.curseforge.com/?#api-keys')
     );
-    PCL.$('#setMsClientId', root)?.addEventListener('change', (e) => {
-      PCL.saveSettings({ msClientId: e.target.value.trim() });
-      PCL.toast('微软登录 Client ID 已保存', 'success', 1600);
+    PCL.$('#setMsClientId', root)?.addEventListener('change', async (e) => {
+      if (await saveSettingsSafely({ msClientId: e.target.value.trim() })) PCL.toast('微软登录 Client ID 已保存', 'success', 1600);
     });
     bindSwitch(root, 'versionIsolation', state);
     bindSwitch(root, 'autoCheckUpdates', state);

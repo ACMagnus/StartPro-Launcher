@@ -343,7 +343,7 @@ class Config {
     return key ? this.data[key] : this.data;
   }
 
-  set(patch) {
+  set(patch, options = {}) {
     const clean = sanitizeConfigValue(patch);
     if (isPlainConfigObject(clean)) {
       if (Object.prototype.hasOwnProperty.call(clean, 'gameWidth')) {
@@ -361,12 +361,20 @@ class Config {
       if (Object.prototype.hasOwnProperty.call(clean, 'versionSettings')) {
         clean.versionSettings = normalizeVersionSettingsMap(clean.versionSettings);
       }
+      // 先保留上一份内存配置：磁盘写入失败时回滚，避免 IPC 返回未落盘的“假成功”状态
+      const previous = JSON.parse(JSON.stringify(this.data));
       Object.assign(this.data, clean);
       // 保持「当前游戏目录一定在文件夹列表中」的不变量，避免切换目录后左侧列表缺少当前目录
       if (this.data.gameDir && Array.isArray(this.data.gameFolders) && !this.data.gameFolders.includes(this.data.gameDir)) {
         this.data.gameFolders.unshift(this.data.gameDir);
       }
-      this.save();
+      const saved = this.save();
+      if (!saved) {
+        this.data = previous;
+        if (options && options.strict) {
+          throw new Error(`保存配置失败：${this.lastSaveError || '未知错误'}`);
+        }
+      }
     }
     return this.data;
   }

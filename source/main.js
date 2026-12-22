@@ -472,9 +472,14 @@ function listGameFolders() {
   }));
 }
 
+/** IPC 写入配置时要求真实落盘：失败会抛错给渲染层，而不是把内存中的未保存值当成成功 */
+function saveConfigPatch(patch) {
+  return config.set(patch, { strict: true });
+}
+
 function saveGameFolders(paths) {
   const list = [...new Set((paths || []).filter(Boolean))];
-  config.set({ gameFolders: list });
+  saveConfigPatch({ gameFolders: list });
   return list;
 }
 
@@ -527,7 +532,7 @@ function useGameFolder(p, resetVersion = true) {
   if (!folders.includes(abs)) folders.push(abs);
   const patch = { gameDir: abs, gameFolders: [...new Set(folders)] };
   if (resetVersion) patch.version = '';
-  config.set(patch);
+  saveConfigPatch(patch);
   return abs;
 }
 
@@ -585,7 +590,7 @@ function registerIpc() {
       patch = { ...patch, windowOpacity: normalizeWindowOpacity(patch.windowOpacity, 100) };
     }
     const changedKeys = Object.keys(patch);
-    config.set(patch);
+    saveConfigPatch(patch);
     if (changedKeys.includes('logLevel') && launcherLog) {
       launcherLog.setLevel(config.get('logLevel'));
       logInfo('settings', '日志级别已切换', { level: launcherLog.level, file: launcherLog.file });
@@ -763,7 +768,7 @@ function registerIpc() {
     if (!applied) {
       return { ok: false, error: '备份里的设置都已跳过，没有可导入的内容', skipped, ignoredVersion };
     }
-    config.set(patch);
+    saveConfigPatch(patch);
     if (Object.prototype.hasOwnProperty.call(patch, 'logLevel') && launcherLog) {
       launcherLog.setLevel(config.get('logLevel'));
       logInfo('settings', '日志级别已切换', { level: launcherLog.level, file: launcherLog.file, source: 'import' });
@@ -1022,7 +1027,7 @@ function registerIpc() {
     const starred = (config.get('starredVersions') || []).filter((v) => v !== id);
     const patch = { versionSettings: vs, versionList: vl, starredVersions: starred };
     if (config.get('version') === id) patch.version = '';
-    config.set(patch);
+    saveConfigPatch(patch);
     return { ok: true };
   });
   handle('versions:open', (e, id) => {
@@ -1056,7 +1061,7 @@ function registerIpc() {
     }
     // 复制原版本的独立设置（尤其是版本隔离），否则副本行为会与原版不一致
     const vs = config.get('versionSettings') || {};
-    if (vs[id]) config.set({ versionSettings: { ...vs, [name]: { ...vs[id] } } });
+    if (vs[id]) saveConfigPatch({ versionSettings: { ...vs, [name]: { ...vs[id] } } });
     return { ok: true, id: name };
   });
   handle('versions:rename', async (e, id, newName) => {
@@ -1070,7 +1075,7 @@ function registerIpc() {
     const starred = (config.get('starredVersions') || []).map((v) => (v === id ? name : v));
     const patch = { versionSettings: vs, versionList: vl, starredVersions: starred };
     if (config.get('version') === id) patch.version = name;
-    config.set(patch);
+    saveConfigPatch(patch);
     return { ok: true, id: name, oldId: id, updatedDependents: r.updatedDependents || [] };
   });
 
@@ -1127,7 +1132,7 @@ function registerIpc() {
     }
     const map = { ...(config.get('versionSettings') || {}) };
     map[id] = { ...(map[id] || {}), ...clean };
-    config.set({ versionSettings: map });
+    saveConfigPatch({ versionSettings: map });
     return versionConf(id);
   });
 
@@ -1160,7 +1165,7 @@ function registerIpc() {
   handle('personal:pickBackground', async () => {
     const picked = await pickPersonalFile('background', [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'] }], 'background', 'background');
     if (!picked) return { ok: false, cancelled: true };
-    config.set({ backgroundImage: picked.path, backgroundCleared: false });
+    saveConfigPatch({ backgroundImage: picked.path, backgroundCleared: false });
     return { ok: true, ...picked };
   });
   handle('personal:getBackground', async () => {
@@ -1178,13 +1183,13 @@ function registerIpc() {
     }
   });
   handle('personal:clearBackground', () => {
-    config.set({ backgroundImage: '', backgroundCleared: true });
+    saveConfigPatch({ backgroundImage: '', backgroundCleared: true });
     return { ok: true };
   });
   handle('personal:pickMusic', async () => {
     const picked = await pickPersonalFile('music', [{ name: '音频', extensions: ['mp3', 'ogg', 'wav', 'm4a'] }], 'music', 'background');
     if (!picked) return { ok: false, cancelled: true };
-    config.set({ backgroundMusic: picked.path });
+    saveConfigPatch({ backgroundMusic: picked.path });
     return { ok: true, ...picked };
   });
   handle('personal:getMusic', async () => {
@@ -1197,13 +1202,13 @@ function registerIpc() {
     }
   });
   handle('personal:clearMusic', () => {
-    config.set({ backgroundMusic: '' });
+    saveConfigPatch({ backgroundMusic: '' });
     return { ok: true };
   });
   handle('personal:pickSkin', async () => {
     const picked = await pickPersonalFile('skin', [{ name: 'Minecraft 皮肤', extensions: ['png'] }], 'skin', 'skin');
     if (!picked) return { ok: false, cancelled: true };
-    config.set({ skinFile: picked.path, skinModel: 'custom' });
+    saveConfigPatch({ skinFile: picked.path, skinModel: 'custom' });
     return { ok: true, ...picked };
   });
   handle('personal:getSkin', async () => {
@@ -1231,7 +1236,7 @@ function registerIpc() {
     if (!acc || acc.type !== 'msa' || !acc.accessToken) return { ok: false };
     try {
       const res = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.52' },
+        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.53' },
         signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) return { ok: false };
@@ -1258,12 +1263,12 @@ function registerIpc() {
     );
     if (!picked) return { ok: false, cancelled: true };
     if (picked.error) return { ok: false, error: picked.error };
-    config.set({ launcherIcon: picked.path });
+    saveConfigPatch({ launcherIcon: picked.path });
     applyLauncherIconToWindow(loadLauncherIconImage(picked.path));
     return { ok: true, ...picked };
   });
   handle('personal:clearIcon', () => {
-    config.set({ launcherIcon: '' });
+    saveConfigPatch({ launcherIcon: '' });
     const defaultImage = loadLauncherIconImage(DEFAULT_LAUNCHER_ICON);
     if (defaultImage) applyLauncherIconToWindow(defaultImage);
     else if (win && !win.isDestroyed()) {
@@ -1721,7 +1726,7 @@ function registerIpc() {
     const active = config.get('gameDir');
     const switched = active === abs;
     if (switched) {
-      config.set({ gameFolders: next, gameDir: next[0], version: '' });
+      saveConfigPatch({ gameFolders: next, gameDir: next[0], version: '' });
     } else {
       saveGameFolders(next);
     }
@@ -1993,21 +1998,21 @@ function registerIpc() {
     const acc = accounts.addOffline(name);
     const list = config.get('accounts').filter((a) => a.id !== acc.id);
     list.push(acc);
-    config.set({ accounts: list, account: acc.id });
+    saveConfigPatch({ accounts: list, account: acc.id });
     return publicAccount(acc);
   });
   handle('accounts:authlib', async (e, payload) => {
     const acc = await accounts.loginAuthlib(payload);
     const list = config.get('accounts').filter((a) => a.id !== acc.id);
     list.push(acc);
-    config.set({ accounts: list, account: acc.id });
+    saveConfigPatch({ accounts: list, account: acc.id });
     return publicAccount(acc);
   });
   handle('accounts:remove', (e, id) => {
     const current = config.get('account');
     const list = config.get('accounts').filter((a) => a.id !== id);
     const still = list.some((a) => a.id === current) ? current : list[0] ? list[0].id : '';
-    config.set({ accounts: list, account: still });
+    saveConfigPatch({ accounts: list, account: still });
     return publicAccounts();
   });
   handle('accounts:msaStart', async () => {
@@ -2042,11 +2047,11 @@ function registerIpc() {
     if (code) cancelledMsaFlows.delete(code);
     const list = config.get('accounts').filter((a) => a.id !== acc.id);
     list.push(acc);
-    config.set({ accounts: list, account: acc.id });
+    saveConfigPatch({ accounts: list, account: acc.id });
     return publicAccount(acc);
   });
   handle('accounts:select', (e, id) => {
-    config.set({ account: id });
+    saveConfigPatch({ account: id });
     return id;
   });
 
@@ -2699,7 +2704,7 @@ async function pickJava() {
 function markPackIsolated(id) {
   const map = config.get('versionSettings') || {};
   map[id] = { ...(map[id] || {}), isolation: 'on' };
-  config.set({ versionSettings: map });
+  saveConfigPatch({ versionSettings: map });
 }
 
 async function ensureAccountToken(acc, opts = {}) {

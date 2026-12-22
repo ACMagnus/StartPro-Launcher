@@ -227,29 +227,44 @@
           }
           installBtn.disabled = true;
           installBtn.textContent = '安装中…';
+          let r;
           try {
-            const r = await API.versions.installLoader({
+            r = await API.versions.installLoader({
               gameVersion: base,
               loader,
               loaderVersion: verSel.value,
               name: nameInput.value.trim(),
             });
             if (!r || r.ok === false) throw new Error((r && r.error) || '安装失败');
-            await PCL.saveSettings({ version: r.id });
-            PCL.state.versions = await API.versions.list();
-            close();
-            PCL.toast(`已安装 ${r.id}${r.fabricApi ? '，Fabric API 已就绪' : ''}`, 'success', 4500);
-            if (r.fabricApiError) PCL.toast('Fabric API 下载失败：' + r.fabricApiError, 'error', 5000);
-            PCL.state.pageData.versionDetail = null;
-            PCL.state.pageData.vSettings = null;
-            PCL.state.pageData.vTab = 'mods';
-            if (PCL.state.page === 'version') PCL.go('version', { id: r.id });
-            else PCL.render();
           } catch (e) {
-            PCL.toast('安装加载器失败：' + String(e.message || e).replace(/^Error invoking remote method .*?: /, ''), 'error', 5000);
-            installBtn.disabled = false;
-            installBtn.textContent = '开始安装';
+            // 只有加载器安装本身失败才恢复安装按钮；安装成功后的收尾失败单独提示，避免重复安装
+            PCL.toast('安装加载器失败：' + PCL.errorText(e), 'error', 5000);
+            if (installBtn.isConnected) {
+              installBtn.disabled = false;
+              installBtn.textContent = '开始安装';
+            }
+            return;
           }
+          close();
+          let switched = true;
+          try {
+            await PCL.saveSettings({ version: r.id });
+          } catch (e) {
+            switched = false;
+            PCL.toast(`已安装 ${r.id}，但设为当前版本失败：${PCL.errorText(e)}`, 'error', 6000);
+          }
+          try {
+            PCL.state.versions = await API.versions.list();
+          } catch (e) {
+            PCL.toast('刷新版本列表失败：' + PCL.errorText(e), 'error', 5000);
+          }
+          PCL.toast(`已安装 ${r.id}${r.fabricApi ? '，Fabric API 已就绪' : ''}${switched ? '' : '（当前版本未切换）'}`, switched ? 'success' : 'info', 4500);
+          if (r.fabricApiError) PCL.toast('Fabric API 下载失败：' + r.fabricApiError, 'error', 5000);
+          PCL.state.pageData.versionDetail = null;
+          PCL.state.pageData.vSettings = null;
+          PCL.state.pageData.vTab = 'mods';
+          if (PCL.state.page === 'version') PCL.go('version', { id: r.id });
+          else PCL.render();
         });
       },
     });
@@ -725,22 +740,35 @@
               if (name === id) { if (err) err.textContent = '新名称和原版本相同'; return; }
               saveBtn.disabled = true;
               saveBtn.textContent = '重命名中…';
+              let r;
               try {
-                const r = await API.versions.rename(id, name);
+                r = await API.versions.rename(id, name);
                 if (!r || r.ok === false) throw new Error((r && r.error) || '重命名失败');
-                close();
-                PCL.toast(`已重命名为 ${r.id}`, 'success', 2400);
-                PCL.state.pageData.versionDetail = null;
-                PCL.state.pageData.vSettings = null;
-                PCL.state.pageData.content = null;
-                PCL.state.versions = await API.versions.list();
-                if (state.settings.version === id) await PCL.saveSettings({ version: r.id });
-                await PCL.go('version', { id: r.id });
               } catch (e) {
-                if (err) err.textContent = String(e.message || e).replace(/^Error invoking remote method .*?: /, '');
+                if (err) err.textContent = PCL.errorText(e);
                 saveBtn.disabled = false;
                 saveBtn.textContent = '重命名';
+                return;
               }
+              // 重命名已经在磁盘生效：后续刷新列表/同步当前版本失败要独立提示，不能回灌成“重命名失败”
+              close();
+              PCL.toast(`已重命名为 ${r.id}`, 'success', 2400);
+              PCL.state.pageData.versionDetail = null;
+              PCL.state.pageData.vSettings = null;
+              PCL.state.pageData.content = null;
+              try {
+                PCL.state.versions = await API.versions.list();
+              } catch (e) {
+                PCL.toast(`已重命名为 ${r.id}，但刷新版本列表失败：${PCL.errorText(e)}`, 'error', 6000);
+              }
+              if (state.settings.version === id) {
+                try {
+                  await PCL.saveSettings({ version: r.id });
+                } catch (e) {
+                  PCL.toast(`已重命名为 ${r.id}，但更新当前版本设置失败：${PCL.errorText(e)}`, 'error', 6000);
+                }
+              }
+              await PCL.go('version', { id: r.id });
             };
             saveBtn?.addEventListener('click', submit);
             input?.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });

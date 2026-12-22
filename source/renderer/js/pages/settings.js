@@ -12,6 +12,20 @@
 
   const COLORS = ['#1e6fd9', '#2e9e6b', '#e07a2c', '#c94b4b', '#7a5cd6', '#2b3a4d'];
 
+  // 设置项事件回调统一走这里：保存失败时提示清理后的原因并按已保存配置重绘回滚控件，
+  // 避免 Promise 拒绝变成未处理异常或界面保留“假保存”的值。
+  async function saveSettingsSafely(patch) {
+    try {
+      return await PCL.saveSettings(patch);
+    } catch (e) {
+      PCL.reportActionError('保存设置', e);
+      if (PCL.state.page === 'settings') {
+        try { await PCL.render(); } catch {}
+      }
+      return null;
+    }
+  }
+
   // 更改游戏目录后主进程会清空旧目录的版本选择；若新目录已有版本，自动选中最新的第一个，
   // 避免主页显示着版本但「版本设置」因 settings.version 为空而无反应、下载页一直显示未选择版本。
   async function applyGameDirChange(state, dir) {
@@ -262,22 +276,24 @@
       PCL.render();
     });
 
-    PCL.$('#setGameTitle', root)?.addEventListener('change', (e) => PCL.saveSettings({ gameTitle: e.target.value.trim() }));
-    PCL.$('#setCustomInfo', root)?.addEventListener('change', (e) => PCL.saveSettings({ customInfo: e.target.value.trim() }));
+    PCL.$('#setGameTitle', root)?.addEventListener('change', (e) => { void saveSettingsSafely({ gameTitle: e.target.value.trim() }); });
+    PCL.$('#setCustomInfo', root)?.addEventListener('change', (e) => { void saveSettingsSafely({ customInfo: e.target.value.trim() }); });
     PCL.$('#setIsolation', root)?.addEventListener('change', async (e) => {
       const enabled = e.target.value === '1';
       await PCL.saveSettings({ versionIsolation: enabled });
       PCL.$$('[data-switch="versionIsolation"]', root).forEach((x) => x.classList.toggle('on', enabled));
     });
-    PCL.$('#setVisibility', root)?.addEventListener('change', (e) => PCL.saveSettings({ launcherVisibility: e.target.value }));
-    PCL.$('#setPriority', root)?.addEventListener('change', (e) => PCL.saveSettings({ processPriority: e.target.value }));
-    PCL.$('#setFullscreen', root)?.addEventListener('change', (e) => PCL.saveSettings({ fullscreen: e.target.value === '1' }));
-    PCL.$('#setOptimizeMem', root)?.addEventListener('change', (e) => {
-      PCL.saveSettings({ optimizeMem: e.target.value === '1' });
-      PCL.toast(e.target.value === '1' ? '已开启全局 G1GC 内存优化' : '已关闭全局内存优化', 'success', 1800);
+    PCL.$('#setVisibility', root)?.addEventListener('change', (e) => { void saveSettingsSafely({ launcherVisibility: e.target.value }); });
+    PCL.$('#setPriority', root)?.addEventListener('change', (e) => { void saveSettingsSafely({ processPriority: e.target.value }); });
+    PCL.$('#setFullscreen', root)?.addEventListener('change', (e) => { void saveSettingsSafely({ fullscreen: e.target.value === '1' }); });
+    PCL.$('#setOptimizeMem', root)?.addEventListener('change', async (e) => {
+      const on = e.target.value === '1';
+      if (await saveSettingsSafely({ optimizeMem: on })) {
+        PCL.toast(on ? '已开启全局 G1GC 内存优化' : '已关闭全局内存优化', 'success', 1800);
+      }
     });
-    PCL.$('#setGlobalJvmArgs', root)?.addEventListener('change', (e) => PCL.saveSettings({ jvmArgs: e.target.value.trim() }));
-    PCL.$('#setGlobalGameArgs', root)?.addEventListener('change', (e) => PCL.saveSettings({ gameArgs: e.target.value.trim() }));
+    PCL.$('#setGlobalJvmArgs', root)?.addEventListener('change', (e) => { void saveSettingsSafely({ jvmArgs: e.target.value.trim() }); });
+    PCL.$('#setGlobalGameArgs', root)?.addEventListener('change', (e) => { void saveSettingsSafely({ gameArgs: e.target.value.trim() }); });
     PCL.$('#setWindowMode', root)?.addEventListener('change', async (e) => {
       await PCL.saveSettings({ windowMode: e.target.value });
       PCL.render();
@@ -294,6 +310,7 @@
         }
       } catch (e) {
         input.value = String(PCL.normalizeGameDimension(PCL.state.settings[key], fallback));
+        PCL.reportActionError('保存游戏窗口大小', e);
       }
     };
     PCL.$('#setW', root)?.addEventListener('change', (e) => saveGameDimension(e.target, 'gameWidth', '窗口宽度', 854));
@@ -927,7 +944,7 @@
         PCL.toast('游戏目录已更新', 'success', 1600);
         PCL.render();
       } catch (err) {
-        PCL.toast('切换游戏目录失败：' + String((err && err.message) || err), 'error', 4200);
+        PCL.toast('切换游戏目录失败：' + PCL.errorText(err), 'error', 4200);
       } finally {
         if (btn) btn.disabled = false;
       }
@@ -948,7 +965,7 @@
       } catch (err) {
         input.disabled = false;
         input.value = state.settings.gameDir || '';
-        PCL.toast('切换游戏目录失败：' + String((err && err.message) || err), 'error', 4200);
+        PCL.toast('切换游戏目录失败：' + PCL.errorText(err), 'error', 4200);
       }
     });
     PCL.$$('input[name="mirror"]', root).forEach((r) =>
@@ -1007,20 +1024,17 @@
         PCL.toast('打开日志目录失败：' + String(e.message || e).replace(/^Error invoking remote method .*?: /, ''), 'error', 3200);
       }
     });
-    PCL.$('#setUpdateUrl', root)?.addEventListener('change', (e) => {
-      PCL.saveSettings({ updateManifestUrl: e.target.value.trim() });
-      PCL.toast('更新清单地址已保存', 'success', 1600);
+    PCL.$('#setUpdateUrl', root)?.addEventListener('change', async (e) => {
+      if (await saveSettingsSafely({ updateManifestUrl: e.target.value.trim() })) PCL.toast('更新清单地址已保存', 'success', 1600);
     });
-    PCL.$('#setCfKey', root)?.addEventListener('change', (e) => {
-      PCL.saveSettings({ curseForgeApiKey: e.target.value.trim() });
-      PCL.toast('CurseForge 官方 Key 已保存', 'success', 1600);
+    PCL.$('#setCfKey', root)?.addEventListener('change', async (e) => {
+      if (await saveSettingsSafely({ curseForgeApiKey: e.target.value.trim() })) PCL.toast('CurseForge 官方 Key 已保存', 'success', 1600);
     });
     PCL.$('#btnCfKey', root)?.addEventListener('click', () =>
       API.openExternal('https://console.curseforge.com/?#api-keys')
     );
-    PCL.$('#setMsClientId', root)?.addEventListener('change', (e) => {
-      PCL.saveSettings({ msClientId: e.target.value.trim() });
-      PCL.toast('微软登录 Client ID 已保存', 'success', 1600);
+    PCL.$('#setMsClientId', root)?.addEventListener('change', async (e) => {
+      if (await saveSettingsSafely({ msClientId: e.target.value.trim() })) PCL.toast('微软登录 Client ID 已保存', 'success', 1600);
     });
     bindSwitch(root, 'versionIsolation', state);
     bindSwitch(root, 'autoCheckUpdates', state);
