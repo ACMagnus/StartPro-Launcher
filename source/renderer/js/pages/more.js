@@ -1051,33 +1051,40 @@
       footer: `<button class="btn" data-open-update>打开更新目录</button><button class="btn" data-dl-update>仅下载</button><button class="btn primary" data-install-update>立即更新并重启</button>`,
       onMount: (wrap, close) => {
         wrap.querySelector('[data-open-update]')?.addEventListener('click', () => API.update.openDir());
+        const updateErr = (e, fallback) => {
+          const msg = String((e && e.message) || e || fallback).replace(/^Error invoking remote method .*?: /, '').replace(/^Error:\s*/, '').trim();
+          return msg || fallback;
+        };
         wrap.querySelector('[data-dl-update]')?.addEventListener('click', async (e) => {
           const btn = e.currentTarget;
           btn.disabled = true;
           btn.textContent = '下载中…';
-          const d = await API.update.download(r);
-          if (!d.ok) {
+          try {
+            const d = await API.update.download(r);
+            if (!d || d.ok === false) throw new Error((d && d.error) || '下载失败');
+            btn.textContent = '已下载';
+            PCL.toast(`更新包已下载：${d.file || ''}`, 'success', 5000);
+          } catch (err) {
             btn.disabled = false;
             btn.textContent = '仅下载';
-            PCL.toast(d.error || '下载失败', 'error', 5000);
-            return;
+            PCL.toast(updateErr(err, '下载失败'), 'error', 5000);
           }
-          PCL.toast(`更新包已下载：${d.file}`, 'success', 5000);
         });
         wrap.querySelector('[data-install-update]')?.addEventListener('click', async (e) => {
           const btn = e.currentTarget;
           btn.disabled = true;
           btn.textContent = '下载并准备更新…';
-          const d = await API.update.install(r);
-          if (!d.ok) {
+          try {
+            const d = await API.update.install(r);
+            if (!d || d.ok === false) throw new Error((d && d.error) || '自动更新失败');
+            btn.textContent = '正在重启…';
+            PCL.toast('更新已准备，启动器即将重启完成安装', 'success', 4000);
+            close();
+          } catch (err) {
             btn.disabled = false;
             btn.textContent = '立即更新并重启';
-            PCL.toast(d.error || '自动更新失败', 'error', 6000);
-            return;
+            PCL.toast(updateErr(err, '自动更新失败'), 'error', 6000);
           }
-          btn.textContent = '正在重启…';
-          PCL.toast('更新已准备，启动器即将重启完成安装', 'success', 4000);
-          close();
         });
       },
     });

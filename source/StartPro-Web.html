@@ -3323,7 +3323,7 @@ body:has(.launch-power) .web-note{display:none}
       <div class="brand">
         <span class="brand-mark">SPL</span>
         <span class="brand-logo">StartPro</span>
-        <span class="brand-ver" id="brandVer">1.5.50</span><span class="web-tag">WEB</span>
+        <span class="brand-ver" id="brandVer">1.5.51</span><span class="web-tag">WEB</span>
       </div>
       <div class="vdtb" id="vdBar" hidden>
         <button class="vd-back" id="vdBack" title="返回">
@@ -3659,7 +3659,7 @@ window.Icons = (() => {
   ]);
 
   const MOCK_LAUNCHER_LOGS = [
-    '2026-12-21T07:30:00.000Z [INFO] [app] 启动器已启动 | {"version":"1.5.50","platform":"linux","logLevel":"info"}',
+    '2026-12-21T07:30:00.000Z [INFO] [app] 启动器已启动 | {"version":"1.5.51","platform":"linux","logLevel":"info"}',
     '2026-12-21T07:30:00.120Z [INFO] [window] 创建主窗口 | {"width":1024,"height":640}',
     '2026-12-21T07:30:01.200Z [INFO] [settings] 保存设置 | {"keys":["logLevel"],"logLevel":"debug"}',
     '2026-12-21T07:30:01.250Z [INFO] [settings] 日志级别已切换 | {"level":"debug","file":"浏览器预览不写入本地日志"}',
@@ -3669,7 +3669,7 @@ window.Icons = (() => {
     '2026-12-21T07:30:15.000Z [INFO] [settings] 保存设置 | {"keys":["aiApiKey"],"aiApiKey":"***"}',
   ];
   const MOCK_LAUNCHER_HISTORY = [
-    '2026-12-21T07:20:00.000Z [INFO] [app] 历史轮转日志：启动器上次运行记录 | {"version":"1.5.50","note":"rotated"}',
+    '2026-12-21T07:20:00.000Z [INFO] [app] 历史轮转日志：启动器上次运行记录 | {"version":"1.5.51","note":"rotated"}',
     '2026-12-21T07:20:02.000Z [INFO] [update] 更新检查完成 | {"hasUpdate":false}',
   ];
   const mockLogSummary = (lines) => {
@@ -3731,7 +3731,7 @@ window.Icons = (() => {
     const conclusion = counts.fail ? `发现 ${counts.fail} 个必须处理的问题` : counts.warn ? `发现 ${counts.warn} 个建议优化项` : '全部通过，可以放心启动';
     const text = [
       'StartPro Launcher 诊断与日志报告',
-      '启动器版本: 1.5.50',
+      '启动器版本: 1.5.51',
       '运行平台: 浏览器预览 · 网页版',
       `生成时间: ${new Date().toLocaleString('zh-CN', { hour12: false })}`,
       `诊断时间: ${new Date(result.generatedAt || Date.now()).toLocaleString('zh-CN', { hour12: false })}`,
@@ -4982,7 +4982,11 @@ window.Icons = (() => {
     return `rgba(${r}, ${g}, ${b}, ${a})`;
   }
 
+  let musicSeq = 0;
   PCL.applyMusic = async () => {
+    // 读取音乐数据是异步的：期间用户可能又关闭音乐、清除音乐或切换了另一首。
+    // 用序号丢弃过期调用，并在每次 await 后重新核对当前设置，避免旧请求晚到反而开始播放旧曲目。
+    const seq = ++musicSeq;
     const s = (PCL.state && PCL.state.settings) || {};
     if (!PCL.bgAudio) {
       PCL.bgAudio = new Audio();
@@ -4990,17 +4994,30 @@ window.Icons = (() => {
       PCL.bgAudio.volume = 0.35;
       PCL.bgAudio.addEventListener('error', () => {});
     }
+    const audio = PCL.bgAudio;
     if (!s.playMusic) {
-      try { PCL.bgAudio.pause(); } catch {}
+      try { audio.pause(); } catch {}
       return;
     }
-    if (PCL.bgAudio.dataset.path !== String(s.backgroundMusic || '')) {
-      const r = await API.personal.getMusic();
-      if (!r.ok) return;
-      PCL.bgAudio.src = r.dataUrl;
-      PCL.bgAudio.dataset.path = String(s.backgroundMusic || '');
+    const wantedPath = String(s.backgroundMusic || '');
+    if (audio.dataset.path !== wantedPath) {
+      let r;
+      try { r = await API.personal.getMusic(); } catch { r = null; }
+      if (seq !== musicSeq) return;
+      const now = (PCL.state && PCL.state.settings) || {};
+      if (!now.playMusic) {
+        try { audio.pause(); } catch {}
+        return;
+      }
+      if (String(now.backgroundMusic || '') !== wantedPath) return;
+      if (!r || !r.ok || !r.dataUrl) return;
+      audio.src = r.dataUrl;
+      audio.dataset.path = wantedPath;
     }
-    try { await PCL.bgAudio.play(); } catch {}
+    if (seq !== musicSeq) return;
+    const latest = (PCL.state && PCL.state.settings) || {};
+    if (!latest.playMusic || String(latest.backgroundMusic || '') !== wantedPath) return;
+    try { await audio.play(); } catch {}
   };
 
   PCL.applyPersonal = async () => {
@@ -11189,33 +11206,40 @@ window.Icons = (() => {
       footer: `<button class="btn" data-open-update>打开更新目录</button><button class="btn" data-dl-update>仅下载</button><button class="btn primary" data-install-update>立即更新并重启</button>`,
       onMount: (wrap, close) => {
         wrap.querySelector('[data-open-update]')?.addEventListener('click', () => API.update.openDir());
+        const updateErr = (e, fallback) => {
+          const msg = String((e && e.message) || e || fallback).replace(/^Error invoking remote method .*?: /, '').replace(/^Error:\s*/, '').trim();
+          return msg || fallback;
+        };
         wrap.querySelector('[data-dl-update]')?.addEventListener('click', async (e) => {
           const btn = e.currentTarget;
           btn.disabled = true;
           btn.textContent = '下载中…';
-          const d = await API.update.download(r);
-          if (!d.ok) {
+          try {
+            const d = await API.update.download(r);
+            if (!d || d.ok === false) throw new Error((d && d.error) || '下载失败');
+            btn.textContent = '已下载';
+            PCL.toast(`更新包已下载：${d.file || ''}`, 'success', 5000);
+          } catch (err) {
             btn.disabled = false;
             btn.textContent = '仅下载';
-            PCL.toast(d.error || '下载失败', 'error', 5000);
-            return;
+            PCL.toast(updateErr(err, '下载失败'), 'error', 5000);
           }
-          PCL.toast(`更新包已下载：${d.file}`, 'success', 5000);
         });
         wrap.querySelector('[data-install-update]')?.addEventListener('click', async (e) => {
           const btn = e.currentTarget;
           btn.disabled = true;
           btn.textContent = '下载并准备更新…';
-          const d = await API.update.install(r);
-          if (!d.ok) {
+          try {
+            const d = await API.update.install(r);
+            if (!d || d.ok === false) throw new Error((d && d.error) || '自动更新失败');
+            btn.textContent = '正在重启…';
+            PCL.toast('更新已准备，启动器即将重启完成安装', 'success', 4000);
+            close();
+          } catch (err) {
             btn.disabled = false;
             btn.textContent = '立即更新并重启';
-            PCL.toast(d.error || '自动更新失败', 'error', 6000);
-            return;
+            PCL.toast(updateErr(err, '自动更新失败'), 'error', 6000);
           }
-          btn.textContent = '正在重启…';
-          PCL.toast('更新已准备，启动器即将重启完成安装', 'success', 4000);
-          close();
         });
       },
     });

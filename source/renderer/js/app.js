@@ -562,7 +562,11 @@
     return `rgba(${r}, ${g}, ${b}, ${a})`;
   }
 
+  let musicSeq = 0;
   PCL.applyMusic = async () => {
+    // 读取音乐数据是异步的：期间用户可能又关闭音乐、清除音乐或切换了另一首。
+    // 用序号丢弃过期调用，并在每次 await 后重新核对当前设置，避免旧请求晚到反而开始播放旧曲目。
+    const seq = ++musicSeq;
     const s = (PCL.state && PCL.state.settings) || {};
     if (!PCL.bgAudio) {
       PCL.bgAudio = new Audio();
@@ -570,17 +574,30 @@
       PCL.bgAudio.volume = 0.35;
       PCL.bgAudio.addEventListener('error', () => {});
     }
+    const audio = PCL.bgAudio;
     if (!s.playMusic) {
-      try { PCL.bgAudio.pause(); } catch {}
+      try { audio.pause(); } catch {}
       return;
     }
-    if (PCL.bgAudio.dataset.path !== String(s.backgroundMusic || '')) {
-      const r = await API.personal.getMusic();
-      if (!r.ok) return;
-      PCL.bgAudio.src = r.dataUrl;
-      PCL.bgAudio.dataset.path = String(s.backgroundMusic || '');
+    const wantedPath = String(s.backgroundMusic || '');
+    if (audio.dataset.path !== wantedPath) {
+      let r;
+      try { r = await API.personal.getMusic(); } catch { r = null; }
+      if (seq !== musicSeq) return;
+      const now = (PCL.state && PCL.state.settings) || {};
+      if (!now.playMusic) {
+        try { audio.pause(); } catch {}
+        return;
+      }
+      if (String(now.backgroundMusic || '') !== wantedPath) return;
+      if (!r || !r.ok || !r.dataUrl) return;
+      audio.src = r.dataUrl;
+      audio.dataset.path = wantedPath;
     }
-    try { await PCL.bgAudio.play(); } catch {}
+    if (seq !== musicSeq) return;
+    const latest = (PCL.state && PCL.state.settings) || {};
+    if (!latest.playMusic || String(latest.backgroundMusic || '') !== wantedPath) return;
+    try { await audio.play(); } catch {}
   };
 
   PCL.applyPersonal = async () => {
