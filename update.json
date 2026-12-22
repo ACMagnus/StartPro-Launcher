@@ -1,8 +1,8 @@
 {
-  "version": "1.5.42",
-  "notes": "整合包安装更安全：修复 CurseForge 覆盖路径绕过版本元数据保护；Modrinth 与 CurseForge 整合包在安装原版与加载器前完成路径、冲突与清单预检；失败时清理未完成版本及本轮新建底座并保留已有版本。27 组离线回归、58 步界面冒烟、源码与 asar 真实自检及发行完整性校验 14/14 通过。",
-  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.42/StartPro-Launcher-1.5.42.zip",
-  "sha256": "face7ddf1336bd81be965141dc6a4afda16667dc8725b36749b0042f6e8493b1",
-  "size": 105472411,
+  "version": "1.5.43",
+  "notes": "加载器安装更可靠：Fabric / Quilt / Forge / NeoForge 在安装原版或下载安装器前先做名称冲突与配置预检；配置、依赖、安装器下载或运行失败时清理本轮新建的基础版本与未完成加载器目录，保留已有版本与共享缓存。自定义名称的 Quilt 版本也能在版本列表正确识别。28 组离线回归、58 步界面冒烟、真实网络自检与发行完整性校验 14/14 通过。",
+  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.43/StartPro-Launcher-1.5.43.zip",
+  "sha256": "b2373f70c298cdf418dcaa6b8db19eddacfe378d0fa1e24097b7ef09f55a80a7",
+  "size": 105474051,
   "publishedAt": "2026-12-22"
 }
