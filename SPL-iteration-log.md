@@ -1779,3 +1779,40 @@
   - `crash:openDir` 目前校验目标存在且为文件夹，但尚未限制只能打开当前游戏目录内的崩溃目录；`open:external` 的系统调用失败仍未显式反馈。后续可继续审计系统集成入口。
   - 历史遗留同前：ZIP64/分卷/特殊 ZIP、分段 `.tmp` 跨进程恢复、NeoForge/Forge 实机安装、Quilt 镜像回退（BMCLAPI 404）；下载站移动端 390px 布局不在迭代优化范围；外部网络 503/超时仍偶发（本轮线上 update.json 首轮遇一次 503，重试成功）。
 - 本轮结束：2026-12-23 05:00（自 2026-12-23 04:14:26 起实际迭代约 46 分钟）。
+
+### 1.5.59：外部链接协议校验与崩溃目录范围收紧
+
+- 起始检查：2026-12-23 05:10:51 开始；工作区干净，`HEAD=origin/main=6d913f34a250262c3040cc2ff9ef071c24c40d2c`（`Log 1.5.58 iteration`），远端无新提交；源码 `package.json` 为 1.5.58；两份迭代日志逐字节一致，末尾为完整 1.5.58 记录，无错峰改动。
+- 确认的问题与旧代码复现：
+  1. **外部链接缺少协议校验与失败反馈**：`main.js` 的 `open:external` 直接调用 `shell.openExternal(url)`，不校验协议也不等待结果，渲染层没有捕获失败，错误会落到全局「操作失败」；`setWindowOpenHandler` 同样直接调用且不处理 Promise 拒绝。`renderer/js/api.js` 浏览器预览直接 `window.open`，对 `javascript:` 等无拦截。
+  2. **崩溃目录打开范围过宽**：`main.js` 的 `crash:openDir` 只校验路径存在且是文件夹，可打开渲染层传入的任意目录，未限定在当前游戏目录与当前隔离版本的崩溃报告/日志目录内；`core/crash.js` 的候选列表逻辑内嵌在 `collectCandidates` 中，无法复用做白名单。
+  - 旧代码复现：在 1.5.58 基线副本 `/tmp/spl1559-repro-old` 上运行新版测试。`scripts/main-launch-test.js` RC=1，首个新增断言「打开 http/https/mailto 外部链接会校验并等待系统打开成功」失败（`/tmp/spl1559-old-main.log`）；`scripts/ui-smoke.js` 103 步 RC=1，收尾报 JS 错误 `EVAL: Error: 打开反馈链接失败未提示具体操作: 操作失败：只支持打开 http、https 或 mailto 链接`（`/tmp/spl1559-old-ui.log`）。
+- 本轮改动：
+  - `main.js`：新增 `normalizeExternalUrl` / `openExternalChecked`，只允许 `http:`、`https:`、`mailto:`，拒绝空值、控制字符、超长地址与 `file://`、`javascript:` 等非法协议；等待 `shell.openExternal` 并把系统失败包装为「系统无法打开该链接：…」；`open:external` 与 `setWindowOpenHandler` 统一走该入口，新窗口打开失败记录主进程日志。
+  - `core/crash.js`：新增并导出 `crashDirs(gameDir, versionId, isolation)`，列出版本隔离目录（如启用）优先、其次全局的 `crash-reports` / `logs` 并去重；`collectCandidates` 复用该函数。
+  - `main.js` 的 `crash:openDir` 只允许打开 `crashDirs` 白名单内目录（Windows 下忽略大小写），越界报「崩溃目录不在当前游戏目录内」；缺失/非文件夹保留「崩溃目录不存在或已被移动」「崩溃目录不是文件夹」，成功返回 `{ok:true, dir: target}`。
+  - `renderer/js/app.js` 新增 `PCL.openExternal(url, title)`，统一捕获 IPC reject 与 `{ok:false,error}` 并调用 `reportActionError`；下载页 Star Moon 官网、主页微软设备码登录、帮助/关于/相关链接、反馈页 GitHub Issues、设置页 CurseForge 控制台全部切到该入口，失败提示「打开链接失败：…」「打开反馈页失败：…」等。`renderer/js/api.js` 浏览器预览 `openExternal` 同步做协议白名单校验并返回明确错误。
+  - 测试：`scripts/crash-test.js` 7→9 项（版本隔离目录优先列出四项、关闭隔离/无版本只保留全局并去重）；`scripts/main-launch-test.js` 123→128 项（测试桩新增 `openedExternal` / `openExternalError` 与异步 `shell.openExternal`，覆盖 http/https/mailto 成功与规范化、危险/非法/空白链接拒绝且不调用系统、系统失败文案、崩溃目录缺失/为文件/越界拒绝且不调用 `openPath`、全局与隔离崩溃目录成功打开并返回实际 `dir`）；`scripts/ui-smoke.js` 102→103 步，新增「更多·外部链接打开失败提示具体操作」，在反馈页与「关于」页模拟 IPC 拒绝和 `{ok:false,error}` 校验具体提示、无「操作失败」/IPC 前缀/未处理 rejection，并用浏览器预览 `openExternal` 验证 `javascript:alert(1)` 与 `not a url` 被拒。
+  - 版本与文档：`package.json`、`package-lock.json`、`main.js` UA、`core/{accounts,curseforge,diagnostics,modrinth,net}.js`、`renderer/index.html`、`renderer/js/api.js`、`scripts/{diagnostics-report-test,logger-test,log-viewer-test,main-launch-test,ui-smoke}.js`、`运行说明.txt` 全部从 1.5.58 升至 1.5.59；两份 README 当前版本、配置安全/崩溃分析表项、`## v1.5.59 修复`、ui-smoke 103 步与 main-launch-test 128 项说明、`verify-release` 示例路径更新并逐字节一致；重建 `StartPro-Web.html` 700,317 B，含 4 处 `1.5.59`、0 处 `1.5.58`。
+- 验证结果（全部在发布前完成）：
+  - 语法：84 个 JS 文件 `node --check` 全部通过（`JS_CHECKED=84 FAIL=0`）；`git diff --check` 通过。
+  - 离线回归：28 组测试在源码（`NODE_PATH`，`/tmp/spl1559-tests/`）、发行 asar 解包 `/tmp/spl1559-asar-env`（`env -u NODE_PATH`，`/tmp/spl1559-tests-asar-env/`）、源码包解压 `/tmp/spl1559-src-unzip`（`NODE_PATH`，`/tmp/spl1559-tests-src-unzip/`）三环境均 `TOTAL=28 FAIL=0`。关键计数：main-launch 128/128、crash 9/9、content 24/24、config 43/43、version 47/47、net 41/41、curseforge 29/29、repair 31/31、loader 26/26、servers 25/25、launch-session 24/24、accounts 22/22、packexport 22/22、logger 21/21、lan 20/20、java 19/19、updater 19/19、modrinth 19/19、window-state 19/19、diagnostics-report 18/18、log-viewer 17/17、installer 13/13、install 7/7、saves 6/6、starmoon 6/6、authlib 4/4，launch 与 diagnostics 通过。
+  - 界面冒烟：103 步在 6 个环境全部通过，每份日志 103 个 ` … ok`、RC=0、输出「界面冒烟测试通过：无 JS 异常」：源码 `renderer/index.html`（`/tmp/spl1559-ui-src.log`）、源码 `StartPro-Web.html`（`/tmp/spl1559-ui-src-web.log`）、asar 解包 `renderer/index.html`（`/tmp/spl1559-ui-asar-index.log`）、发行目录 `StartPro-Web.html`（`/tmp/spl1559-ui-release-web.log`）、源码包解压 `StartPro-Web.html`（`/tmp/spl1559-ui-src-unzip-web.log`）、完整包解压 `StartPro-Web.html`（`/tmp/spl1559-ui-full-web.log`）；网页单页运行器为 `/tmp/spl1559-ui-web.js`。
+  - 真实网络自检：`PCL2_TEST_DIR=/tmp/spl1559-selftest node scripts/selftest.js 1.21.4 --full` 通过，用时 41.7 s，日志 `/tmp/spl1559-selftest.log`：客户端 27.0 MB SHA-1 与官方清单一致、classpath 71 项缺失 0 / Java 21、命令行 `-Dminecraft.launcher.version=1.5.59`、Fabric 0.20.1 classpath 79 项、Modrinth 搜索 39 条首条 Sodium、启动链路 OK、退出码 0。
+  - 发行完整性：`resources/app.asar` 单独 `verify-release` 12/12（`/tmp/spl1559-verify-asar.log`，1,756,484 B、92 条目、SHA-256 `789e73d0452f309bdfa1e9032d2f6d0a3cbb4222b32d4d81c4d03ca54bac2b3b`）；发行目录 14/14（`/tmp/spl1559-verify-release.log`）；完整包解压 `/tmp/spl1559-full-unzip/StartPro-Launcher-1.5.59` 14/14（`/tmp/spl1559-verify-full.log`）。`StartPro-Web.html` 700,317 B、SHA-256 `c44cc1c07182e5b7e75289d7860e036e6268b23f9920bcf90010561f2c99e88e`（源码/发行目录/完整包一致）。
+- 发布：是，已发布 v1.5.59（https://github.com/ACMagnus/StartPro-Launcher/releases/tag/v1.5.59 ）。
+  - 功能提交 `a1714e266c3fba7cd1da8d4c8bef26611a76fee9`（`Release 1.5.59: validate external links and constrain crash directory opens`，26 files changed, 287 insertions(+), 100 deletions(-)），附注标签 `v1.5.59`（tag 对象 `9aae7f4a65dfe96c83c0d9fef68e910814a68cc9`，指向 `a1714e2…`）；`git push origin main` 与 `git push origin v1.5.59` 成功。
+  - `gh release create v1.5.59` 成功：Release 非 draft/非 prerelease，`publishedAt=2026-12-22T21:49:42Z`（北京时间 2026-12-23 05:49:42），三附件 state 均为 `uploaded`（完整包 105,145,342 B、源码包 1,165,447 B、校验文件 197 B）。
+  - `StartPro-Launcher-1.5.59.zip`（105,145,342 B）SHA-256：`7d8e9c2b02a04508a8c1dfeb7ae5a45ec7c9f8ee4bb95a00e0f2548a5970bbd4`。
+  - `StartPro-Launcher-1.5.59-source.zip`（1,165,447 B、109 条目、无 `node_modules`）SHA-256：`26002ca026e5948145ba2cc082174a146f5cd862e453f764336c112643369f33`。
+  - `StartPro-Launcher-1.5.59-SHA256SUMS.txt`（197 B）SHA-256：`54b5d12cb9054b479fb5d27b111d8a200c61e0e518a938d13b034a33fbbd127e`。
+  - 下载站同步提交 `3e32351a7f82318799796d55783e772dc4370845`（`Sync download site to 1.5.59`，已推送）：`index.html` 381,963 B、导航/首屏/流程说明/下载卡及全部下载链接切到 1.5.59，文案改为「外部链接校验与崩溃目录收紧」，两包 SHA-256 更新为实际值，新增 1.5.59 当前日志卡并把 1.5.58 改为「版本回顾」；`update.json` 955 B、version 1.5.59、notes 概括本轮修复与回归、url 指向 v1.5.59 完整包、sha256/size 为实际值、publishedAt `2026-12-23`；`SHA256SUMS.txt` 与根目录 1.5.59 校验文件逐字节一致。
+- 发布后复核：
+  - Release 附件回下载：`gh release download v1.5.59` 回下载完整包、源码包与校验文件至 `/tmp/spl1559-release-download/`，三份均与本地 `cmp` 逐字节一致，`sha256sum -c StartPro-Launcher-1.5.59-SHA256SUMS.txt` 两包均 OK；完整包直链 `curl -sIL` 经 302 后返回 HTTP 200、`content-type: application/octet-stream`、`content-length: 105145342`。
+  - 在线更新链路：仓库源码中用 `core/updater.js` 模拟旧版 1.5.58 调用 `check('', '1.5.58')`，识别 1.5.59（`hasUpdate:true`、`size:105145342`、`sha256:7d8e9c2b…`、URL 指向 v1.5.59 完整包）；`stageUpdate` 下载、校验并解压至 `/tmp/spl1559-online-stage/staging-1.5.59/StartPro-Launcher-1.5.59`，暂存 `resources/app.asar` 1,756,484 B、SHA-256 `789e73d0…`，`StartPro-Web.html` 700,317 B、SHA-256 `c44cc1c0…`，与发行目录一致；`StartPro Launcher.exe`、`start.bat` 均存在，输出 `ONLINE_UPDATE_CHAIN_OK`（`/tmp/spl1559-online-update.log`）。
+  - 线上核对：用带 cache-busting 的 `curl` 轮询确认三个文件均返回 200 且与仓库逐字节一致：`index.html` 381,963 B（SHA-256 `0f5041ab6fd396a0d7d51cfd83e8d3ed146a65f8f782065b41a0d4114932684b`）、`update.json` 955 B（SHA-256 `5a2d13562ab32d181a75787658ae58cf1959fb87fd13183318bcba146059c575`，version 1.5.59、size 105145342、sha256/url 为实际值）、`SHA256SUMS.txt` 197 B（SHA-256 `54b5d12c…`）；证据 `/tmp/spl1559-online-index.html`、`/tmp/spl1559-online-update.json`、`/tmp/spl1559-online-SHA256SUMS.txt`。
+- 遗留/下轮优先：
+  - Windows 实机 Electron、`shell.openExternal` / `shell.openPath` 的真实系统错误文案、真实更新替换脚本与真实点击安装仍未在 Windows 实机验证；`shell.showItemInFolder` 无返回值，备份/截图「在文件夹中显示」仍只能校验文件存在与路径解析。
+  - `crashDirs` 目前按路径字符串白名单（Windows 下忽略大小写），尚未解析符号链接真实路径；`setWindowOpenHandler` 对新窗口链接失败只写主进程 warn 日志而无界面 toast。
+  - 历史遗留同前：ZIP64/分卷/特殊 ZIP、分段 `.tmp` 跨进程恢复、NeoForge/Forge 实机安装、Quilt 镜像回退（BMCLAPI 404）；下载站移动端 390px 布局不在迭代优化范围；外部网络 503/超时仍偶发。
+- 本轮结束：2026-12-23 05:53（自 2026-12-23 05:10:51 起实际迭代约 42 分钟）。
