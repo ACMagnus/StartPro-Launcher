@@ -1,8 +1,8 @@
 {
-  "version": "1.5.47",
-  "notes": "自定义启动器图标与截图缩略图修复：设置页可自选图标、立即生效、重启沿用并恢复默认，无效图片不会覆盖配置；截图缩略图失败后重渲染不再重复请求，手动刷新可重试。config-test 40 项、main-launch-test 103 项、ui-smoke 65 步；28 组离线回归、六环境界面冒烟、1.21.4 真实网络自检与发行完整性校验 14/14 全部通过。",
-  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.47/StartPro-Launcher-1.5.47.zip",
-  "sha256": "06c5f5da508c60b2a22877ff0b87f420457d6da1c77d24516c9ad2465649d58c",
-  "size": 105481526,
+  "version": "1.5.48",
+  "notes": "更改游戏目录后自动选中可用版本：设置页手动输入或选择新目录后，若新目录有版本且当前选择无效，自动选中最新的第一个可用版本并保存，同时清理旧目录/旧版本缓存，修复主页版本设置按钮无反应与下载页未选择版本；切换失败会提示并恢复输入框。网页预览配置备份与桌面版对齐，排除 launcherIcon 与 backgroundCleared。ui-smoke 68 步；28 组离线回归、六环境界面冒烟、1.21.4 真实网络自检与发行完整性校验 14/14 全部通过。",
+  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.48/StartPro-Launcher-1.5.48.zip",
+  "sha256": "da7474d8c58007d6c3a60f57197b9272494d7706d5628c5f683926fcae10a3e6",
+  "size": 105482750,
   "publishedAt": "2026-12-22"
 }
