@@ -901,7 +901,7 @@ async function main() {
     checks: [
       {
         group: 'runtime', id: 'runtime', title: '运行环境', status: 'pass',
-        detail: `StartPro 1.5.59 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
+        detail: `StartPro 1.5.60 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
       },
       {
         group: 'java', id: 'match', title: 'Java 版本匹配', status: 'warn', detail: '当前版本需要 Java 21',
@@ -916,7 +916,7 @@ async function main() {
     'diagnostics:copyReport 重算评分并把脱敏诊断与全部启动器日志写入剪贴板',
     diagCopy && diagCopy.ok === true && diagCopy.score === 92 && diagCopy.lines >= 3 && diagCopy.selectedFile === 'all'
       && diagCopy.scopeLabel === '全部日志（含轮转历史）' && diagCopy.bytes === Buffer.byteLength(diagClip, 'utf8')
-      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.59')
+      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.60')
       && diagClip.includes('综合评分: 92 / 100（通过 1 · 警告 1 · 失败 0 · 提示 0）')
       && diagClip.includes('检查结论: 发现 1 个建议优化项')
       && diagClip.includes('日志范围: 全部日志（含轮转历史）') && diagClip.includes('附带日志行数: ')
@@ -1647,6 +1647,69 @@ async function main() {
   ok('版本隔离开启时允许打开当前版本的崩溃目录并返回实际路径',
     openedIsolatedCrash && openedIsolatedCrash.ok === true && openedIsolatedCrash.dir === isolatedCrashReports
       && scenario.openedPaths.includes(isolatedCrashReports));
+
+  // 崩溃分析会按界面当前版本（配置未选版本时回退为版本列表第一项）读取隔离目录，
+  // 打开时也必须沿用本次分析的版本，不能退回空版本只认全局目录。
+  const analyzedVersion = '隔离分析版本';
+  const analyzedCrashDir = path.join(gameDir, 'versions', analyzedVersion, 'crash-reports');
+  const analyzedCrashFile = path.join(analyzedCrashDir, 'crash-2026-12-23_06.00.00-client.txt');
+  fs.mkdirSync(analyzedCrashDir, { recursive: true });
+  fs.writeFileSync(analyzedCrashFile,
+    `---- Minecraft Crash Report ----\n// 隔离目录分析测试\nTime: 2026-12-23 06:00:00\nDescription: Isolated crash report\nCaused by: java.lang.RuntimeException: test\n${'x'.repeat(240)}`,
+    'utf8');
+  await call('settings:set', { version: '', versionIsolation: true });
+  const analyzed = await call('crash:analyze', analyzedVersion);
+  scenario.openedPaths.length = 0;
+  const openedByVersion = await call('crash:openDir', analyzed.dir, analyzedVersion);
+  const rejectedNoVersion = await settle(call('crash:openDir', analyzed.dir));
+  ok('配置未选版本时，崩溃分析可凭本次分析版本打开其隔离崩溃目录',
+    analyzed && analyzed.ok === true && analyzed.file === analyzedCrashFile && analyzed.dir === analyzedCrashDir
+      && openedByVersion && openedByVersion.ok === true && openedByVersion.dir === analyzedCrashDir
+      && scenario.openedPaths.includes(analyzedCrashDir));
+  ok('未传分析版本时仍按当前配置的版本白名单拒绝隔离目录，避免打开错误版本的崩溃目录',
+    !!(rejectedNoVersion.error && /崩溃目录不在当前游戏目录内/.test(rejectedNoVersion.error.message || ''))
+      && scenario.openedPaths.length === 1);
+
+  // 符号链接：路径字符串在黑名单内但真实目标跑出当前游戏目录时必须拒绝，指向游戏目录内则继续允许
+  fs.rmSync(globalCrashReports, { recursive: true, force: true });
+  const linkOutsideTarget = path.join(tmp, '外部崩溃链接目标');
+  fs.mkdirSync(linkOutsideTarget, { recursive: true });
+  const linkInsideTarget = path.join(gameDir, '实际崩溃目录');
+  fs.mkdirSync(linkInsideTarget, { recursive: true });
+  let symlinkReady = false;
+  try {
+    fs.symlinkSync(linkOutsideTarget, globalCrashReports, process.platform === 'win32' ? 'junction' : 'dir');
+    symlinkReady = true;
+  } catch {}
+  let symlinkChecked = false;
+  if (symlinkReady) {
+    await call('settings:set', { version: '1.0', versionIsolation: false });
+    scenario.openedPaths.length = 0;
+    const outsideLink = await settle(call('crash:openDir', globalCrashReports));
+    const outsideRejected = !!(outsideLink.error && /崩溃目录不在当前游戏目录内/.test(outsideLink.error.message || ''))
+      && scenario.openedPaths.length === 0;
+    fs.rmSync(globalCrashReports, { recursive: true, force: true });
+    let insideLinkError = '';
+    try {
+      fs.symlinkSync(linkInsideTarget, globalCrashReports, process.platform === 'win32' ? 'junction' : 'dir');
+    } catch (err) {
+      insideLinkError = String((err && err.message) || err);
+    }
+    let insideLink = null;
+    if (!insideLinkError) {
+      scenario.openedPaths.length = 0;
+      insideLink = await call('crash:openDir', globalCrashReports);
+    }
+    const insideAllowed = !insideLinkError && insideLink && insideLink.ok === true
+      && insideLink.dir === globalCrashReports && scenario.openedPaths.includes(globalCrashReports);
+    symlinkChecked = true;
+    ok('崩溃目录符号链接指向游戏目录外时拒绝打开，指向游戏目录内时仍可打开',
+      outsideRejected && insideAllowed);
+    fs.rmSync(globalCrashReports, { recursive: true, force: true });
+    fs.mkdirSync(globalCrashReports, { recursive: true });
+  } else {
+    console.log('SKIP 当前平台无法创建目录符号链接，跳过崩溃目录符号链接边界断言');
+  }
   await call('settings:set', {
     version: prevCrashSettings.version || '',
     versionIsolation: !!prevCrashSettings.versionIsolation,

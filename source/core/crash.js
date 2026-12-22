@@ -4,6 +4,7 @@
  * Suspected Mods、Caused by 等关键行，并给出可执行的排查建议。
  */
 const fs = require('fs');
+const fsp = fs.promises;
 const path = require('path');
 const { versionGameDir } = require('./version');
 
@@ -65,6 +66,48 @@ function crashDirs(gameDir, versionId, isolation = true) {
     }
   }
   return out;
+}
+
+function comparePath(p) {
+  return process.platform === 'win32' ? String(p).toLowerCase() : String(p);
+}
+
+/** target 是否就是 base 或位于 base 目录内部（按当前平台大小写规则比较） */
+function isInsideOrSame(base, target) {
+  const rel = path.relative(comparePath(base), comparePath(target));
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
+}
+
+/**
+ * 校验崩溃目录打开请求：先按当前游戏目录/版本的白名单匹配路径，
+ * 再解析符号链接真实路径，拒绝指向游戏目录之外的链接；
+ * 目录不存在或不是文件夹时保留 ok，由调用方继续给出“不存在/不是文件夹”的明确提示。
+ */
+async function resolveCrashOpenDir({ gameDir, versionId = '', isolation = true, dir } = {}) {
+  if (!dir || typeof dir !== 'string') return { ok: false, error: '崩溃目录不存在' };
+  const target = path.resolve(dir);
+  const allowed = crashDirs(gameDir, versionId, isolation);
+  if (!allowed.some((d) => comparePath(path.resolve(d)) === comparePath(target))) {
+    return { ok: false, error: '崩溃目录不在当前游戏目录内' };
+  }
+  let realTarget;
+  try {
+    realTarget = await fsp.realpath(target);
+  } catch {
+    return { ok: true, dir: target, real: '' };
+  }
+  const st = await fsp.stat(realTarget).catch(() => null);
+  if (!st || !st.isDirectory()) return { ok: true, dir: target, real: realTarget };
+  let realGame;
+  try {
+    realGame = await fsp.realpath(path.resolve(gameDir));
+  } catch {
+    realGame = path.resolve(gameDir);
+  }
+  if (!isInsideOrSame(realGame, realTarget)) {
+    return { ok: false, error: '崩溃目录不在当前游戏目录内' };
+  }
+  return { ok: true, dir: target, real: realTarget };
 }
 
 function collectCandidates(gameDir, versionId, isolation) {
@@ -142,4 +185,4 @@ function analyze({ gameDir, versionId, isolation = true } = {}) {
   };
 }
 
-module.exports = { analyze, collectCandidates, crashDirs, readHead, readTail };
+module.exports = { analyze, collectCandidates, crashDirs, resolveCrashOpenDir, readHead, readTail };

@@ -1329,7 +1329,7 @@ function registerIpc() {
     if (!acc || acc.type !== 'msa' || !acc.accessToken) return { ok: false };
     try {
       const res = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.59' },
+        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.60' },
         signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) return { ok: false };
@@ -1380,21 +1380,26 @@ function registerIpc() {
     }
   });
 
-  handle('crash:openDir', async (e, dir) => {
+  handle('crash:openDir', async (e, dir, versionId) => {
     if (!dir || typeof dir !== 'string') throw new Error('崩溃目录不存在');
-    const gameDir = config.get('gameDir');
-    const versionId = config.get('version') || '';
-    const allowed = crash.crashDirs(gameDir, versionId, effectiveLaunch(versionId).isolation);
-    const target = path.resolve(dir);
-    const norm = (p) => (process.platform === 'win32' ? p.toLowerCase() : p);
-    if (!allowed.some((d) => norm(path.resolve(d)) === norm(target))) {
-      throw new Error('崩溃目录不在当前游戏目录内');
+    if (versionId !== undefined && versionId !== null && typeof versionId !== 'string') {
+      throw new Error('版本标识无效');
     }
-    await openDirectoryChecked(target, {
+    const gameDir = config.get('gameDir');
+    // 界面分析崩溃时会传入当前选中的版本（配置未选版本时可能是版本列表首项），
+    // 打开目录必须沿用同一版本白名单；旧调用未传版本时退回当前配置版本以保持兼容。
+    const id = typeof versionId === 'string' ? versionId : (config.get('version') || '');
+    let isolation = false;
+    try {
+      isolation = effectiveLaunch(id).isolation === true;
+    } catch {}
+    const resolved = await crash.resolveCrashOpenDir({ gameDir, versionId: id, isolation, dir });
+    if (!resolved.ok) throw new Error(resolved.error);
+    await openDirectoryChecked(resolved.dir, {
       missing: '崩溃目录不存在或已被移动',
       notDirectory: '崩溃目录不是文件夹',
     });
-    return { ok: true, dir: target };
+    return { ok: true, dir: resolved.dir };
   });
 
   // 内容管理：Mod / 资源包 / 光影包

@@ -1094,7 +1094,8 @@
 
   async function analyzeCrash() {
     const ver = PCL.currentVersion();
-    const r = await API.crash.analyze(ver ? ver.id : '');
+    const versionId = ver ? ver.id : '';
+    const r = await API.crash.analyze(versionId);
     if (!r.ok) {
       PCL.modal({
         title: '崩溃分析',
@@ -1127,7 +1128,7 @@
       footer: `<button class="btn" data-open-dir>${Icons.folder}打开崩溃目录</button><button class="btn primary" data-close>关闭</button>`,
       onMount: (wrap) => {
         wrap.querySelector('[data-open-dir]')?.addEventListener('click', () =>
-          PCL.openDir('打开崩溃目录', () => API.crash.openDir(r.dir))
+          PCL.openDir('打开崩溃目录', () => API.crash.openDir(r.dir, versionId))
         );
       },
     });

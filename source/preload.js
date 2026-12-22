@@ -123,7 +123,7 @@ contextBridge.exposeInMainWorld('pcl', {
   },
   crash: {
     analyze: (id) => invoke('crash:analyze', id),
-    openDir: (dir) => invoke('crash:openDir', dir),
+    openDir: (dir, versionId) => invoke('crash:openDir', dir, versionId),
   },
   content: {
     list: (id, kind) => invoke('content:list', { id, kind }),
