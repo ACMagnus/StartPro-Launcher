@@ -126,6 +126,17 @@ try {
   ok('导出备份剔除版本级 javaPath 并保留其它版本设置',
     exported.data.versionSettings.v1.isolation === 'on' && exported.data.versionSettings.v1.maxMemory === 3072
       && !('javaPath' in exported.data.versionSettings.v1) && !('v2' in exported.data.versionSettings));
+  const exportWithBgFlag = buildBackup({ backgroundCleared: true, backgroundImage: '/secret/bg.png' });
+  ok('背景清除标记属于本机界面状态，不写入配置备份',
+    !('backgroundCleared' in exportWithBgFlag.data) && !('backgroundImage' in exportWithBgFlag.data));
+  const d7 = dir('bg-cleared-flag');
+  fs.writeFileSync(path.join(d7, 'config.json'), JSON.stringify({ backgroundCleared: 'yes' }), 'utf8');
+  const bgDefault = new Config(dir('bg-cleared-default'));
+  const bgLoaded = new Config(d7);
+  ok('backgroundCleared 默认 false，非布尔旧值/脏数据规范化为 false',
+    bgDefault.get('backgroundCleared') === false && bgLoaded.get('backgroundCleared') === false);
+  fs.writeFileSync(path.join(d7, 'config.json'), JSON.stringify({ backgroundCleared: true }), 'utf8');
+  ok('backgroundCleared=true 在重新加载后保持开启', new Config(d7).get('backgroundCleared') === true);
   const rawImport = JSON.parse(`{
     "customInfo": "Imported",
     "maxMemory": 3072,

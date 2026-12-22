@@ -45,6 +45,7 @@ const DEFAULTS = {
   themeColor: '#1e6fd9',
   colorBackground: false,
   backgroundImage: '',
+  backgroundCleared: false, // 用户主动清除过背景，禁止再从背景目录自动回退加载
   backgroundMusic: '',
   playMusic: false,
   windowOpacity: 100,
@@ -194,6 +195,7 @@ class Config {
     if (!Array.isArray(out.versionList)) out.versionList = [];
     if (!Array.isArray(out.gameFolders)) out.gameFolders = [];
     if (!Array.isArray(out.starredVersions)) out.starredVersions = [];
+    out.backgroundCleared = out.backgroundCleared === true;
     if (!isPlainConfigObject(out.versionSettings)) out.versionSettings = {};
     out.versionSettings = normalizeVersionSettingsMap(out.versionSettings);
     out.gameWidth = normalizeGameDimension(out.gameWidth, DEFAULTS.gameWidth);

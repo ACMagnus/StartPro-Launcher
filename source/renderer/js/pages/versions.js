@@ -850,6 +850,15 @@
       const save = async (patch, rerender = false) => {
         const v = await API.versions.setSettings(id, patch);
         state.pageData.vSettings = { id, ...v };
+        // 版本隔离开关会改变 mods / 资源包 / 光影包 / servers.dat 的实际目录：
+        // 立即丢弃当前版本的详情与内容缓存并刷新版本列表，避免继续展示/操作旧目录里的文件
+        if (patch && Object.prototype.hasOwnProperty.call(patch, 'isolation')) {
+          state.pageData.versionDetail = null;
+          state.pageData.content = null;
+          state.pageData._srvGen = (state.pageData._srvGen || 0) + 1;
+          delete state.pageData.serversData;
+          try { state.versions = await API.versions.list(); } catch {}
+        }
         if (rerender) PCL.render();
         else PCL.toast('已保存', 'success', 1200);
       };

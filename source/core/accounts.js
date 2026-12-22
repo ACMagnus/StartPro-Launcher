@@ -35,7 +35,7 @@ async function loginAuthlib({ server, username, password }) {
   const clientToken = crypto.randomBytes(16).toString('hex');
   const res = await fetch(`${base}/authserver/authenticate`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'User-Agent': 'StartPro/1.5.44' },
+    headers: { 'Content-Type': 'application/json', 'User-Agent': 'StartPro/1.5.45' },
     body: JSON.stringify({
       username,
       password,
@@ -122,7 +122,7 @@ async function postJson(url, body, token, opts = {}) {
     headers: {
       'Content-Type': 'application/json',
       Accept: 'application/json',
-      'User-Agent': 'StartPro/1.5.44',
+      'User-Agent': 'StartPro/1.5.45',
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
     },
     body: JSON.stringify(body),
@@ -193,7 +193,7 @@ async function completeMicrosoft(msAccessToken, refreshToken = '', opts = {}) {
   throwIfAborted(signal);
   if (!mc.access_token) throw new Error('Minecraft 登录未返回 access_token');
   const profileRes = await fetchWithSignal('https://api.minecraftservices.com/minecraft/profile', {
-    headers: { Authorization: `Bearer ${mc.access_token}`, 'User-Agent': 'StartPro/1.5.44' },
+    headers: { Authorization: `Bearer ${mc.access_token}`, 'User-Agent': 'StartPro/1.5.45' },
   }, signal);
   if (!profileRes.ok) throw new Error('该微软账号没有 Minecraft Java 版所有权');
   const profile = await readJsonWithSignal(profileRes, signal);

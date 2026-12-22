@@ -158,6 +158,30 @@ async function personalDataUrl(file) {
   return `data:${mime};base64,${data.toString('base64')}`;
 }
 
+/** 背景目录自动回退：只选图片文件，并按修改时间取最新，而不是按文件名排序 */
+function latestBackgroundFile(dir) {
+  let names = [];
+  try {
+    names = fs.readdirSync(dir);
+  } catch {
+    return '';
+  }
+  let latest = '';
+  let latestAt = -Infinity;
+  for (const name of names) {
+    if (!/\.(png|jpe?g|webp|gif|bmp)$/i.test(name)) continue;
+    const file = path.join(dir, name);
+    try {
+      const st = fs.statSync(file);
+      if (st.isFile() && st.mtimeMs > latestAt) {
+        latest = file;
+        latestAt = st.mtimeMs;
+      }
+    } catch {}
+  }
+  return latest;
+}
+
 async function pickPersonalFile(kind, filters, subdir, filename) {
   const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters });
   if (r.canceled || !r.filePaths[0]) return null;
@@ -1089,17 +1113,15 @@ function registerIpc() {
   handle('personal:pickBackground', async () => {
     const picked = await pickPersonalFile('background', [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'] }], 'background', 'background');
     if (!picked) return { ok: false, cancelled: true };
-    config.set({ backgroundImage: picked.path });
+    config.set({ backgroundImage: picked.path, backgroundCleared: false });
     return { ok: true, ...picked };
   });
   handle('personal:getBackground', async () => {
     let file = config.get('backgroundImage');
     if (!file || !fs.existsSync(file)) {
-      const dir = path.join(config.root, 'background');
-      if (fs.existsSync(dir)) {
-        const files = fs.readdirSync(dir).filter((f) => /\.(png|jpe?g|webp|gif|bmp)$/i.test(f)).sort();
-        if (files.length) file = path.join(dir, files[files.length - 1]);
-      }
+      // 用户点过「清除背景」后，即使背景目录里还留有旧图片也不能自动复活；
+      // 首次使用/配置丢失时才允许从背景目录回退，并取修改时间最新的一张。
+      file = config.get('backgroundCleared') === true ? '' : latestBackgroundFile(path.join(config.root, 'background'));
     }
     if (!file || !fs.existsSync(file)) return { ok: false };
     try {
@@ -1109,7 +1131,7 @@ function registerIpc() {
     }
   });
   handle('personal:clearBackground', () => {
-    config.set({ backgroundImage: '' });
+    config.set({ backgroundImage: '', backgroundCleared: true });
     return { ok: true };
   });
   handle('personal:pickMusic', async () => {
@@ -1162,7 +1184,7 @@ function registerIpc() {
     if (!acc || acc.type !== 'msa' || !acc.accessToken) return { ok: false };
     try {
       const res = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.44' },
+        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.45' },
         signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) return { ok: false };

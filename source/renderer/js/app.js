@@ -651,6 +651,8 @@
     const nextDir = String(next.gameDir || '');
     const prevVersion = String(prev.version || '');
     const nextVersion = String(next.version || '');
+    const prevIsolation = !!prev.versionIsolation;
+    const nextIsolation = !!next.versionIsolation;
     if (prevDir !== nextDir) {
       pd._srvGen = (pd._srvGen || 0) + 1;
       pd._savesGen = (pd._savesGen || 0) + 1;
@@ -667,12 +669,25 @@
       pd._srvGen = (pd._srvGen || 0) + 1;
       delete pd.serversData;
     }
+    // 版本隔离决定 mods / 资源包 / 光影包 / servers.dat 实际读写目录；切换后旧缓存必须失效
+    if (prevIsolation !== nextIsolation) {
+      pd._srvGen = (pd._srvGen || 0) + 1;
+      delete pd.serversData;
+      pd.versionDetail = null;
+      pd.vSettings = null;
+      pd.content = null;
+    }
   };
 
   PCL.saveSettings = async (patch, silent = true) => {
     const prev = PCL.state.settings || {};
     PCL.state.settings = await API.settings.set(patch);
+    const isolationChanged = !!(patch && Object.prototype.hasOwnProperty.call(patch, 'versionIsolation'))
+      && (!!prev.versionIsolation !== !!PCL.state.settings.versionIsolation);
     PCL.syncGameDataCaches(prev, PCL.state.settings);
+    if (isolationChanged && API.versions && typeof API.versions.list === 'function') {
+      try { PCL.state.versions = await API.versions.list(); } catch {}
+    }
     if (patch && patch.lanEnabled === false) PCL.stopLanPrune();
     // 只改动 AI、Java、内存等设置时不必重新读取背景、皮肤和音乐，避免设置页输入被媒体 I/O 拖慢
     if (Object.keys(patch || {}).some((k) => PERSONAL_SETTING_KEYS.includes(k))) {

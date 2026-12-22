@@ -15,6 +15,7 @@ const SECRET_KEYS = new Set([
   'gameFolders',
   'javaPath',
   'backgroundImage',
+  'backgroundCleared',
   'backgroundMusic',
   'skinFile',
   'versionList',

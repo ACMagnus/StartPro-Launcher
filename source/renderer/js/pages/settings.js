@@ -569,6 +569,7 @@
         return;
       }
       PCL.state.settings.backgroundImage = r.path;
+      PCL.state.settings.backgroundCleared = false;
       await PCL.applyPersonal();
       PCL.toast('背景已更新', 'success');
       PCL.render();
@@ -581,6 +582,7 @@
     PCL.$('#persBgClear', root)?.addEventListener('click', async () => {
       await API.personal.clearBackground();
       PCL.state.settings.backgroundImage = '';
+      PCL.state.settings.backgroundCleared = true;
       await PCL.applyPersonal();
       PCL.toast('已清除背景', 'success');
       PCL.render();
@@ -780,6 +782,10 @@
           return;
         }
         PCL.state.settings = await API.settings.get();
+        PCL.syncGameDataCaches(prevSettings, PCL.state.settings);
+        if (!!prevSettings.versionIsolation !== !!PCL.state.settings.versionIsolation && API.versions && typeof API.versions.list === 'function') {
+          try { PCL.state.versions = await API.versions.list(); } catch {}
+        }
         // 主进程在导入关闭局域网发现或修改端口时会立即停止旧监听，界面状态必须同步复位，
         // 否则会继续显示“监听中”并保留旧房间，用户需要点两次才能重新扫描
         if (prevSettings.lanEnabled !== PCL.state.settings.lanEnabled || prevSettings.lanPort !== PCL.state.settings.lanPort) {

@@ -854,7 +854,7 @@ async function main() {
     checks: [
       {
         group: 'runtime', id: 'runtime', title: '运行环境', status: 'pass',
-        detail: `StartPro 1.5.44 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
+        detail: `StartPro 1.5.45 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
       },
       {
         group: 'java', id: 'match', title: 'Java 版本匹配', status: 'warn', detail: '当前版本需要 Java 21',
@@ -869,7 +869,7 @@ async function main() {
     'diagnostics:copyReport 重算评分并把脱敏诊断与全部启动器日志写入剪贴板',
     diagCopy && diagCopy.ok === true && diagCopy.score === 92 && diagCopy.lines >= 3 && diagCopy.selectedFile === 'all'
       && diagCopy.scopeLabel === '全部日志（含轮转历史）' && diagCopy.bytes === Buffer.byteLength(diagClip, 'utf8')
-      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.44')
+      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.45')
       && diagClip.includes('综合评分: 92 / 100（通过 1 · 警告 1 · 失败 0 · 提示 0）')
       && diagClip.includes('检查结论: 发现 1 个建议优化项')
       && diagClip.includes('日志范围: 全部日志（含轮转历史）') && diagClip.includes('附带日志行数: ')
@@ -1143,6 +1143,38 @@ async function main() {
   ok('配置导入读取不存在的备份文件时返回可读错误而不改设置',
     importMissing.ok === false && /JSON|读取|配置/.test(importMissing.error || ''));
   delete scenario.openDialogPath;
+
+  // 9e-bis. 个性化背景：清除后不能被背景目录回退扫描复活；目录回退按修改时间取最新文件
+  const bgSrc = path.join(tmp, 'picked-bg.png');
+  fs.writeFileSync(bgSrc, Buffer.from('spl-background-test-image'));
+  scenario.openDialogPath = bgSrc;
+  const pickedBg = await call('personal:pickBackground');
+  const bgBeforeClear = await call('personal:getBackground');
+  const clearedBg = await call('personal:clearBackground');
+  const bgAfterClear = await call('personal:getBackground');
+  delete scenario.openDialogPath;
+  ok(
+    '清除个性化背景后 getBackground 返回未设置，不再回退加载已清除的背景文件',
+    pickedBg.ok === true && bgBeforeClear.ok === true
+      && clearedBg.ok === true && bgAfterClear.ok === false
+      && !bgAfterClear.dataUrl && !bgAfterClear.path
+  );
+  const bgDir = path.join(paths.userData, 'background');
+  fs.rmSync(bgDir, { recursive: true, force: true });
+  fs.mkdirSync(bgDir, { recursive: true });
+  const oldAutoBg = path.join(bgDir, 'z-old.png');
+  const newAutoBg = path.join(bgDir, 'a-new.png');
+  fs.writeFileSync(oldAutoBg, Buffer.from('old-background'));
+  fs.writeFileSync(newAutoBg, Buffer.from('new-background'));
+  fs.utimesSync(oldAutoBg, new Date(2026, 0, 1), new Date(2026, 0, 1));
+  fs.utimesSync(newAutoBg, new Date(2026, 0, 2), new Date(2026, 0, 2));
+  await call('settings:set', { backgroundImage: '', backgroundCleared: false });
+  const autoBg = await call('personal:getBackground');
+  ok(
+    '未清除状态下背景目录回退按修改时间选择最新图片，而不是按文件名排序',
+    autoBg.ok === true && autoBg.path === newAutoBg
+  );
+  fs.rmSync(bgDir, { recursive: true, force: true });
 
   // 9f. 彗星端安装主进程兜底：只接受当前 Fabric 版本对应的受支持游戏版本，不能绕过渲染层门禁
   const smVanilla = await call('starmoon:install', { mcVersion: '1.21.4', versionId: '1.21.4' });
