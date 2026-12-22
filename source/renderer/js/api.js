@@ -235,8 +235,14 @@
     return settings;
   }
 
+  // 与桌面版 core/configbackup.js 的 SECRET_KEYS 保持一致：本机路径、背景/图标文件与登录信息不写入配置备份
+  const MOCK_BACKUP_SKIP_KEYS = new Set([
+    'accounts', 'account', 'aiApiKey', 'curseForgeApiKey', 'msClientId', 'gameDir', 'gameFolders',
+    'javaPath', 'backgroundImage', 'backgroundCleared', 'backgroundMusic', 'skinFile', 'launcherIcon', 'versionList'
+  ]);
+
   const MOCK_LAUNCHER_LOGS = [
-    '2026-12-21T07:30:00.000Z [INFO] [app] 启动器已启动 | {"version":"1.5.47","platform":"linux","logLevel":"info"}',
+    '2026-12-21T07:30:00.000Z [INFO] [app] 启动器已启动 | {"version":"1.5.48","platform":"linux","logLevel":"info"}',
     '2026-12-21T07:30:00.120Z [INFO] [window] 创建主窗口 | {"width":1024,"height":640}',
     '2026-12-21T07:30:01.200Z [INFO] [settings] 保存设置 | {"keys":["logLevel"],"logLevel":"debug"}',
     '2026-12-21T07:30:01.250Z [INFO] [settings] 日志级别已切换 | {"level":"debug","file":"浏览器预览不写入本地日志"}',
@@ -246,7 +252,7 @@
     '2026-12-21T07:30:15.000Z [INFO] [settings] 保存设置 | {"keys":["aiApiKey"],"aiApiKey":"***"}',
   ];
   const MOCK_LAUNCHER_HISTORY = [
-    '2026-12-21T07:20:00.000Z [INFO] [app] 历史轮转日志：启动器上次运行记录 | {"version":"1.5.47","note":"rotated"}',
+    '2026-12-21T07:20:00.000Z [INFO] [app] 历史轮转日志：启动器上次运行记录 | {"version":"1.5.48","note":"rotated"}',
     '2026-12-21T07:20:02.000Z [INFO] [update] 更新检查完成 | {"hasUpdate":false}',
   ];
   const mockLogSummary = (lines) => {
@@ -308,7 +314,7 @@
     const conclusion = counts.fail ? `发现 ${counts.fail} 个必须处理的问题` : counts.warn ? `发现 ${counts.warn} 个建议优化项` : '全部通过，可以放心启动';
     const text = [
       'StartPro Launcher 诊断与日志报告',
-      '启动器版本: 1.5.47',
+      '启动器版本: 1.5.48',
       '运行平台: 浏览器预览 · 网页版',
       `生成时间: ${new Date().toLocaleString('zh-CN', { hour12: false })}`,
       `诊断时间: ${new Date(result.generatedAt || Date.now()).toLocaleString('zh-CN', { hour12: false })}`,
@@ -404,9 +410,8 @@
         return settings;
       },
       exportBackup: async () => {
-        const skip = new Set(['accounts', 'account', 'aiApiKey', 'curseForgeApiKey', 'msClientId', 'gameDir', 'gameFolders', 'javaPath', 'backgroundImage', 'backgroundMusic', 'skinFile', 'versionList']);
         const data = {};
-        for (const [k, v] of Object.entries(settings)) if (!skip.has(k)) data[k] = v;
+        for (const [k, v] of Object.entries(settings)) if (!MOCK_BACKUP_SKIP_KEYS.has(k)) data[k] = v;
         try {
           localStorage.setItem('startpro-config-backup', JSON.stringify({ app: 'StartPro Launcher', kind: 'config-backup', version: 1, exportedAt: new Date().toISOString(), data }));
           return { ok: true, path: '浏览器本地存储 / startpro-config-backup', keys: Object.keys(data).length };
@@ -418,9 +423,8 @@
         try {
           const raw = JSON.parse(localStorage.getItem('startpro-config-backup') || 'null');
           if (!raw || !raw.data) return { ok: false, error: '还没有导出过配置备份' };
-          const skip = new Set(['accounts', 'account', 'aiApiKey', 'curseForgeApiKey', 'msClientId', 'gameDir', 'gameFolders', 'javaPath', 'backgroundImage', 'backgroundMusic', 'skinFile', 'versionList']);
           const patch = {};
-          for (const [k, v] of Object.entries(raw.data)) if (!skip.has(k) && v !== null && ['string', 'number', 'boolean'].includes(typeof v)) patch[k] = v;
+          for (const [k, v] of Object.entries(raw.data)) if (!MOCK_BACKUP_SKIP_KEYS.has(k) && v !== null && ['string', 'number', 'boolean'].includes(typeof v)) patch[k] = v;
           settings = { ...settings, ...normalizeWindowFields(patch) };
           try { localStorage.setItem(LS_KEY, JSON.stringify(settings)); } catch (e) {}
           return { ok: true, applied: Object.keys(patch).length, skipped: 0, path: '浏览器本地存储' };

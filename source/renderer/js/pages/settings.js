@@ -12,6 +12,20 @@
 
   const COLORS = ['#1e6fd9', '#2e9e6b', '#e07a2c', '#c94b4b', '#7a5cd6', '#2b3a4d'];
 
+  // 更改游戏目录后主进程会清空旧目录的版本选择；若新目录已有版本，自动选中最新的第一个，
+  // 避免主页显示着版本但「版本设置」因 settings.version 为空而无反应、下载页一直显示未选择版本。
+  async function applyGameDirChange(state, dir) {
+    await PCL.saveSettings({ gameDir: dir });
+    state.settings = await API.settings.get();
+    state.folders = await API.folders.list().catch(() => state.folders || []);
+    state.versions = await API.versions.list();
+    const hasCurrent = state.versions.some((v) => v.id === state.settings.version);
+    if (state.versions.length && !hasCurrent) {
+      await PCL.saveSettings({ version: state.versions[0].id });
+      state.settings = await API.settings.get();
+    }
+  }
+
   P.settings = {
     sidebar: true,
     render(state) {
@@ -903,14 +917,19 @@
       PCL.toast(`AI 连接成功：${r.reply || 'OK'}`, 'success', 4000);
     });
 
-    PCL.$('#btnPickDir', root)?.addEventListener('click', async () => {
-      const dir = await API.dir.choose();
-      if (dir) {
-        await PCL.saveSettings({ gameDir: dir });
-        state.settings = await API.settings.get();
-        state.folders = await API.folders.list().catch(() => state.folders || []);
-        state.versions = await API.versions.list();
+    PCL.$('#btnPickDir', root)?.addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      try {
+        const dir = await API.dir.choose();
+        if (!dir) return;
+        btn.disabled = true;
+        await applyGameDirChange(state, dir);
+        PCL.toast('游戏目录已更新', 'success', 1600);
         PCL.render();
+      } catch (err) {
+        PCL.toast('切换游戏目录失败：' + String((err && err.message) || err), 'error', 4200);
+      } finally {
+        if (btn) btn.disabled = false;
       }
     });
     PCL.$('#setGameDir', root)?.addEventListener('change', async (e) => {
@@ -921,12 +940,16 @@
         input.value = state.settings.gameDir || '';
         return;
       }
-      await PCL.saveSettings({ gameDir: dir });
-      state.settings = await API.settings.get();
-      state.folders = await API.folders.list().catch(() => state.folders || []);
-      state.versions = await API.versions.list();
-      PCL.toast('游戏目录已更新', 'success', 1600);
-      PCL.render();
+      try {
+        input.disabled = true;
+        await applyGameDirChange(state, dir);
+        PCL.toast('游戏目录已更新', 'success', 1600);
+        PCL.render();
+      } catch (err) {
+        input.disabled = false;
+        input.value = state.settings.gameDir || '';
+        PCL.toast('切换游戏目录失败：' + String((err && err.message) || err), 'error', 4200);
+      }
     });
     PCL.$$('input[name="mirror"]', root).forEach((r) =>
       r.addEventListener('change', async () => {

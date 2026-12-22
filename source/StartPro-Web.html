@@ -3323,7 +3323,7 @@ body:has(.launch-power) .web-note{display:none}
       <div class="brand">
         <span class="brand-mark">SPL</span>
         <span class="brand-logo">StartPro</span>
-        <span class="brand-ver" id="brandVer">1.5.47</span><span class="web-tag">WEB</span>
+        <span class="brand-ver" id="brandVer">1.5.48</span><span class="web-tag">WEB</span>
       </div>
       <div class="vdtb" id="vdBar" hidden>
         <button class="vd-back" id="vdBack" title="返回">
@@ -3652,8 +3652,14 @@ window.Icons = (() => {
     return settings;
   }
 
+  // 与桌面版 core/configbackup.js 的 SECRET_KEYS 保持一致：本机路径、背景/图标文件与登录信息不写入配置备份
+  const MOCK_BACKUP_SKIP_KEYS = new Set([
+    'accounts', 'account', 'aiApiKey', 'curseForgeApiKey', 'msClientId', 'gameDir', 'gameFolders',
+    'javaPath', 'backgroundImage', 'backgroundCleared', 'backgroundMusic', 'skinFile', 'launcherIcon', 'versionList'
+  ]);
+
   const MOCK_LAUNCHER_LOGS = [
-    '2026-12-21T07:30:00.000Z [INFO] [app] 启动器已启动 | {"version":"1.5.47","platform":"linux","logLevel":"info"}',
+    '2026-12-21T07:30:00.000Z [INFO] [app] 启动器已启动 | {"version":"1.5.48","platform":"linux","logLevel":"info"}',
     '2026-12-21T07:30:00.120Z [INFO] [window] 创建主窗口 | {"width":1024,"height":640}',
     '2026-12-21T07:30:01.200Z [INFO] [settings] 保存设置 | {"keys":["logLevel"],"logLevel":"debug"}',
     '2026-12-21T07:30:01.250Z [INFO] [settings] 日志级别已切换 | {"level":"debug","file":"浏览器预览不写入本地日志"}',
@@ -3663,7 +3669,7 @@ window.Icons = (() => {
     '2026-12-21T07:30:15.000Z [INFO] [settings] 保存设置 | {"keys":["aiApiKey"],"aiApiKey":"***"}',
   ];
   const MOCK_LAUNCHER_HISTORY = [
-    '2026-12-21T07:20:00.000Z [INFO] [app] 历史轮转日志：启动器上次运行记录 | {"version":"1.5.47","note":"rotated"}',
+    '2026-12-21T07:20:00.000Z [INFO] [app] 历史轮转日志：启动器上次运行记录 | {"version":"1.5.48","note":"rotated"}',
     '2026-12-21T07:20:02.000Z [INFO] [update] 更新检查完成 | {"hasUpdate":false}',
   ];
   const mockLogSummary = (lines) => {
@@ -3725,7 +3731,7 @@ window.Icons = (() => {
     const conclusion = counts.fail ? `发现 ${counts.fail} 个必须处理的问题` : counts.warn ? `发现 ${counts.warn} 个建议优化项` : '全部通过，可以放心启动';
     const text = [
       'StartPro Launcher 诊断与日志报告',
-      '启动器版本: 1.5.47',
+      '启动器版本: 1.5.48',
       '运行平台: 浏览器预览 · 网页版',
       `生成时间: ${new Date().toLocaleString('zh-CN', { hour12: false })}`,
       `诊断时间: ${new Date(result.generatedAt || Date.now()).toLocaleString('zh-CN', { hour12: false })}`,
@@ -3821,9 +3827,8 @@ window.Icons = (() => {
         return settings;
       },
       exportBackup: async () => {
-        const skip = new Set(['accounts', 'account', 'aiApiKey', 'curseForgeApiKey', 'msClientId', 'gameDir', 'gameFolders', 'javaPath', 'backgroundImage', 'backgroundMusic', 'skinFile', 'versionList']);
         const data = {};
-        for (const [k, v] of Object.entries(settings)) if (!skip.has(k)) data[k] = v;
+        for (const [k, v] of Object.entries(settings)) if (!MOCK_BACKUP_SKIP_KEYS.has(k)) data[k] = v;
         try {
           localStorage.setItem('startpro-config-backup', JSON.stringify({ app: 'StartPro Launcher', kind: 'config-backup', version: 1, exportedAt: new Date().toISOString(), data }));
           return { ok: true, path: '浏览器本地存储 / startpro-config-backup', keys: Object.keys(data).length };
@@ -3835,9 +3840,8 @@ window.Icons = (() => {
         try {
           const raw = JSON.parse(localStorage.getItem('startpro-config-backup') || 'null');
           if (!raw || !raw.data) return { ok: false, error: '还没有导出过配置备份' };
-          const skip = new Set(['accounts', 'account', 'aiApiKey', 'curseForgeApiKey', 'msClientId', 'gameDir', 'gameFolders', 'javaPath', 'backgroundImage', 'backgroundMusic', 'skinFile', 'versionList']);
           const patch = {};
-          for (const [k, v] of Object.entries(raw.data)) if (!skip.has(k) && v !== null && ['string', 'number', 'boolean'].includes(typeof v)) patch[k] = v;
+          for (const [k, v] of Object.entries(raw.data)) if (!MOCK_BACKUP_SKIP_KEYS.has(k) && v !== null && ['string', 'number', 'boolean'].includes(typeof v)) patch[k] = v;
           settings = { ...settings, ...normalizeWindowFields(patch) };
           try { localStorage.setItem(LS_KEY, JSON.stringify(settings)); } catch (e) {}
           return { ok: true, applied: Object.keys(patch).length, skipped: 0, path: '浏览器本地存储' };
@@ -9269,6 +9273,20 @@ window.Icons = (() => {
 
   const COLORS = ['#1e6fd9', '#2e9e6b', '#e07a2c', '#c94b4b', '#7a5cd6', '#2b3a4d'];
 
+  // 更改游戏目录后主进程会清空旧目录的版本选择；若新目录已有版本，自动选中最新的第一个，
+  // 避免主页显示着版本但「版本设置」因 settings.version 为空而无反应、下载页一直显示未选择版本。
+  async function applyGameDirChange(state, dir) {
+    await PCL.saveSettings({ gameDir: dir });
+    state.settings = await API.settings.get();
+    state.folders = await API.folders.list().catch(() => state.folders || []);
+    state.versions = await API.versions.list();
+    const hasCurrent = state.versions.some((v) => v.id === state.settings.version);
+    if (state.versions.length && !hasCurrent) {
+      await PCL.saveSettings({ version: state.versions[0].id });
+      state.settings = await API.settings.get();
+    }
+  }
+
   P.settings = {
     sidebar: true,
     render(state) {
@@ -10160,14 +10178,19 @@ window.Icons = (() => {
       PCL.toast(`AI 连接成功：${r.reply || 'OK'}`, 'success', 4000);
     });
 
-    PCL.$('#btnPickDir', root)?.addEventListener('click', async () => {
-      const dir = await API.dir.choose();
-      if (dir) {
-        await PCL.saveSettings({ gameDir: dir });
-        state.settings = await API.settings.get();
-        state.folders = await API.folders.list().catch(() => state.folders || []);
-        state.versions = await API.versions.list();
+    PCL.$('#btnPickDir', root)?.addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      try {
+        const dir = await API.dir.choose();
+        if (!dir) return;
+        btn.disabled = true;
+        await applyGameDirChange(state, dir);
+        PCL.toast('游戏目录已更新', 'success', 1600);
         PCL.render();
+      } catch (err) {
+        PCL.toast('切换游戏目录失败：' + String((err && err.message) || err), 'error', 4200);
+      } finally {
+        if (btn) btn.disabled = false;
       }
     });
     PCL.$('#setGameDir', root)?.addEventListener('change', async (e) => {
@@ -10178,12 +10201,16 @@ window.Icons = (() => {
         input.value = state.settings.gameDir || '';
         return;
       }
-      await PCL.saveSettings({ gameDir: dir });
-      state.settings = await API.settings.get();
-      state.folders = await API.folders.list().catch(() => state.folders || []);
-      state.versions = await API.versions.list();
-      PCL.toast('游戏目录已更新', 'success', 1600);
-      PCL.render();
+      try {
+        input.disabled = true;
+        await applyGameDirChange(state, dir);
+        PCL.toast('游戏目录已更新', 'success', 1600);
+        PCL.render();
+      } catch (err) {
+        input.disabled = false;
+        input.value = state.settings.gameDir || '';
+        PCL.toast('切换游戏目录失败：' + String((err && err.message) || err), 'error', 4200);
+      }
     });
     PCL.$$('input[name="mirror"]', root).forEach((r) =>
       r.addEventListener('change', async () => {
