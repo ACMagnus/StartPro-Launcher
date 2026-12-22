@@ -1618,3 +1618,53 @@
   - `app.js` 首屏初始化直接 `API.settings.set` 仍保留普通保存语义并由 `catch` 忽略，本轮未改；后续可继续统一启动初始化写入路径。
   - 历史遗留同前：ZIP64/分卷/特殊 ZIP、分段 `.tmp` 跨进程恢复、NeoForge/Forge 实机安装、Quilt 镜像回退（BMCLAPI 404）；下载站移动端 390px 布局不在迭代优化范围；外部网络 503/超时仍偶发。
 - 本轮结束：2026-12-23 00:50（自 2026-12-23 00:04:31 起实际迭代约 46 分钟）。
+
+### 1.5.55：初始化与版本列表读取保护、收尾失败隔离与设置页保存回滚
+
+- 起始检查：2026-12-23 01:03:59 开始；`git status` 干净；上一轮 `HEAD=63efabd9290bb7e487a471831ba8e25a494ba06b`（`Calibrate 1.5.54 iteration timing note`），源码 `package.json` 为 1.5.54；两份迭代日志均 522,391 B 且逐字节一致，末尾为完整 1.5.54 记录，无错峰改动。
+- 确认的问题与旧代码复现：
+  1. **首屏与版本选择刷新把读取失败当作“没有版本”，清空或静默改写当前版本**：`renderer/js/app.js` 首屏初始化把 `settings:get` / `versions:list` 放在同一流程且不区分失败，版本列表读取抛错时会把失败当成空列表并可能自动清空版本；`renderer/js/pages/select.js` 的 `refreshData` 同样未分别记录文件夹/版本/设置读取错误，读取失败后仍执行自动补选或清空并写配置，用户会看到版本被莫名清空/切换。
+  2. **自动补选或清空失效版本保存失败时无提示、状态与磁盘不一致**：首屏和版本选择页在自动补选/清空失效版本时直接改写本地状态并保存，保存失败没有回滚提示；首屏甚至静默 ignore，下次启动仍是旧版本；版本选择页也没有清理后的错误原因。
+  3. **选用、收藏、删除与版本设置弹窗把收尾失败误报成主操作失败**：`select.js` 的 `choose` 保存失败仍可能跳到主页或提示成功；收藏保存没有捕获；删除当前版本时把删除阶段与刷新列表/切换默认版本混在同一 try，删除已成功但收尾失败会报“删除失败”；`versions.js` 版本详情弹窗保存版本设置成功后再刷新版本列表失败会被外层 catch 误报“保存版本设置失败”并保留弹窗，诱导重复提交。
+  4. **设置页大量控件保存失败无统一提示/回滚，游戏目录刷新失败被误报为切换失败**：`renderer/js/pages/settings.js` 的皮肤单选/清除、全局版本隔离、窗口模式、内存自动/滑条、Java 下拉与安装、个性化主题/标题栏/透明度/复选框/背景音乐、联机端口、下载源单选/测速、日志级别、AI 配置与 `bindSwitch` 等部分路径未统一捕获失败，控件会停留在未保存的新值；`applyGameDirChange` 在主保存 `gameDir` 成功后的文件夹/版本刷新与自动选版本失败都落入外层 catch，提示“切换游戏目录失败”并回滚输入，用户误以为目录没有切换成功。
+  - 旧代码复现：把新增的 96 步 `scripts/ui-smoke.js` 复制到 `/tmp/spl1555-repro-old`（1.5.54 完整旧源码）运行，RC=1，出现 10 个 JS 错误（含 `PCL.reconcileInitialVersion is not a function`、窗口模式/主题保存失败无原因、目录刷新失败被误报切换失败、刷新失败后版本被清空、缺少目标版本/删除按钮、版本设置弹窗未关闭等）；新代码 96 步 RC=0 无 JS 异常。
+- 本轮改动：
+  - `renderer/js/app.js`：新增 `PCL.reconcileInitialVersion(vs, opts)`；首屏初始化分别捕获 `settingsError` / `versionsError`，版本列表非数组视为错误；读取失败不再把失败当“没有版本”清空或自动改写版本；自动补选/清空失效版本保存失败时保留旧本地状态并提示「保存默认版本失败：…，本次将临时使用 X」/「清空失效版本记录失败：…」；首屏提示统一通过 `initWarnings.forEach(toast)` 展示。
+  - `renderer/js/pages/select.js`：`refreshData` 分别记录 `foldersError` / `versionsError` / `settingsError`；版本读取失败时保留原 `state.versions` 与当前版本并跳过自动补选/清空，汇总 toast；自动切换版本保存失败提示「自动切换版本失败：…」并回滚；`choose` 保存失败调用 `PCL.reportActionError('选用版本', e)` 并重绘，不再跳主页或提示成功；收藏保存加 `try/catch` 并 `reportActionError('更新版本收藏', e)`；`activateFolder` 改用 `PCL.errorText(e)`；删除当前版本拆分为删除阶段失败只报「删除失败：…」，删除成功后独立刷新列表/切换默认版本，列表失败使用过滤后的缓存列表并汇总「已删除 X，但…」。
+  - `renderer/js/pages/versions.js`：版本列表页 `use` / `del` 与选择页同样拆分错误，不再把收尾失败报成选用或删除失败；`versionDetailModal` 保存先单独捕获 `API.versions.setSettings` 失败并提示「保存版本设置失败：原因」返回，成功后独立刷新 `API.versions.list()`，列表刷新失败只作为警告汇总为「版本设置已保存[；修正说明][；刷新版本列表失败：…]」，仍关闭弹窗并重绘，避免误报保存失败与重复提交。
+  - `renderer/js/pages/settings.js`：`applyGameDirChange` 主保存 `gameDir` 成功后，文件夹/版本列表刷新及自动选版本分别在独立 `try/catch` 中收集警告返回；调用方提示「游戏目录已更新，但…」并保留新目录与输入值，不再误报「切换游戏目录失败」；大量控件统一走 `saveSettingsSafely`（失败提示「保存设置失败：原因」并重绘回滚），覆盖皮肤单选/清除、全局版本隔离、窗口模式、内存自动/滑条、Java 下拉与安装、个性化主题/标题栏/透明度/复选框/背景音乐、联机端口、下载源单选/测速、日志级别、AI 配置和 `bindSwitch`；Java 安装把下载失败与刷新列表/设默认失败拆开提示；清除背景音乐 IPC 加 `try/catch`。
+  - `scripts/ui-smoke.js`：88→96 步，新增 8 条回归：
+    - 首屏·设置/版本读取失败与版本校正保存失败不静默改写
+    - 设置页·下拉开关与内存保存失败回滚控件并清理原因
+    - 设置页·个性化与联机端口保存失败回滚控件并提示
+    - 设置页·游戏目录已保存但版本刷新失败不误报切换失败
+    - 版本选择·刷新列表失败保留当前版本与缓存且不写配置
+    - 版本选择·选用版本保存失败留在本页并提示原因
+    - 版本选择·删除当前版本后切换失败仍提示已删除
+    - 版本设置弹窗·保存成功但列表刷新失败不误报保存失败
+  - 调试记录：网页预览 Mock 的 `API.settings.set` 返回内部 `settings` 对象本身（非副本），成功后 `PCL.state.settings` 会与该内部对象别名；新测试里直接 `PCL.state.settings.version='deleted-version'` 会污染 Mock 落盘值。已把该测试改为 `PCL.state.settings={...PCL.state.settings,version:'deleted-version'}`，全套 96 步稳定通过。该预览 Mock 返回引用行为未改源码。
+  - 版本与文档：全部当前版本/UA/测试夹具从 1.5.54 升至 1.5.55（`package.json`、`package-lock.json`、`main.js`、`renderer/index.html`、`renderer/js/api.js`、`core/{accounts,curseforge,diagnostics,modrinth,net}.js`、`scripts/{diagnostics-report,log-viewer,logger,main-launch,ui-smoke}-test.js`、`运行说明.txt`）；README 新增 `## v1.5.55 修复`，当前版本改为 1.5.55，ui-smoke 说明更新 88→96 步，`verify-release` 示例路径改为 `../../StartPro-Launcher-1.5.55`；两份 README 逐字节一致。`scripts/build-web.js` 重建 `StartPro-Web.html`：692,114 B，含 4 处 `1.5.55`、0 处 `1.5.54`。
+- 验证结果（全部在发布前完成）：
+  - 语法：84 个 JS 文件 `node --check` 通过（`JS_CHECKED=84 FAIL=0`）；`git diff --check` 通过。
+  - 离线回归：源码离线 28 组 `TOTAL=28 FAIL=0`，日志 `/tmp/spl1555-tests/`；计数与上轮一致（config 43/43、main-launch 109/109、version 47/47、packexport 22/22、loader 26/26、net 41/41、updater 19/19、accounts 22/22、launch-session 24/24、servers 25/25、saves 6/6、installer 13/13、install 7/7、crash 7/7、lan 20/20、logger 21/21、log-viewer 17/17、repair 31/31、content 23/23、java 19/19、diagnostics-report 18/18、authlib 4/4、starmoon 6/6、modrinth 19/19、curseforge 29/29、window-state 19/19，launch 与 diagnostics 通过）。
+  - asar 解包环境 `/tmp/spl1555-asar-env`（复制源码 `scripts/`，`env -u NODE_PATH`）：28 组 `TOTAL=28 FAIL=0`，日志 `/tmp/spl1555-tests-spl1555-asar-env/`。
+  - 源码包解压环境 `/tmp/spl1555-src-unzip`（补 `NODE_PATH`）：28 组 `TOTAL=28 FAIL=0`，日志 `/tmp/spl1555-tests-spl1555-src-unzip/`。
+  - 界面冒烟：96 步在 6 个环境全部通过、每份日志 96 个 ` … ok`、RC=0、无 JS 异常：源码 `renderer/index.html`（`/tmp/spl1555-ui-new.log`）、源码 `StartPro-Web.html`（`/tmp/spl1555-ui-src-web.log`；首次因外部资源瞬时 503 失败，清理后重跑通过）、asar 解包 `renderer/index.html`（`/tmp/spl1555-ui-asar-index.log`）、发行目录 `StartPro-Web.html`（`/tmp/spl1555-ui-release-web.log`）、源码包解压 `StartPro-Web.html`（`/tmp/spl1555-ui-srcunzip-web.log`）、完整包解压 `StartPro-Web.html`（`/tmp/spl1555-ui-full-web.log`）。
+  - 真实网络自检：`PCL2_TEST_DIR=/tmp/spl1555-selftest node scripts/selftest.js 1.21.4 --full` 通过，用时 24.1 s，日志 `/tmp/spl1555-selftest.log`：客户端 27.0 MB SHA-1 与官方清单一致、资源 4041/4041、classpath 71 项缺失 0 / Java 21、命令行 `-Dminecraft.launcher.version=1.5.55`、Fabric 0.20.1 classpath 79 项、Modrinth 39 条首条 Sodium、启动链路 OK。
+  - 发行完整性：`resources/app.asar` 单独 `verify-release` 12/12（`/tmp/spl1555-verify-asar.log`，1,743,462 B、92 条目、SHA-256 `a6aac92f7239539694eb6192119b88d8d50cf606efc1c0d2135ca65a6b24fff8`）；发行目录 14/14（`/tmp/spl1555-verify-release.log`）；完整包解压 `/tmp/spl1555-full-unzip/StartPro-Launcher-1.5.55` 14/14（`/tmp/spl1555-verify-full.log`）；成品完整包 `StartPro-Launcher-1.5.55.zip` 105,138,015 B、SHA-256 `3796d43a866656b97f6bcbdd748f7e8893911502faed8a25794734bebc4188ca`；源码包 1,150,559 B、109 文件、0 个 `node_modules`、SHA-256 `6bc65f615175f3731e3cbfdae9fd08213ba169fb13bafcfdc83ff614b5da75cf`；校验文件 197 B、SHA-256 `2e4c2d835c119de6215b8432db5db13f3f5454b1f716f3722ff620bab41a2182`。
+- 发布：是，已发布 v1.5.55（https://github.com/ACMagnus/StartPro-Launcher/releases/tag/v1.5.55 ）。
+  - 功能提交 `b52f60ef2e884c33b3d975526ce9d35efbc44e0d`（短 `b52f60e`，`Release 1.5.55: surface settings and version errors, roll back failed saves`，23 files changed, 608 insertions(+), 252 deletions(-)），附注标签 `v1.5.55`（tag 对象 `cbfd17c683336097eb5af3ac3590c06ed0846a39`，指向 `b52f60ef…`）；`git push origin main` 与 `git push origin v1.5.55` 成功。
+  - `gh release create v1.5.55` 成功：Release 非 draft/非 prerelease，`publishedAt=2026-12-22T17:54:13Z`（北京时间 2026-12-23 01:54:13），三附件 state 均为 `uploaded`（完整包 105,138,015 B、源码包 1,150,559 B、校验文件 197 B）。
+  - `StartPro-Launcher-1.5.55.zip`（105,138,015 B）SHA-256：`3796d43a866656b97f6bcbdd748f7e8893911502faed8a25794734bebc4188ca`。
+  - `StartPro-Launcher-1.5.55-source.zip`（1,150,559 B、109 文件、无 `node_modules`）SHA-256：`6bc65f615175f3731e3cbfdae9fd08213ba169fb13bafcfdc83ff614b5da75cf`。
+  - `StartPro-Launcher-1.5.55-SHA256SUMS.txt`（197 B）SHA-256：`2e4c2d835c119de6215b8432db5db13f3f5454b1f716f3722ff620bab41a2182`。
+  - 下载站同步提交 `8f53d0ad139bce1868e70e738ffdaa157e8bba3e`（`Sync download site to 1.5.55`，已推送）：`index.html` 373,250 B、导航/首屏/流程说明/下载卡及下载链接切到 1.5.55，文案改为“错误提示与保存失败回滚”，两包 SHA-256 更新为实际值，新增 1.5.55 当前日志卡并把 1.5.54 改为“版本回顾”；`update.json` 955 B、version 1.5.55、notes 概括本轮修复与回归、url 指向 v1.5.55 完整包、sha256/size 为实际值、publishedAt 2026-12-23；`SHA256SUMS.txt` 与根目录 1.5.55 校验文件逐字节一致。
+- 发布后复核：
+  - Release 附件回下载：`gh release download` 回下载源码包与校验文件，均与本地文件 `cmp` 逐字节一致；完整包直链 `curl -sIL` 经 302 后返回 HTTP 200、`content-type: application/octet-stream`、`content-length: 105138015`。
+  - 在线更新链路：仓库源码中用 `core/updater.js` 模拟旧版 1.5.54 调用 `check('', '1.5.54')`，识别 1.5.55（`hasUpdate:true`、`size:105138015`、`sha256:3796d43a…`、URL 指向 v1.5.55 完整包）；`stageUpdate` 成功下载、校验并解压至 `/tmp/spl1555-updater-stage/staging-1.5.55/StartPro-Launcher-1.5.55`，暂存 `resources/app.asar` 1,743,462 B、SHA-256 `a6aac92f…` 与发行一致，asar 内 `package.json` 版本为 1.5.55，`StartPro Launcher.exe`、`start.bat` 均存在。
+  - 线上核对：用带 cache-busting 的 `curl` 轮询确认三个文件均返回 200 且与仓库逐字节一致：`index.html` 373,250 B（SHA-256 `68c64e2e0e365965b9deee194ccd75d52e51f49d5f1b1e53bc7c326e48e812aa`）、`update.json` 955 B（SHA-256 `38bd7b60d42cc2ad285a4a802d05665f7044c0743c8e01a1c9045bb55e8db99b`，version 1.5.55、size 105138015、sha256/url 为实际值）、`SHA256SUMS.txt` 197 B（SHA-256 `2e4c2d835c119de6215b8432db5db13f3f5454b1f716f3722ff620bab41a2182`）。
+- 遗留/下轮优先：
+  - 主进程 `personal:pickSkin/pickBackground/clearBackground/pickIcon/clearIcon/pickMusic` 等 IPC 若直接 reject，目前仍主要由全局 `unhandledrejection` 提示「操作失败」，本轮未全部单独回滚与命名提示；下轮可继续逐个梳理。
+  - Windows 实机 Electron、真实更新替换脚本与真实点击安装仍未在 Windows 实机验证；真实磁盘只读/占满与 Windows 文件占用场景仍需实机确认。
+  - 历史遗留同前：ZIP64/分卷/特殊 ZIP、分段 `.tmp` 跨进程恢复、NeoForge/Forge 实机安装、Quilt 镜像回退（BMCLAPI 404）；下载站移动端 390px 布局不在迭代优化范围；外部网络 503/超时仍偶发（本轮源码 `StartPro-Web.html` 界面冒烟首跑遇一次 503，重跑通过）。
+- 本轮结束：2026-12-23 01:58（自 2026-12-23 01:03:59 起实际迭代约 54 分钟）。
