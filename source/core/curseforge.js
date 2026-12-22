@@ -22,7 +22,7 @@ const MIRROR_API = 'https://mod.mcimirror.top/curseforge/v1';
 const GAME_ID = 432;
 const CLASS_ID = { mod: 6, modpack: 4471, resourcepack: 12 };
 const LOADER_ID = { forge: 1, fabric: 4, quilt: 5, neoforge: 6 };
-const UA = 'StartPro/1.5.39';
+const UA = 'StartPro/1.5.40';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function normalizeKey(key) {
@@ -375,8 +375,10 @@ async function installDependencies(file, destDir, key, ctx, depth = 0, visited =
     try {
       dep = d.fileId ? await getFile(d.modId, d.fileId, key) : await latestFile(d.modId, key, gameVersion, loader, 'mod');
     } catch (e) {
-      ctx.onLog(`[CurseForge] 跳过前置 ${tag}：${e.message}`);
-      continue;
+      // 必需前置无法解析时不能静默跳过：否则会把缺前置的 Mod 当成功安装，游戏启动后才报错。
+      // 抛错交由 installProject 回滚本次暂存的主文件与已下载前置，保留安装前原有文件。
+      ctx.onLog(`[CurseForge] 获取前置 ${tag} 失败：${e.message}`);
+      throw new Error(`获取前置失败：${tag}（${e.message}）`);
     }
     try {
       if (typeof ctx.download === 'function') await ctx.download(dep);
@@ -406,9 +408,12 @@ async function installProject(opts) {
   let seq = 0;
   const stageDownload = async (f, progress = null) => {
     const target = safeJoin(destDir, path.basename(f.fileName || `curseforge-${f.id}.jar`));
+    // 主文件与前置都按大小/SHA-1 复用；已存在但内容损坏/被替换的文件会重新下载并覆盖。
+    if (await localFileMatches(target, f)) return false;
     const tmp = path.join(stageDir, `file-${seq++}`);
     await downloadCfFileTo(f, tmp, progress);
     pending.push({ tmp, dest: target });
+    return true;
   };
   try {
     onProgress({ phase: 'download', title: '下载 CurseForge 文件', detail: file.fileName || title, current: 0, total: 1 });

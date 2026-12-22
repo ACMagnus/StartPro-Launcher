@@ -28,7 +28,7 @@
     runTip: '',
     logs: [],
     lanServers: [],
-    pageData: {}
+    pageData: { lanError: '', lanWarning: '' }
   };
 
   /* ------------------------------ 工具函数 ------------------------------ */
@@ -892,6 +892,27 @@
       }
       s.lanServers.push(item);
       if (s.page === 'multiplayer') rerenderLanKeepingDraft();
+    });
+
+    // 已开始监听后端口意外不可用/监听中断：立即复位界面，避免继续显示“监听中”却永远收不到房间。
+    API.on('lan:status', (p) => {
+      if (!p) return;
+      const s = PCL.state;
+      if (p.active === false) {
+        if (!s.pageData.lanScanning) return;
+        if (typeof PCL.stopLanPrune === 'function') PCL.stopLanPrune();
+        s.pageData.lanScanning = false;
+        s.pageData.lanWarning = '';
+        s.pageData.lanError = p.error || '局域网监听已中断，请重新开始扫描';
+        s.lanServers = [];
+        PCL.toast(s.pageData.lanError, 'error', 4200);
+        if (s.page === 'multiplayer') rerenderLanKeepingDraft();
+        return;
+      }
+      if (s.pageData.lanScanning && (p.warning || '') !== (s.pageData.lanWarning || '')) {
+        s.pageData.lanWarning = p.warning || '';
+        if (s.page === 'multiplayer') rerenderLanKeepingDraft();
+      }
     });
 
     await PCL.go('home');

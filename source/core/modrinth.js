@@ -15,7 +15,7 @@ const { installFabric } = require('./fabric');
 const { installForge, installNeoForge } = require('./forge');
 
 const API = 'https://api.modrinth.com/v2';
-const UA = 'StartPro/1.5.39';
+const UA = 'StartPro/1.5.40';
 
 async function api(pathname) {
   const res = await fetch(`${API}${pathname}`, {
@@ -189,7 +189,8 @@ async function installRequiredDependencies(version, ctx) {
       const file = pickPrimaryFile(depVersion);
       if (!file) continue;
       const dest = safeJoin(ctx.dir, file.filename || 'dependency.jar');
-      if (!fs.existsSync(dest)) {
+      // 同主文件一致：按大小/SHA-1 校验复用，已存在但损坏的前置会被重新下载修复。
+      if (!(await localFileMatches(dest, file))) {
         ctx.onProgress({
           phase: 'dependency',
           title: '安装 Mod 前置',

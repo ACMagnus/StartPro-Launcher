@@ -94,6 +94,7 @@ function logEvent(level, scope, message, meta) {
   } catch {}
 }
 const logInfo = (scope, message, meta) => logEvent('info', scope, message, meta);
+const logWarn = (scope, message, meta) => logEvent('warn', scope, message, meta);
 const logDebug = (scope, message, meta) => logEvent('debug', scope, message, meta);
 
 // 两个启动器实例同时写 config.json 会互相覆盖，必须只允许一个
@@ -1161,7 +1162,7 @@ function registerIpc() {
     if (!acc || acc.type !== 'msa' || !acc.accessToken) return { ok: false };
     try {
       const res = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.39' },
+        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.40' },
         signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) return { ok: false };
@@ -2359,17 +2360,77 @@ function registerIpc() {
   });
 
   // —— 联机 ——
+  async function lanReadyResult(scanner) {
+    const raw = scanner && scanner.ready ? await scanner.ready : null;
+    const ports = (raw && raw.ports) || (scanner && scanner.ports) || [];
+    const boundPorts = (raw && raw.boundPorts) || ports;
+    return {
+      ok: true,
+      ports,
+      boundPorts,
+      errors: (raw && raw.errors) || [],
+      warnings: (raw && raw.warnings) || [],
+    };
+  }
   handle('lan:start', async () => {
     if (config.get('lanEnabled') === false) {
       return { ok: false, error: '局域网发现在设置中被关闭，可在 设置 → 联机 中重新开启' };
     }
-    if (lanScanner) return { ok: true, ports: lanScanner.ports || [] };
-    lanScanner = lanscan.startLanScan((server) => send('lan:server', server), { port: config.get('lanPort') });
-    return { ok: true, ports: lanScanner.ports || [] };
+    if (lanScanner) {
+      const sc = lanScanner;
+      try {
+        return await lanReadyResult(sc);
+      } catch (e) {
+        if (lanScanner === sc) {
+          lanScanner = null;
+          try { sc.close(); } catch {}
+        }
+        return { ok: false, error: String((e && e.message) || e || '无法开始监听局域网广播') };
+      }
+    }
+    let sc = null;
+    sc = lanscan.startLanScan((server) => send('lan:server', server), {
+      port: config.get('lanPort'),
+      onStatus: (status) => {
+        // 只转发当前仍有效的监听实例，避免用户已停止/重启后旧 socket 的晚到事件覆盖新状态
+        if (!sc || lanScanner !== sc) return;
+        const notes = ((status && status.errors) || []).concat((status && status.warnings) || []);
+        const active = !!(status && status.active);
+        logWarn('lan', active ? '局域网监听状态变化' : '局域网监听意外中断', {
+          active,
+          boundPorts: (status && status.boundPorts) || [],
+          detail: notes.join('；') || undefined,
+        });
+        send('lan:status', {
+          ok: active,
+          active,
+          boundPorts: (status && status.boundPorts) || [],
+          warning: notes.join('；'),
+          error: active ? '' : (status && status.error) || notes.join('；') || '局域网监听意外中断',
+        });
+      },
+    });
+    lanScanner = sc;
+    try {
+      const res = await lanReadyResult(sc);
+      if (res.errors.length || res.warnings.length) {
+        logWarn('lan', '局域网监听已就绪但存在异常', {
+          boundPorts: res.boundPorts,
+          detail: res.errors.concat(res.warnings).join('；'),
+        });
+      }
+      return res;
+    } catch (e) {
+      if (lanScanner === sc) lanScanner = null;
+      try { sc.close(); } catch {}
+      const error = String((e && e.message) || e || '无法开始监听局域网广播');
+      logWarn('lan', '局域网监听启动失败', { ports: sc.ports || [], error });
+      return { ok: false, error };
+    }
   });
   handle('lan:stop', () => {
     if (lanScanner) {
-      lanScanner.close();
+      try { lanScanner.close(); } catch {}
       lanScanner = null;
     }
     return { ok: true };

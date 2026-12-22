@@ -2106,6 +2106,24 @@ body[data-page="version"] .view { padding: 0; display: flex; }
   color: var(--text-2);
 }
 
+.lan-notice {
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  border: 1px solid #f0d18a;
+  border-radius: 7px;
+  background: #fff8e6;
+  color: #8a5a00;
+  font-size: 12px;
+  line-height: 1.7;
+  user-select: text;
+}
+
+.lan-notice.error {
+  border-color: #efc0bd;
+  background: #fff3f2;
+  color: #9f3b36;
+}
+
 .server-card {
   display: flex;
   align-items: center;
@@ -3305,7 +3323,7 @@ body:has(.launch-power) .web-note{display:none}
       <div class="brand">
         <span class="brand-mark">SPL</span>
         <span class="brand-logo">StartPro</span>
-        <span class="brand-ver" id="brandVer">1.5.39</span><span class="web-tag">WEB</span>
+        <span class="brand-ver" id="brandVer">1.5.40</span><span class="web-tag">WEB</span>
       </div>
       <div class="vdtb" id="vdBar" hidden>
         <button class="vd-back" id="vdBack" title="返回">
@@ -3635,7 +3653,7 @@ window.Icons = (() => {
   }
 
   const MOCK_LAUNCHER_LOGS = [
-    '2026-12-21T07:30:00.000Z [INFO] [app] 启动器已启动 | {"version":"1.5.39","platform":"linux","logLevel":"info"}',
+    '2026-12-21T07:30:00.000Z [INFO] [app] 启动器已启动 | {"version":"1.5.40","platform":"linux","logLevel":"info"}',
     '2026-12-21T07:30:00.120Z [INFO] [window] 创建主窗口 | {"width":1024,"height":640}',
     '2026-12-21T07:30:01.200Z [INFO] [settings] 保存设置 | {"keys":["logLevel"],"logLevel":"debug"}',
     '2026-12-21T07:30:01.250Z [INFO] [settings] 日志级别已切换 | {"level":"debug","file":"浏览器预览不写入本地日志"}',
@@ -3645,7 +3663,7 @@ window.Icons = (() => {
     '2026-12-21T07:30:15.000Z [INFO] [settings] 保存设置 | {"keys":["aiApiKey"],"aiApiKey":"***"}',
   ];
   const MOCK_LAUNCHER_HISTORY = [
-    '2026-12-21T07:20:00.000Z [INFO] [app] 历史轮转日志：启动器上次运行记录 | {"version":"1.5.39","note":"rotated"}',
+    '2026-12-21T07:20:00.000Z [INFO] [app] 历史轮转日志：启动器上次运行记录 | {"version":"1.5.40","note":"rotated"}',
     '2026-12-21T07:20:02.000Z [INFO] [update] 更新检查完成 | {"hasUpdate":false}',
   ];
   const mockLogSummary = (lines) => {
@@ -3707,7 +3725,7 @@ window.Icons = (() => {
     const conclusion = counts.fail ? `发现 ${counts.fail} 个必须处理的问题` : counts.warn ? `发现 ${counts.warn} 个建议优化项` : '全部通过，可以放心启动';
     const text = [
       'StartPro Launcher 诊断与日志报告',
-      '启动器版本: 1.5.39',
+      '启动器版本: 1.5.40',
       '运行平台: 浏览器预览 · 网页版',
       `生成时间: ${new Date().toLocaleString('zh-CN', { hour12: false })}`,
       `诊断时间: ${new Date(result.generatedAt || Date.now()).toLocaleString('zh-CN', { hour12: false })}`,
@@ -4425,7 +4443,7 @@ window.Icons = (() => {
     runTip: '',
     logs: [],
     lanServers: [],
-    pageData: {}
+    pageData: { lanError: '', lanWarning: '' }
   };
 
   /* ------------------------------ 工具函数 ------------------------------ */
@@ -5289,6 +5307,27 @@ window.Icons = (() => {
       }
       s.lanServers.push(item);
       if (s.page === 'multiplayer') rerenderLanKeepingDraft();
+    });
+
+    // 已开始监听后端口意外不可用/监听中断：立即复位界面，避免继续显示“监听中”却永远收不到房间。
+    API.on('lan:status', (p) => {
+      if (!p) return;
+      const s = PCL.state;
+      if (p.active === false) {
+        if (!s.pageData.lanScanning) return;
+        if (typeof PCL.stopLanPrune === 'function') PCL.stopLanPrune();
+        s.pageData.lanScanning = false;
+        s.pageData.lanWarning = '';
+        s.pageData.lanError = p.error || '局域网监听已中断，请重新开始扫描';
+        s.lanServers = [];
+        PCL.toast(s.pageData.lanError, 'error', 4200);
+        if (s.page === 'multiplayer') rerenderLanKeepingDraft();
+        return;
+      }
+      if (s.pageData.lanScanning && (p.warning || '') !== (s.pageData.lanWarning || '')) {
+        s.pageData.lanWarning = p.warning || '';
+        if (s.page === 'multiplayer') rerenderLanKeepingDraft();
+      }
     });
 
     await PCL.go('home');
@@ -9018,6 +9057,11 @@ window.Icons = (() => {
       const srv = state.lanServers || [];
       const enabled = state.settings.lanEnabled !== false;
       const scanning = enabled && !!state.pageData.lanScanning;
+      const lanError = enabled && !scanning ? String(state.pageData.lanError || '') : '';
+      const lanWarning = scanning ? String(state.pageData.lanWarning || '') : '';
+      const statusText = !enabled ? '已在设置中关闭' : scanning ? '监听中' : lanError ? '监听失败' : '未开启';
+      const statusColor = !enabled ? '#c3cedb' : scanning ? 'var(--success)' : lanError ? 'var(--danger)' : '#c3cedb';
+      const statusGlow = scanning ? '0 0 0 3px rgba(47,160,96,.15)' : lanError ? '0 0 0 3px rgba(217,83,79,.15)' : 'none';
       const portRaw = Number(state.settings.lanPort);
       const watchPorts = portRaw >= 1 && portRaw <= 65535 && portRaw !== 4445 ? String(portRaw) : '4445 / 4446';
 
@@ -9054,10 +9098,13 @@ window.Icons = (() => {
           </div>
         </div>
         <div class="flex gap-8 center">
-          <span class="lan-status"><span class="dot" style="background:${scanning ? 'var(--success)' : '#c3cedb'};box-shadow:${scanning ? '0 0 0 3px rgba(47,160,96,.15)' : 'none'}"></span>${!enabled ? '已在设置中关闭' : scanning ? '监听中' : '未开启'}</span>
+          <span class="lan-status"><span class="dot" style="background:${statusColor};box-shadow:${statusGlow}"></span>${statusText}</span>
           <button class="btn ${scanning || !enabled ? '' : 'primary'}" id="btnLan" ${enabled ? '' : 'disabled title="可在 设置 → 联机 中重新开启"'}>${scanning ? '停止监听' : '开始扫描'}</button>
         </div>
       </div>
+
+      ${lanError ? `<div class="lan-notice error" role="alert">${PCL.esc(lanError)}</div>` : ''}
+      ${lanWarning ? `<div class="lan-notice warn" role="status">${PCL.esc(lanWarning)}</div>` : ''}
 
       <div class="card">
         <div class="card-title">发现的房间 <span class="sub">${srv.length} 个</span></div>
@@ -9094,6 +9141,8 @@ window.Icons = (() => {
             return;
           }
           if (!state.pageData.lanScanning) {
+            state.pageData.lanError = '';
+            state.pageData.lanWarning = '';
             let r = { ok: true };
             try {
               r = await API.lan.start();
@@ -9102,17 +9151,24 @@ window.Icons = (() => {
             }
             if (!r || r.ok === false) {
               state.pageData.lanScanning = false;
-              PCL.toast((r && r.error) || '无法开始监听局域网广播', 'error', 3200);
+              state.pageData.lanWarning = '';
+              state.pageData.lanError = (r && r.error) || '无法开始监听局域网广播';
+              PCL.toast(state.pageData.lanError, 'error', 3600);
               PCL.render();
               return;
             }
             state.pageData.lanScanning = true;
+            const notes = [...(Array.isArray(r.errors) ? r.errors : []), ...(Array.isArray(r.warnings) ? r.warnings : [])].filter(Boolean);
+            state.pageData.lanWarning = notes.join('；');
             if (typeof PCL.startLanPrune === 'function') PCL.startLanPrune();
-            PCL.toast('已开始监听局域网广播', 'success', 1800);
+            if (state.pageData.lanWarning) PCL.toast('已开始监听，但存在网络提示', 'info', 3200);
+            else PCL.toast('已开始监听局域网广播', 'success', 1800);
           } else {
             await API.lan.stop().catch(() => {});
             if (typeof PCL.stopLanPrune === 'function') PCL.stopLanPrune();
             state.pageData.lanScanning = false;
+            state.pageData.lanError = '';
+            state.pageData.lanWarning = '';
             state.lanServers = [];
           }
           PCL.render();
@@ -9583,6 +9639,8 @@ window.Icons = (() => {
         state.pageData.lanScanning = false;
         state.lanServers = [];
       }
+      state.pageData.lanError = '';
+      state.pageData.lanWarning = '';
       await PCL.saveSettings({ lanPort: port });
       PCL.toast(wasScanning ? '监听端口已更新，请重新开始扫描' : '监听端口已保存', 'success', 2000);
       PCL.render();
@@ -9938,6 +9996,8 @@ window.Icons = (() => {
         if (prevSettings.lanEnabled !== PCL.state.settings.lanEnabled || prevSettings.lanPort !== PCL.state.settings.lanPort) {
           if (typeof PCL.stopLanPrune === 'function') PCL.stopLanPrune();
           PCL.state.pageData.lanScanning = false;
+          PCL.state.pageData.lanError = '';
+          PCL.state.pageData.lanWarning = '';
           PCL.state.lanServers = [];
         }
         if (PCL.applyPersonal) await PCL.applyPersonal();
@@ -10133,6 +10193,8 @@ window.Icons = (() => {
           if (!on) {
             // 主进程在 settings:set 里会关闭正在监听的 socket；这里同步清掉界面里的扫描状态
             state.pageData.lanScanning = false;
+            state.pageData.lanError = '';
+            state.pageData.lanWarning = '';
             state.lanServers = [];
           }
           // 重新渲染以更新提示文案与端口输入框的禁用状态

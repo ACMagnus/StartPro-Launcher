@@ -225,7 +225,7 @@ contextBridge.exposeInMainWorld('pcl', {
     ping: (ip) => invoke('servers:ping', ip),
   },
   on: (channel, cb) => {
-    const allowed = ['task:progress', 'task:done', 'task:log', 'launch:log', 'launch:phase', 'launch:exit', 'lan:server', 'win:state'];
+    const allowed = ['task:progress', 'task:done', 'task:log', 'launch:log', 'launch:phase', 'launch:exit', 'lan:server', 'lan:status', 'win:state'];
     if (!allowed.includes(channel)) return () => {};
     const listener = (_, payload) => cb(payload);
     ipcRenderer.on(channel, listener);

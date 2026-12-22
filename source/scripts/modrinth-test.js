@@ -195,6 +195,28 @@ function ok(name, cond) {
     const okDepDest = path.join(okMods, 'okdep-1.21.4.jar');
     const wrongDepDest = path.join(okMods, 'okdep-1.20.1.jar');
     ok('必需前置优先选择当前版本+加载器的兼容文件，并整体提交替换旧主文件', fs.existsSync(okDepDest) && fs.existsSync(okMainDest) && fs.readFileSync(okMainDest).equals(payload) && !fs.existsSync(wrongDepDest) && okDep.dependencies.some((d) => d.version_id === 'ok-fit') && !seen.includes('https://cdn.example/okdep-1.20.1.jar'));
+
+    const mainCdnHits = () => seen.filter((u) => u === 'https://cdn.example/needs-okdep.jar').length;
+    const depCdnHits = () => seen.filter((u) => u === 'https://cdn.example/okdep-1.21.4.jar').length;
+    const mainHitsBefore = mainCdnHits();
+    const depHitsBefore = depCdnHits();
+    await modrinth.installProject({
+      idOrSlug: 'needs-okdep', gameDir, versionId: '1.21.4-Fabric', gameVersion: '1.21.4',
+      loader: 'fabric', kind: 'mod', isolation: true,
+    });
+    ok('已安装且校验一致的主 Mod 与前置再次安装时均复用本地文件，不重复下载',
+      mainCdnHits() === mainHitsBefore && depCdnHits() === depHitsBefore
+        && fs.readFileSync(okMainDest).equals(payload) && fs.readFileSync(okDepDest).equals(payload));
+
+    fs.writeFileSync(okDepDest, 'corrupted-dependency');
+    await modrinth.installProject({
+      idOrSlug: 'needs-okdep', gameDir, versionId: '1.21.4-Fabric', gameVersion: '1.21.4',
+      loader: 'fabric', kind: 'mod', isolation: true,
+    });
+    ok('本地前置文件校验不一致时重新下载修复，主文件仍按校验复用',
+      mainCdnHits() === mainHitsBefore && depCdnHits() === depHitsBefore + 1
+        && fs.readFileSync(okDepDest).equals(payload) && fs.readFileSync(okMainDest).equals(payload));
+
     ok('安装成功与失败回滚后均不遗留暂存目录或备份文件', fs.readdirSync(okMods).every((n) => !n.startsWith('.spl-install-') && !n.startsWith('.spl-backup-')));
 
     err = '';

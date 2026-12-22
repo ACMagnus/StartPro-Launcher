@@ -1108,6 +1108,24 @@
   color: var(--text-2);
 }
 
+.lan-notice {
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  border: 1px solid #f0d18a;
+  border-radius: 7px;
+  background: #fff8e6;
+  color: #8a5a00;
+  font-size: 12px;
+  line-height: 1.7;
+  user-select: text;
+}
+
+.lan-notice.error {
+  border-color: #efc0bd;
+  background: #fff3f2;
+  color: #9f3b36;
+}
+
 .server-card {
   display: flex;
   align-items: center;

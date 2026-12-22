@@ -4,6 +4,7 @@
  * 游戏内「对局域网开放」后会把 "[MOTD]世界名[/MOTD][AD]端口[/AD]" 广播出来
  */
 const dgram = require('dgram');
+const MULTICAST_ADDR = '224.0.2.60';
 
 function parseAnnounce(text) {
   const raw = String(text == null ? '' : text);
@@ -35,15 +36,122 @@ function lanPorts(port) {
   return [n];
 }
 
+/** 将 UDP 绑定错误转成可直接展示的中文提示，避免界面只显示“监听中”却收不到房间 */
+function formatListenError(port, err) {
+  const code = err && err.code ? String(err.code) : '';
+  if (code === 'EACCES') return `无法监听 UDP ${port}：端口 ${port} 需要管理员权限或已被系统保留，请改用 1024–65535 的端口`;
+  if (code === 'EADDRINUSE') return `无法监听 UDP ${port}：端口 ${port} 已被其他程序占用`;
+  if (code === 'EADDRNOTAVAIL') return `无法监听 UDP ${port}：本机网络地址不可用，请检查网络适配器`;
+  const detail = err && err.message ? err.message : code || '未知错误';
+  return `无法监听 UDP ${port}：${detail}`;
+}
+
+function formatMulticastWarning(port, err) {
+  const code = err && err.code ? String(err.code) : (err && err.message) || '未知错误';
+  return `UDP ${port} 已绑定，但无法加入组播 ${MULTICAST_ADDR}（${code}），可能无法自动发现局域网房间；请检查防火墙或网络适配器，或手动填写地址`;
+}
+
+/**
+ * 启动监听并返回可等待的就绪状态。
+ * - ready 在所有端口完成 bind/失败判定后 resolve（至少一个端口成功）或 reject（全部失败/已取消）；
+ * - status 会通过 onStatus 在运行中监听意外中断时推送，界面不再误以为仍在监听；
+ * - close 可在 bind 完成前调用，回调到达后会释放尚未关闭的 socket，避免监听泄漏。
+ */
 function startLanScan(onServer, opts = {}) {
   const sockets = [];
   const portArg = opts && typeof opts === 'object' ? opts.port : opts;
   const ports = lanPorts(portArg);
+  const createSocket =
+    opts && typeof opts === 'object' && typeof opts.createSocket === 'function'
+      ? opts.createSocket
+      : () => dgram.createSocket({ type: 'udp4', reuseAddr: true });
+  const onStatus = opts && typeof opts === 'object' && typeof opts.onStatus === 'function' ? opts.onStatus : null;
+
+  const entries = [];
+  let closed = false;
+  let started = false;
+  let readySettled = false;
+  let resolveReady;
+  let rejectReady;
+
+  const ready = new Promise((resolve, reject) => {
+    resolveReady = resolve;
+    rejectReady = reject;
+  });
+
+  const snapshot = () => {
+    const boundPorts = entries.filter((e) => e.phase === 'bound').map((e) => e.port);
+    const errors = [];
+    const warnings = [];
+    for (const e of entries) {
+      if (e.phase === 'failed' && e.error) errors.push(formatListenError(e.port, e.error));
+      if (e.warning) warnings.push(e.warning);
+    }
+    return {
+      ports: ports.slice(),
+      boundPorts,
+      active: !closed && boundPorts.length > 0,
+      closed,
+      errors,
+      warnings,
+      error: errors.join('；'),
+    };
+  };
+
+  const settleReady = () => {
+    if (!started || readySettled) return;
+    if (entries.some((e) => !e.settled)) return;
+    readySettled = true;
+    const status = snapshot();
+    if (closed || !status.boundPorts.length) {
+      const err = new Error(closed ? '局域网监听已取消' : status.error || `无法监听 UDP ${ports.join(' / ')}`);
+      err.code = closed ? 'LAN_CLOSED' : 'LAN_BIND_FAILED';
+      err.status = status;
+      rejectReady(err);
+    } else {
+      resolveReady(status);
+    }
+  };
+
+  const publish = () => {
+    if (!readySettled || !onStatus || closed) return;
+    try {
+      onStatus(snapshot());
+    } catch {}
+  };
 
   const listen = (port) => {
-    const socket = dgram.createSocket({ type: 'udp4', reuseAddr: true });
-    socket.on('error', () => {});
+    const entry = { port, socket: null, phase: 'binding', settled: false, error: null, warning: '' };
+    entries.push(entry);
+
+    let socket;
+    try {
+      socket = createSocket(port);
+    } catch (e) {
+      entry.phase = 'failed';
+      entry.error = e || new Error('创建 UDP socket 失败');
+      entry.settled = true;
+      return;
+    }
+    entry.socket = socket;
+    sockets.push(socket);
+
+    socket.on('error', (err) => {
+      if (closed || entry.phase === 'closed' || entry.phase === 'failed') return;
+      const wasReady = readySettled;
+      entry.phase = 'failed';
+      entry.error = err || new Error('未知 UDP 错误');
+      if (!entry.settled) {
+        entry.settled = true;
+        try { socket.close(); } catch {}
+        settleReady();
+      } else if (wasReady) {
+        publish();
+      }
+    });
+
     socket.on('message', (msg, rinfo) => {
+      if (closed) return;
       const info = parseAnnounce(msg.toString('utf8'));
       if (!info) return;
       // 用真实广播来源地址而不是固定 127.0.0.1：其他电脑开放的局域网房间也能直接复制地址连接。
@@ -52,20 +160,57 @@ function startLanScan(onServer, opts = {}) {
       const host = normalizeHost(rinfo);
       onServer({ ...info, host, key: `${host}:${info.port}` });
     });
-    socket.bind(port, () => {
-      try {
-        socket.addMembership('224.0.2.60');
-      } catch {}
-    });
-    sockets.push(socket);
+
+    try {
+      socket.bind(port, () => {
+        // bind 回调前用户已经停止监听：此时不再保留 socket，等回到这里再关闭，避免 close 未绑定 socket 抛错而泄漏
+        if (closed || entry.phase !== 'binding') {
+          try { socket.close(); } catch {}
+          return;
+        }
+        entry.phase = 'bound';
+        entry.settled = true;
+        try {
+          socket.addMembership(MULTICAST_ADDR);
+        } catch (e) {
+          entry.warning = formatMulticastWarning(port, e);
+        }
+        settleReady();
+      });
+    } catch (e) {
+      entry.phase = 'failed';
+      entry.error = e || new Error('绑定 UDP 端口失败');
+      entry.settled = true;
+      try { socket.close(); } catch {}
+    }
   };
 
   ports.forEach(listen);
+  started = true;
+  settleReady();
 
   return {
     ports: ports.slice(),
-    close: () => sockets.forEach((s) => { try { s.close(); } catch {} }),
+    ready,
+    get status() {
+      return snapshot();
+    },
+    close: () => {
+      if (closed) return;
+      closed = true;
+      for (const e of entries) {
+        if (e.phase === 'binding') {
+          e.phase = 'closed';
+          e.settled = true;
+        } else if (e.phase === 'bound') {
+          e.phase = 'closed';
+          e.settled = true;
+          try { e.socket.close(); } catch {}
+        }
+      }
+      settleReady();
+    },
   };
 }
 
-module.exports = { startLanScan, parseAnnounce, lanPorts, normalizePort, normalizeHost };
+module.exports = { startLanScan, parseAnnounce, lanPorts, normalizePort, normalizeHost, formatListenError };

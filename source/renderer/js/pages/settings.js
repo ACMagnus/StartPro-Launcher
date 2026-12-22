@@ -428,6 +428,8 @@
         state.pageData.lanScanning = false;
         state.lanServers = [];
       }
+      state.pageData.lanError = '';
+      state.pageData.lanWarning = '';
       await PCL.saveSettings({ lanPort: port });
       PCL.toast(wasScanning ? '监听端口已更新，请重新开始扫描' : '监听端口已保存', 'success', 2000);
       PCL.render();
@@ -783,6 +785,8 @@
         if (prevSettings.lanEnabled !== PCL.state.settings.lanEnabled || prevSettings.lanPort !== PCL.state.settings.lanPort) {
           if (typeof PCL.stopLanPrune === 'function') PCL.stopLanPrune();
           PCL.state.pageData.lanScanning = false;
+          PCL.state.pageData.lanError = '';
+          PCL.state.pageData.lanWarning = '';
           PCL.state.lanServers = [];
         }
         if (PCL.applyPersonal) await PCL.applyPersonal();
@@ -978,6 +982,8 @@
           if (!on) {
             // 主进程在 settings:set 里会关闭正在监听的 socket；这里同步清掉界面里的扫描状态
             state.pageData.lanScanning = false;
+            state.pageData.lanError = '';
+            state.pageData.lanWarning = '';
             state.lanServers = [];
           }
           // 重新渲染以更新提示文案与端口输入框的禁用状态

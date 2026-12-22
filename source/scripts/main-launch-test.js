@@ -44,6 +44,9 @@ const scenario = {
   detectedJavaPaths: [],
   openDialogPath: '',
   lanInstances: [],
+  lanFailNext: null,
+  lanWarnings: [],
+  lanStatusHandler: null,
   starmoonCalls: [],
   opacityCalls: [],
   windows: [],
@@ -244,11 +247,19 @@ const origLoad = Module._load;
 const mainFile = path.resolve(__dirname, '..', 'main.js');
 const lanscanStub = {
   startLanScan(onServer, opts = {}) {
+    const port = opts && typeof opts === 'object' ? opts.port : opts;
+    const fail = scenario.lanFailNext;
+    scenario.lanFailNext = null;
+    const ready = fail
+      ? Promise.reject(Object.assign(new Error(fail.message || 'bind failed'), { code: fail.code || 'LAN_BIND_FAILED' }))
+      : Promise.resolve({ ports: [port], boundPorts: [port], errors: [], warnings: scenario.lanWarnings || [], active: true, closed: false });
     const inst = {
-      ports: [opts.port],
+      ports: [port],
+      ready,
       closed: false,
       close() { this.closed = true; },
     };
+    if (opts && typeof opts === 'object' && typeof opts.onStatus === 'function') scenario.lanStatusHandler = opts.onStatus;
     scenario.lanInstances.push(inst);
     return inst;
   },
@@ -843,7 +854,7 @@ async function main() {
     checks: [
       {
         group: 'runtime', id: 'runtime', title: '运行环境', status: 'pass',
-        detail: `StartPro 1.5.39 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
+        detail: `StartPro 1.5.40 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
       },
       {
         group: 'java', id: 'match', title: 'Java 版本匹配', status: 'warn', detail: '当前版本需要 Java 21',
@@ -858,7 +869,7 @@ async function main() {
     'diagnostics:copyReport 重算评分并把脱敏诊断与全部启动器日志写入剪贴板',
     diagCopy && diagCopy.ok === true && diagCopy.score === 92 && diagCopy.lines >= 3 && diagCopy.selectedFile === 'all'
       && diagCopy.scopeLabel === '全部日志（含轮转历史）' && diagCopy.bytes === Buffer.byteLength(diagClip, 'utf8')
-      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.39')
+      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.40')
       && diagClip.includes('综合评分: 92 / 100（通过 1 · 警告 1 · 失败 0 · 提示 0）')
       && diagClip.includes('检查结论: 发现 1 个建议优化项')
       && diagClip.includes('日志范围: 全部日志（含轮转历史）') && diagClip.includes('附带日志行数: ')
@@ -1098,6 +1109,34 @@ async function main() {
       && scenario.lanInstances[1].ports[0] === 26000
       && fs.readFileSync(logFile, 'utf8').includes('"level":"info"')
   );
+  await call('lan:stop');
+  const lanBaseCount = scenario.lanInstances.length;
+  scenario.lanFailNext = { message: '无法监听 UDP 26000：端口 26000 已被其他程序占用', code: 'EADDRINUSE' };
+  const lanBindFail = await call('lan:start');
+  ok(
+    'UDP 绑定失败时 lan:start 返回可读错误并释放失败实例',
+    lanBindFail.ok === false && /端口 26000 已被其他程序占用/.test(lanBindFail.error || '')
+      && scenario.lanInstances.length === lanBaseCount + 1 && scenario.lanInstances[lanBaseCount].closed === true
+  );
+  scenario.lanWarnings = ['UDP 26000 已绑定，但无法加入组播 224.0.2.60（ENODEV），可能无法自动发现局域网房间'];
+  const lanWarned = await call('lan:start');
+  ok(
+    '监听就绪时透传组播告警，未因告警误判为启动失败',
+    lanWarned.ok === true && lanWarned.boundPorts && lanWarned.boundPorts[0] === 26000
+      && Array.isArray(lanWarned.warnings) && lanWarned.warnings.some((x) => /无法加入组播/.test(x))
+      && scenario.lanInstances.length === lanBaseCount + 2
+  );
+  scenario.lanStatusHandler({
+    ports: [26000], boundPorts: [], active: false, closed: false, warnings: [],
+    errors: ['无法监听 UDP 26000：网络接口已断开'], error: '无法监听 UDP 26000：网络接口已断开',
+  });
+  const lanStatusEvent = sent.filter((x) => x.channel === 'lan:status').pop();
+  ok(
+    '运行中监听中断通过 lan:status 通知渲染层复位状态',
+    !!lanStatusEvent && lanStatusEvent.payload && lanStatusEvent.payload.ok === false
+      && lanStatusEvent.payload.active === false && /网络接口已断开/.test(lanStatusEvent.payload.error || '')
+  );
+  scenario.lanWarnings = [];
   await call('lan:stop');
   scenario.openDialogPath = path.join(tmp, 'no-such-backup.json');
   const importMissing = await call('settings:import');
