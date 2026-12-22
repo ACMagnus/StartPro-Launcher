@@ -1,8 +1,8 @@
 {
-  "version": "1.5.57",
-  "notes": "版本内容管理与打开目录失败提示修复：Mod / 资源包 / 光影包单条启停、删除、全部启停失败时提示具体操作与原因，批量部分失败列出数量、首因与文件名；切换/删除成功但列表刷新失败不再误报主操作失败。主进程 versions:open 等待 shell.openPath 并检查目录存在，打开版本/内容/游戏/更新目录失败明确提示，切换游戏文件夹不再因打开目录失败误报切换失败。content-test 24 项、main-launch-test 118 项、ui-smoke 100 步；28 组离线回归三环境、六环境界面冒烟、1.21.4 真实网络自检与发行完整性校验 14/14 全部通过。",
-  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.57/StartPro-Launcher-1.5.57.zip",
-  "sha256": "45857a3272462ab1fd0501527dda05d05c9cb8e40baaf49d8e36345495cdf110",
-  "size": 105142463,
+  "version": "1.5.58",
+  "notes": "百宝箱存档、截图与崩溃目录打开失败提示修复：主进程统一校验目标存在且为文件夹并等待 shell.openPath 结果，versions:open 区分目录不存在与路径不是文件夹，saves:backupOpenDir / screenshots:openDir 不再忽略打开失败，crash:openDir 校验目录状态；存档打开、备份目录与位置、截图目录与文件位置（含预览弹窗）、崩溃目录入口统一走 PCL.openDir 并提示具体操作。main-launch-test 123 项、ui-smoke 102 步；28 组离线回归三环境、六环境界面冒烟、1.21.4 真实网络自检与发行完整性校验 14/14 全部通过。",
+  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.58/StartPro-Launcher-1.5.58.zip",
+  "sha256": "6863f06730dfaf48c6732f81712322a02a0b23fa96ddedbd8f1dd12556fe9dc1",
+  "size": 105500830,
   "publishedAt": "2026-12-23"
 }
