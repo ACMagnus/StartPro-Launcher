@@ -1530,7 +1530,14 @@
         if (pd.packToken !== token) return;
         pd.packSearch = { hits: r.hits || [], total: r.total || 0 };
       } else {
-        const r = await API.modrinth.search({ query: '', type: 'modpack', limit: 12, sort: 'downloads' });
+        const r = await API.modrinth.search({
+          query: '',
+          type: 'modpack',
+          gameVersion: gameVersionOfCurrent(state),
+          loader: loaderOfCurrent(state),
+          limit: 12,
+          sort: 'downloads',
+        });
         if (pd.packToken !== token) return;
         pd.packSearch = r;
       }
@@ -1567,7 +1574,14 @@
           if (pd.packToken !== token) return;
           pd.packSearch = { hits: r.hits || [], total: r.total || 0 };
         } else {
-          const r = await API.modrinth.search({ query: q, type: 'modpack', limit: 12, sort: q ? 'relevance' : 'downloads' });
+          const r = await API.modrinth.search({
+            query: q,
+            type: 'modpack',
+            gameVersion: gameVersionOfCurrent(state),
+            loader: loaderOfCurrent(state),
+            limit: 12,
+            sort: q ? 'relevance' : 'downloads',
+          });
           // 必须先校验 token 再写状态：旧请求乱序返回时不能覆盖较新搜索的结果，否则下次重绘会显示过期列表
           if (pd.packToken !== token) return;
           pd.packSearch = r && typeof r === 'object' ? r : { hits: [], total: 0 };
@@ -1639,6 +1653,8 @@
             : await API.modrinth.installPackProject({
                 idOrSlug: btn.dataset.install,
                 title: card.dataset.title,
+                gameVersion: gameVersionOfCurrent(state),
+                loader: loaderOfCurrent(state),
               });
           if (r && r.ok === false) throw new Error(r.error || '安装失败');
           if (r && r.id) {

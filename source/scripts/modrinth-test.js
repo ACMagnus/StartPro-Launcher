@@ -9,9 +9,39 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const assert = require('assert');
+const AdmZip = require('adm-zip');
 
 const payload = Buffer.from('offline-modrinth-resourcepack');
 const sha1 = crypto.createHash('sha1').update(payload).digest('hex');
+
+function makePackZip(index, files = []) {
+  const z = new AdmZip();
+  z.addFile('modrinth.index.json', Buffer.from(JSON.stringify(index)));
+  for (const [name, data] of files) z.addFile(name, Buffer.from(data));
+  return z.toBuffer();
+}
+const overrideZip = makePackZip(
+  {
+    formatVersion: 1, game: 'minecraft', versionId: '1', name: 'Override Order',
+    files: [], dependencies: { minecraft: '1.21.4' },
+  },
+  [
+    // 故意让 client-overrides 在压缩包中先出现，验证结果不受条目顺序影响
+    ['client-overrides/config/test.txt', 'client'],
+    ['overrides/config/test.txt', 'base'],
+    ['overrides/config/base-only.txt', 'only-base'],
+  ]
+);
+const wrongZip = makePackZip({
+  formatVersion: 1, game: 'minecraft', versionId: '1', name: 'Wrong Version Pack',
+  files: [], dependencies: { minecraft: '1.20.1', forge: '47.2.0' },
+});
+const cdnBundles = {
+  'https://cdn.example/override-pack.mrpack': overrideZip,
+  'https://cdn.example/WrongPack.mrpack': wrongZip,
+};
+const overrideZipSha1 = crypto.createHash('sha1').update(overrideZip).digest('hex');
+const wrongZipSha1 = crypto.createHash('sha1').update(wrongZip).digest('hex');
 const versionsByProject = {
   'demo-resource': [{
     id: 'rv1', project_id: 'rp1', name: 'Demo Resource', version_number: '1.0',
@@ -85,6 +115,33 @@ const versionsByProject = {
     version_type: 'release', game_versions: ['1.20.1'], loaders: ['fabric'],
     files: [{ url: 'https://cdn.example/nest-missing-1.20.1.jar', filename: 'nest-missing-1.20.1.jar', primary: true, size: payload.length, hashes: { sha1 } }],
   }],
+  'pack-pick': [
+    {
+      id: 'pp-wrong', project_id: 'pack-pick', name: 'Newer Wrong Pack', version_number: '2.0',
+      version_type: 'release', date_published: '2026-06-01T00:00:00Z', game_versions: ['1.20.1'], loaders: ['forge'],
+      files: [{ url: 'https://cdn.example/pick-wrong.mrpack', filename: 'pick-wrong.mrpack', primary: true, size: payload.length, hashes: { sha1 } }],
+    },
+    {
+      id: 'pp-alpha', project_id: 'pack-pick', name: 'Newer Alpha Pack', version_number: '1.9-alpha',
+      version_type: 'alpha', date_published: '2026-05-15T00:00:00Z', game_versions: ['1.21.4'], loaders: ['fabric'],
+      files: [{ url: 'https://cdn.example/pick-alpha.mrpack', filename: 'pick-alpha.mrpack', primary: true, size: payload.length, hashes: { sha1 } }],
+    },
+    {
+      id: 'pp-ok', project_id: 'pack-pick', name: 'Compatible Release Pack', version_number: '1.8',
+      version_type: 'release', date_published: '2026-05-01T00:00:00Z', game_versions: ['1.21.4'], loaders: ['fabric'],
+      files: [{ url: 'https://cdn.example/pick-ok.mrpack', filename: 'pick-ok.mrpack', primary: true, size: payload.length, hashes: { sha1 } }],
+    },
+  ],
+  'wrong-pack': [{
+    id: 'wrong-v1', project_id: 'wrong-pack', name: 'Wrong Version Pack', version_number: '1.0',
+    version_type: 'release', date_published: '2026-06-01T00:00:00Z', game_versions: ['1.20.1'], loaders: ['forge'],
+    files: [{ url: 'https://cdn.example/WrongPack.mrpack', filename: 'WrongPack.mrpack', primary: true, size: wrongZip.length, hashes: { sha1: wrongZipSha1 } }],
+  }],
+  'override-pack': [{
+    id: 'ov1', project_id: 'override-pack', name: 'Override Order', version_number: '1.0',
+    version_type: 'release', date_published: '2026-05-01T00:00:00Z', game_versions: ['1.21.4'], loaders: ['fabric'],
+    files: [{ url: 'https://cdn.example/override-pack.mrpack', filename: 'override-pack.mrpack', primary: true, size: overrideZip.length, hashes: { sha1: overrideZipSha1 } }],
+  }],
 };
 const versionById = {};
 for (const list of Object.values(versionsByProject)) for (const v of list) versionById[v.id] = v;
@@ -107,6 +164,7 @@ global.fetch = async (url) => {
     if (v) return jsonResponse(v);
     return { ok: false, status: 404, url: '', headers: { get: () => null }, json: async () => ({}), text: async () => 'not found', arrayBuffer: async () => Buffer.alloc(0) };
   }
+  if (cdnBundles[u]) return bufResponse(cdnBundles[u]);
   if (u.startsWith('https://cdn.example/')) return bufResponse(payload);
   throw new Error(`unexpected fetch: ${u}`);
 };
@@ -228,6 +286,51 @@ function ok(name, cond) {
     } catch (e) { err = String(e.message || e); }
     const badVerDest = path.join(gameDir, 'versions', '1.21.4-Fabric', 'mods', 'badver-lib-1.20.1.jar');
     ok('显式指定前置版本不兼容当前游戏版本时拒绝下载', /前置 badver-lib 没有兼容 1\.21\.4 \/ fabric 的版本/.test(err) && !fs.existsSync(badVerDest) && !seen.includes('https://cdn.example/badver-lib-1.20.1.jar'));
+
+    // 整合包版本选择与覆盖目录：基础 1.21.4 预置在本地，避免触发原版下载
+    const baseDir = path.join(gameDir, 'versions', '1.21.4');
+    fs.mkdirSync(baseDir, { recursive: true });
+    fs.writeFileSync(path.join(baseDir, '1.21.4.json'), JSON.stringify({ id: '1.21.4', type: 'release' }));
+    fs.writeFileSync(path.join(baseDir, '1.21.4.jar'), 'fake-base-jar');
+
+    const pickedPack = modrinth.pickPackVersion(versionsByProject['pack-pick'], { gameVersion: '1.21.4', loader: 'fabric' });
+    ok('整合包优先选择当前版本+加载器的正式版，跳过更新的不兼容版与 alpha 版', pickedPack && pickedPack.id === 'pp-ok');
+
+    const seenBeforeWrong = seen.length;
+    err = '';
+    try {
+      await modrinth.installPackProject({ idOrSlug: 'wrong-pack', gameDir, gameVersion: '1.21.4', loader: 'fabric' });
+    } catch (e) { err = String(e.message || e); }
+    ok('整合包没有兼容版本时明确失败且不下载不兼容文件',
+      /没有找到兼容 1\.21\.4 \/ fabric 的 Modrinth 整合包文件/.test(err)
+        && !seen.slice(seenBeforeWrong).some((u) => u.includes('WrongPack.mrpack')));
+
+    const ovPack = await modrinth.installPackProject({ idOrSlug: 'override-pack', gameDir, gameVersion: '1.21.4', loader: 'fabric' });
+    const ovConfigDir = path.join(gameDir, 'versions', 'Override Order', 'config');
+    ok('client-overrides 始终覆盖同名 overrides（不受压缩包条目顺序影响），基础独有覆盖仍保留',
+      ovPack.id === 'Override Order' && fs.existsSync(ovConfigDir)
+        && fs.readFileSync(path.join(ovConfigDir, 'test.txt'), 'utf8') === 'client'
+        && fs.readFileSync(path.join(ovConfigDir, 'base-only.txt'), 'utf8') === 'only-base');
+
+    const seenBeforeProtected = seen.length;
+    const protectedCases = [['Protected Pack', 'Protected Pack.json'], ['Protected Jar', 'Protected Jar.jar'], ['Protected Dot', '.pcl2_install.json']];
+    const protectedResults = [];
+    for (const [packName, rel] of protectedCases) {
+      const z = new AdmZip();
+      z.addFile('modrinth.index.json', Buffer.from(JSON.stringify({
+        formatVersion: 1, game: 'minecraft', versionId: '1', name: packName,
+        files: [{ path: rel, downloads: ['https://cdn.example/should-not-download.bin'], hashes: {} }],
+        dependencies: { minecraft: '1.21.4' },
+      })));
+      const packPath = path.join(root, `${packName.replace(/ /g, '-')}.mrpack`);
+      fs.writeFileSync(packPath, z.toBuffer());
+      let packErr = '';
+      try { await modrinth.installModpack({ filePath: packPath, gameDir }); } catch (e) { packErr = String(e.message || e); }
+      protectedResults.push({ rel, packErr, exists: fs.existsSync(path.join(gameDir, 'versions', packName)) });
+    }
+    ok('index 文件不能覆盖版本 JSON/JAR 或安装元数据，失败后清理版本目录且不下载',
+      protectedResults.every((x) => /非法覆盖路径/.test(x.packErr) && !x.exists)
+        && !seen.slice(seenBeforeProtected).some((u) => u.includes('should-not-download.bin')));
 
     console.log(`\nModrinth 安装离线回归：${passed}/${passed} 通过`);
   } finally {

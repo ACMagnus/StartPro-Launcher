@@ -15,7 +15,7 @@ const { installFabric } = require('./fabric');
 const { installForge, installNeoForge } = require('./forge');
 
 const API = 'https://api.modrinth.com/v2';
-const UA = 'StartPro/1.5.40';
+const UA = 'StartPro/1.5.41';
 
 async function api(pathname) {
   const res = await fetch(`${API}${pathname}`, {
@@ -32,6 +32,48 @@ function safeJoin(base, rel) {
   const dest = path.resolve(base, rel);
   if (!dest.startsWith(root)) throw new Error(`整合包包含非法路径：${rel}`);
   return dest;
+}
+
+/** 版本元数据（json/jar/.pcl2_install.json）不允许被 index 文件或覆盖文件改写 */
+function packTarget(base, rel, packVersionId) {
+  const dest = safeJoin(base, rel);
+  const root = path.resolve(base);
+  const guarded = new Set(
+    [path.join(root, `${packVersionId}.json`), path.join(root, `${packVersionId}.jar`), path.join(root, '.pcl2_install.json')]
+      .map((p) => path.resolve(p).toLowerCase())
+  );
+  if (guarded.has(dest.toLowerCase())) throw new Error(`整合包包含非法覆盖路径：${rel}`);
+  return dest;
+}
+
+/**
+ * 合并 overrides 与 client-overrides：与压缩包内的条目顺序无关，客户端专用覆盖始终优先。
+ * 返回路径到条目的映射列表，由调用方在写入前统一做越界/元数据保护校验。
+ */
+function selectOverrides(entries) {
+  const merged = new Map();
+  for (const prefix of ['overrides/', 'client-overrides/']) {
+    for (const e of entries || []) {
+      if (!e || e.isDirectory) continue;
+      const name = String(e.entryName || '').replace(/\\/g, '/');
+      if (!name.startsWith(prefix)) continue;
+      const rel = path.posix.normalize(name.slice(prefix.length));
+      if (!rel || rel === '.') continue;
+      merged.set(rel, e);
+    }
+  }
+  return Array.from(merged, ([rel, entry]) => ({ rel, entry }));
+}
+
+/** 按当前游戏版本/加载器选出整合包文件；有筛选条件时绝不悄悄退回不兼容版本 */
+function pickPackVersion(versions, { gameVersion = '', loader = '' } = {}) {
+  const list = Array.isArray(versions) ? versions : [];
+  const filtered = gameVersion || loader ? list.filter((v) => versionFits(v, gameVersion, loader)) : list;
+  if (!filtered.length) {
+    const target = [gameVersion, loader].filter(Boolean).join(' / ') || '当前游戏版本';
+    throw new Error(`没有找到兼容 ${target} 的 Modrinth 整合包文件`);
+  }
+  return preferredVersion(filtered);
 }
 
 function newestFirst(list) {
@@ -448,36 +490,34 @@ async function installModpack(opts) {
     }
   }
 
-  // 下载 files 列表
+  // 下载 files 列表：路径与元数据保护在并发下载前统一校验，避免写入一半才发现非法条目
   const files = (index.files || []).filter((f) => !(f.env && f.env.client === 'unsupported'));
-  onProgress({ phase: 'mods', title: '下载整合包内容', detail: `0/${files.length}`, current: 0, total: files.length });
+  const preparedFiles = files.map((f) => {
+    if (!f.path) throw new Error('整合包文件缺少路径');
+    const url = f.downloads && f.downloads[0];
+    if (!url) throw new Error(`整合包文件没有下载地址：${f.path}`);
+    return { ...f, url, dest: packTarget(vdir, f.path, packVersionId) };
+  });
+  onProgress({ phase: 'mods', title: '下载整合包内容', detail: `0/${preparedFiles.length}`, current: 0, total: preparedFiles.length });
   await pool(
-    files,
+    preparedFiles,
     12,
     async (f) => {
-      if (!f.path) throw new Error('整合包文件缺少路径');
-      const url = f.downloads && f.downloads[0];
-      if (!url) throw new Error(`整合包文件没有下载地址：${f.path}`);
-      const dest = safeJoin(vdir, f.path);
-      await downloadFile(url, dest, { sha1: (f.hashes && f.hashes.sha1) || null });
+      await downloadFile(f.url, f.dest, { sha1: (f.hashes && f.hashes.sha1) || null });
     },
     (done, total) =>
       onProgress({ phase: 'mods', title: '下载整合包内容', detail: `${done}/${total}`, current: done, total })
   );
 
-  // 覆盖文件（配置、默认资源包等）
-  const overrides = zip.getEntries().filter((e) => !e.isDirectory && /^(overrides|client-overrides)\//.test(e.entryName));
+  // 覆盖文件（配置、默认资源包等）：overrides 为基础层，client-overrides 覆盖同名文件
+  const overrides = selectOverrides(zip.getEntries()).map(({ rel, entry }) => ({
+    entry,
+    dest: packTarget(vdir, rel, packVersionId),
+  }));
   onProgress({ phase: 'overrides', title: '写入整合包配置', detail: `${overrides.length} 个文件`, current: 0, total: overrides.length });
   for (const e of overrides) {
-    const rel = e.entryName.replace(/^(overrides|client-overrides)\//, '');
-    if (!rel) continue;
-    // 不允许覆盖版本元数据本身
-    if (rel === `${packVersionId}.json` || rel === `${packVersionId}.jar` || rel === '.pcl2_install.json') {
-      throw new Error(`整合包包含非法覆盖路径：${rel}`);
-    }
-    const dest = safeJoin(vdir, rel);
-    await fsp.mkdir(path.dirname(dest), { recursive: true });
-    await fsp.writeFile(dest, e.getData());
+    await fsp.mkdir(path.dirname(e.dest), { recursive: true });
+    await fsp.writeFile(e.dest, e.entry.getData());
   }
 
   await fsp.writeFile(
@@ -497,12 +537,22 @@ async function installModpack(opts) {
   }
 }
 
-/** 从 Modrinth 项目直接安装一个整合包 */
+/** 从 Modrinth 项目直接安装一个整合包；按当前游戏版本/加载器选择兼容文件 */
 async function installPackProject(opts) {
-  const { idOrSlug, gameDir, mirror = 'official', javaPath = 'java', manifest, onProgress = () => {}, onLog = () => {} } = opts;
+  const {
+    idOrSlug,
+    gameDir,
+    mirror = 'official',
+    javaPath = 'java',
+    manifest,
+    gameVersion = '',
+    loader = '',
+    onProgress = () => {},
+    onLog = () => {},
+  } = opts;
   const versions = await getVersions(idOrSlug, {});
   if (!versions.length) throw new Error('该项目没有可用整合包文件');
-  const chosen = preferredVersion(versions);
+  const chosen = pickPackVersion(versions, { gameVersion, loader });
   const file = pickPrimaryFile(chosen);
   if (!file || !file.url) throw new Error('找不到整合包下载文件');
   if (!/\.(mrpack|zip)$/i.test(file.filename || '')) throw new Error('该项目的主文件不是 .mrpack 整合包');
@@ -528,4 +578,4 @@ async function installPackProject(opts) {
   }
 }
 
-module.exports = { search, getProject, getVersions, installProject, installModpack, installPackProject, pickPrimaryFile };
+module.exports = { search, getProject, getVersions, installProject, installModpack, installPackProject, pickPrimaryFile, pickPackVersion };
