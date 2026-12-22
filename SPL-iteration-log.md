@@ -1542,3 +1542,45 @@
   - 其余确认弹窗调用点（版本内容删除等）已由 `PCL.confirm` 统一兜底；服务器/版本详情等仍直接 `await` 的异步操作（如版本重命名后的列表刷新）后续可继续逐个梳理错误提示与状态恢复。
   - 历史遗留同前：ZIP64/分卷/特殊 ZIP、分段 `.tmp` 跨进程恢复、NeoForge/Forge 实机安装、Quilt 镜像回退（BMCLAPI 404）；下载站移动端 390px 布局不在迭代优化范围；外部网络 503/超时仍偶发，本轮线上轮询与自检一次通过。
 - 本轮结束：2026-12-22 21:38（自 2026-12-22 21:07:05 起实际迭代约 31 分钟）。
+
+### 1.5.53：配置保存失败回滚与安装收尾失败隔离
+
+- 起始检查：2026-12-22 22:05:33 开始；`git status` 干净，`HEAD=origin/main=7e9f117c74ac9ce59681c1b61113eb6a9a5f7d05`（`Calibrate 1.5.52 iteration timing note`），远端无新提交；源码 `package.json` 1.5.52；两份迭代日志均 496,398 B 且逐字节一致，末尾为完整 1.5.52 记录，无错峰改动。
+- 确认的问题与复现：
+  1. **配置保存失败造成“假保存”与界面与磁盘不一致**：`core/config.js` 的 `Config.set` 只把新补丁合并进内存后调用 `save()`，写盘失败时仅记录 `lastSaveError` 并返回，不恢复内存也不抛错；`main.js` 的 `settings:set` 等 IPC 继续返回成功，界面提示“已保存”，但重启后丢失修改。旧代码运行新增用例失败：`/tmp/spl1553-repro-old` 是 1.5.52 基线副本，`config-test.js` 在“Config.set 普通模式保存失败时回滚内存配置并记录错误”失败（`/tmp/spl1553-old-config.log`，RC=1），`main-launch-test.js` 在“settings:set 磁盘写入失败时抛错并回滚内存配置，不返回假保存结果”失败（`/tmp/spl1553-old-main.log`，RC=1）。
+  2. **设置页失败无提示且成功提示提前出现**：设置页各控件 `change` 监听调用 `PCL.saveSettings` 但未捕获 Promise 拒绝，保存失败既没有 toast，界面也仍显示新值；内存、下载源、CurseForge Key、MS 客户端 ID 等“已…”toast 在调用保存前就显示，即使保存失败也出现成功提示；游戏窗口大小保存失败与目录切换失败还会显示带 Electron IPC 前缀的原始错误。
+  3. **版本重命名、加载器与整合包安装成功后收尾失败被误报为操作失败**：`versions.js` 的重命名、加载器安装与 `download.js` 的本地/线上整合包安装把安装阶段与后续保存当前版本/刷新版本列表放在同一 `try` 中，后续收尾抛错时会提示“重命名失败/安装失败”并恢复按钮，用户误以为操作没有完成，可能重复安装。
+  4. **版本自动切换失败未回滚**：`select.js` 在设置页更改游戏目录触发自动切换版本时，保存当前版本失败没有恢复旧版本和同步缓存。
+- 本轮改动：
+  - `core/config.js`：`Config.set(patch, options={})` 保存前深拷贝旧 `this.data`；`save()` 失败时恢复旧内存配置并保留 `lastSaveError`；`options.strict` 为真时抛出 `保存配置失败：<原因>`，普通模式保持原有返回语义。
+  - `main.js`：新增 `saveConfigPatch(patch) { return config.set(patch, { strict: true }); }`；全部 IPC 请求写入配置的路径改为 strict 保存，失败会向渲染器抛错且 `settings:get` 保持上一次成功保存的值；后台/非请求路径（窗口状态持久化回调、游戏已启动后的版本记录、账号令牌保存、启动目录迁移等）保留普通保存。
+  - `renderer/js/app.js`：`PCL.saveSettings` 捕获 `API.settings.set` 异常后恢复 `PCL.state.settings = prev`，清理 IPC 前缀并抛出带 `splAction='保存设置'` 的 Error；新增全局 `unhandledrejection` 兜底 toast。
+  - `renderer/js/pages/settings.js`：新增顶层 `saveSettingsSafely(patch)`，失败时 `PCL.reportActionError('保存设置', e)`、当前仍在设置页时重绘回滚，成功才应用设置并返回结果；标题、备注、可见性、优先级、全屏、内存优化、全局 JVM/游戏参数、底部更新源/CurseForge Key/MS 客户端 ID 等监听统一走该辅助函数，成功 toast 延后到保存成功之后；`saveGameDimension` 失败补操作提示；目录切换失败改 `PCL.errorText` 清理错误前缀。
+  - `renderer/js/pages/select.js`：自动切换版本保存失败时恢复 `state.settings.version = prevVersion`、调用 `PCL.syncGameDataCaches(prevSettings, state.settings)`，并 toast「自动切换版本失败：…」。
+  - `renderer/js/pages/versions.js`：版本重命名拆成重命名阶段与后续刷新列表/更新当前版本设置两段，收尾失败分别 toast「已重命名为 X，但刷新版本列表失败：…」「已重命名为 X，但更新当前版本设置失败：…」，不再报重命名失败；加载器安装仅安装阶段失败才恢复按钮，成功后先关闭弹窗，再独立保存当前版本与刷新列表，分别提示原因，最终照常提示已安装。
+  - `renderer/js/pages/download.js`：新增 `finishPackInstalled(state, id)` 处理安装后的保存当前版本与刷新列表，各自失败分别提示；本地与线上整合包安装只有网络/安装阶段失败才报「安装整合包失败」，成功后调用收尾并提示「整合包已安装：X」或「整合包已安装：X（当前版本未切换）」。
+  - `scripts/config-test.js`：40→43 项；新增普通保存失败回滚内存并记录错误、strict 保存失败抛 `/保存配置失败/` 且旧值不变无临时文件残留、恢复可写后 strict 正常保存三项。
+  - `scripts/main-launch-test.js`：103→105 项；新增 `settings:set` 磁盘写入失败（把 `paths.userData/config.json` 换为同名目录）抛含「保存配置失败」且 `settings:get` 保持旧值，以及恢复文件后可正常落盘两项。
+  - `scripts/ui-smoke.js`：80→84 步；新增设置页保存失败提示原因并回滚输入与缓存、版本重命名成功后收尾失败不误报且分别提示、下载整合包安装成功后收尾失败不误报为安装失败、版本详情加载器安装成功后收尾失败不误报为安装失败四条回归。
+  - 版本与文档：全部当前版本/UA/测试夹具引用升至 1.5.53（`package.json`、`package-lock.json`、`main.js`、`renderer/index.html`、`renderer/js/api.js`、`core/{accounts,curseforge,diagnostics,modrinth,net}.js`、`scripts/{diagnostics-report,log-viewer,logger,main-launch,ui-smoke}-test.js`、`运行说明.txt` 与两份 README）；README 新增 `## v1.5.53 修复`，更新测试说明与示例校验路径；两份 README 逐字节同步。
+  - `StartPro-Web.html`：用 `scripts/build-web.js` 重建，680,909 B，含 1.5.53 版本文本、不含 1.5.52 当前版本残留。
+- 中途插曲：用户两次询问“昨晚的教程视频链接”，定位到本地 `/home/user/Doubao/chats/38455284722211330/spl-meteor-video/SPL-彗星端与模组教程.mp4`，上传后交付链接，与本次启动器迭代无关。
+- 验证结果（全部在发布前完成）：
+  - 语法：84 个 JS 文件 `node --check` 全部通过（`JS_CHECKED=84 FAIL=0`）；`git diff --check` 通过。
+  - 离线回归：28 组测试在源码（`NODE_PATH`，日志 `/tmp/spl1553-tests/`）、发行 asar 解包 `/tmp/spl1553-asar-env`（补入测试脚本，`env -u NODE_PATH`，日志 `/tmp/spl1553-tests-asar/`）、源码包解压 `/tmp/spl1553-src-unzip`（`NODE_PATH`，日志 `/tmp/spl1553-tests-srcunzip/`）三环境均 `TOTAL=28 FAIL=0`。计数：config 43/43、main-launch 105/105、version 47/47、packexport 22/22、loader 26/26、net 41/41、updater 19/19、accounts 22/22、launch-session 24/24、servers 25/25、saves 6/6、installer 13/13、install 7/7、crash 7/7、lan 20/20、logger 21/21、log-viewer 17/17、repair PASS、content PASS、java 19/19、diagnostics-report 18/18、authlib 4/4、starmoon 6/6、modrinth 19/19、curseforge 29/29、window-state 19/19、launch PASS、diagnostics PASS。
+  - 界面冒烟：84 步在 6 个环境全部通过，每份最终日志 84 个 ` … ok`、RC=0、无 JS 异常：源码 `renderer/index.html`（`/tmp/spl1553-ui-src-index.log`）、源码 `StartPro-Web.html`（`/tmp/spl1553-ui-src-web.log`）、asar 解包 `/tmp/spl1553-asar-env/renderer/index.html`（`/tmp/spl1553-ui-asar-index.log`）、发行目录 `StartPro-Web.html`（`/tmp/spl1553-ui-release-web.log`）、源码包解压 `StartPro-Web.html`（`/tmp/spl1553-ui-srcunzip-web.log`）、完整包解压 `StartPro-Web.html`（`/tmp/spl1553-ui-full-web.log`）。说明：asar 环境首跑 84 步均 `ok`，但日志捕获到外部图片资源 503 导致脚本 RC=1（`/tmp/spl1553-ui-asar-retry.txt` 记录 attempt=1），清理 Chromium 后单独重跑通过（84 个 ok、RC=0、无 503/JS 错误）；其余五环境首跑通过。
+  - 真实网络自检：`PCL2_TEST_DIR=/tmp/spl1553-selftest node scripts/selftest.js 1.21.4 --full` 通过，用时 40.3 s（`/tmp/spl1553-selftest.log`）：客户端 27.0 MB SHA-1 与官方清单一致、资源 4041/4041、classpath 71 项缺失 0 / Java 21、命令行 `-Dminecraft.launcher.version=1.5.53`、Fabric 0.20.1 classpath 79 项、Modrinth 搜索 39 条首条 Sodium、启动链路 OK。
+  - 发行完整性：`resources/app.asar` 1,730,691 B、92 条目、SHA-256 `e09c0ccf740d2104dbb22d14f126888c995b143aeea79019b129ba5576e466e7`；`StartPro-Web.html` 680,909 B、SHA-256 `9692227c775c2d1bb01c1e85cd2adc16ab81b7dc2638824e8c79ccc57d560808`；完整包 105,488,169 B、SHA-256 `18253f1a90f1f1912c8959515feff9691338e1cd0160e02a4927448e58830c36`；源码包 1,141,986 B、109 文件、0 个 `node_modules`、SHA-256 `7c50e8d4a749115acfac581a9198cae605940239b4ad7436081886b1581c52f1`；SHA256SUMS 197 B、SHA-256 `63dd92090b8e2aee5d0b95eb08f92c5f43a8e40c210bf200a82132c8ccef48b9`。`unzip -tq` 完整包与源码包无错误，源码包内 `package.json` 为 1.5.53、`StartPro-Web.html`/`README.md` 与源码逐字节一致；`verify-release.js` 对发行目录（`/tmp/spl1553-verify-release.log`）与完整包解压目录（`/tmp/spl1553-verify-full.log`）均 14/14 通过。
+  - 在线更新链路：`/tmp/spl1553-online-update.log` 模拟旧版 1.5.52 调用 `updater.check('', '1.5.52')`，识别到 1.5.53（`hasUpdate:true`、`size:105488169`、`sha256:18253f1a...`、URL 指向 v1.5.53 完整包）；`stageUpdate` 7.2 s 下载、校验并解压至 `/tmp/spl1553-online-stage/staging-1.5.53/StartPro-Launcher-1.5.53`，暂存 `resources/app.asar` 哈希 `e09c0ccf...`、`StartPro-Web.html` 哈希 `9692227c...` 均与发行目录一致。
+  - 线上核对：用带 cache-busting 的线上请求确认三个文件均返回 200 且与仓库逐字节一致：`index.html` 368,757 B（SHA-256 `7d2e686ec6504b7b4cfbb7162dd65b0a092a41c9060e7847ac37c1a569c7e4ea`）、`update.json` 682 B（SHA-256 `582d5f3e75b03e16e3ed0027460d3c4ec307e7e85790f43547ff91ffd09fc901`，version 1.5.53、size 105488169、sha256/url 为 1.5.53 实际值）、`SHA256SUMS.txt` 197 B（SHA-256 `63dd9209...`）；Release 下载直链返回 200 且附件校验文件与仓库逐字节一致（线上 `update.json` 首次抓取曾遇一次 503，随后重抓通过）。
+- 发布：是，已发布 v1.5.53（https://github.com/ACMagnus/StartPro-Launcher/releases/tag/v1.5.53 ）。功能提交 `4c257825943b4d3db22900898da3a99663b1c2ef`（`Release 1.5.53: roll back failed config saves and isolate install completion failures`，26 files changed, 466 insertions(+), 205 deletions(-)），附注标签 `v1.5.53`（tag 对象 `b3b0fdff9e858d4a21da288d0f8793e19676065a`，指向 `4c257825...`），已推送 `main` 与标签。
+  - `StartPro-Launcher-1.5.53.zip`（105,488,169 B）SHA-256：`18253f1a90f1f1912c8959515feff9691338e1cd0160e02a4927448e58830c36`。
+  - `StartPro-Launcher-1.5.53-source.zip`（1,141,986 B、109 文件、无 `node_modules`）SHA-256：`7c50e8d4a749115acfac581a9198cae605940239b4ad7436081886b1581c52f1`。
+  - `StartPro-Launcher-1.5.53-SHA256SUMS.txt`（197 B）SHA-256：`63dd92090b8e2aee5d0b95eb08f92c5f43a8e40c210bf200a82132c8ccef48b9`。
+  - 下载站同步内容：`index.html` 导航/首屏/流程说明/下载卡及全部下载链接切到 1.5.53，文案改为“配置保存失败回滚与安装收尾失败隔离”，两项 SHA-256 更新为 1.5.53 实际值，新增 1.5.53 当前日志卡并把 1.5.52 改为“版本回顾”；`update.json` version 1.5.53、notes 说明本轮修复与回归、url 指向 v1.5.53 完整包、sha256/size 为实际值、publishedAt `2026-12-22`；`SHA256SUMS.txt` 与 release 校验文件逐字节一致；同步提交 `8443217eb719235bfde4f6e4dd0f5f9255b49056`（`Sync 1.5.53 download site and update manifest`），已推送 `main`。
+- 遗留/下轮优先：
+  - Windows 实机 Electron、真实更新替换脚本与真实点击安装加载器仍未在 Windows 实机验证；本轮设置保存失败回滚通过主进程测试（真实磁盘路径被同名目录占用）与预览界面 Mock IPC 覆盖，真实磁盘只读、磁盘占满与 Windows 文件占用场景仍需实机确认。
+  - `app.js` 首屏初始化阶段的直接 `API.settings.set` 仍保留普通保存语义；`markPackIsolated` 本轮改为 strict 保存，若整合包解压后写配置失败可能让“已解压整合包安装”报错，后续可评估是否应像收尾阶段一样隔离提示。
+  - 旧 1.5.52 界面的失败复现因中途用户消息插曲未跑完；旧主进程两份失败日志已确认根因，新 84 步界面回归覆盖了四条失败路径。
+  - 历史遗留同前：ZIP64/分卷/特殊 ZIP、分段 `.tmp` 跨进程恢复、NeoForge/Forge 实机安装、Quilt 镜像回退（BMCLAPI 404）；下载站移动端 390px 布局不在迭代优化范围；外部网络 503/超时仍偶发（本轮 asar 界面首跑与线上一轮抓取各遇一次 503，重试均通过）。
+- 本轮结束：2026-12-22 23:30（自 2026-12-22 22:05:33 起实际迭代约 85 分钟，期间包含一次用户教程视频链接询问的中断）。
