@@ -1,8 +1,8 @@
 {
-  "version": "1.5.50",
-  "notes": "背景音乐开关、选曲与清除即时生效：playMusic 纳入个性化刷新，切换开关或曲目后立即加载/播放/暂停，无需重启或其他设置刷新。自动检查更新在非主页也会正常弹出更新窗口，检查期间进入游戏或打开弹窗则保持未检查状态并在 5 秒后重试。ui-smoke 75 步；28 组离线回归、六环境界面冒烟、1.21.4 真实网络自检与发行完整性校验 14/14 全部通过。",
-  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.50/StartPro-Launcher-1.5.50.zip",
-  "sha256": "03a2ac3321da934f1006e01da55434030bc1022ea5f0a5f0e06c4f53adc1b2f1",
-  "size": 105123695,
+  "version": "1.5.51",
+  "notes": "更新窗口按钮状态修复：仅下载成功后显示已下载，下载/安装失败或 IPC 异常时恢复按钮并提示原因。背景音乐加载增加调用序号与状态复核，快速关闭或连续切换曲目时旧请求不会误播或覆盖新曲目。ui-smoke 77 步；28 组离线回归、六环境界面冒烟、1.21.4 真实网络自检与发行完整性校验 14/14 全部通过。",
+  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.51/StartPro-Launcher-1.5.51.zip",
+  "sha256": "08a8d1f8d044564451fe84173664954e5d9757d25040730648fd389cc84a2f04",
+  "size": 105125048,
   "publishedAt": "2026-12-22"
 }
