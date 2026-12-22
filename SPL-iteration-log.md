@@ -1743,3 +1743,39 @@
   - 个性化操作以外的其他系统打开入口（如打开存档/截图目录、诊断导出目录等若存在）可继续审计是否都走 `PCL.openDir` 或已有专项错误提示；本轮已覆盖 renderer/js 中 `versions.open/content.open/mods.open/update.openDir` 全部直接调用。
   - 历史遗留同前：ZIP64/分卷/特殊 ZIP、分段 `.tmp` 跨进程恢复、NeoForge/Forge 实机安装、Quilt 镜像回退（BMCLAPI 404）；下载站移动端 390px 布局不在迭代优化范围；外部网络 503/超时仍偶发（本轮源码单页界面冒烟与线上轮询首请求各遇一次 503，重跑通过）。
 - 本轮结束：2026-12-23 04:05（自 2026-12-23 03:12:26 起实际迭代约 53 分钟）。
+
+### 1.5.58：百宝箱存档、截图与崩溃目录打开失败提示修复
+
+- 起始检查：2026-12-23 04:14:26 开始；`git status` 干净，`HEAD=origin/main=0af3249`（`Log 1.5.57 iteration`），远端无新提交；源码 `package.json` 为 1.5.57；两份迭代日志逐字节一致，末尾为完整 1.5.57 记录，无错峰改动。
+- 确认的问题与旧代码复现：
+  1. **百宝箱目录打开失败被静默忽略或只提示笼统错误**：`main.js` 的 `screenshots:openDir` 与 `saves:backupOpenDir` 调用 `shell.openPath(dir)` 后不检查返回值，系统拒绝打开时仍返回 `{ok:true}`；`crash:openDir` 不检查目录存在/类型，返回的错误在渲染层没有捕获，最终落到全局「操作失败」；`versions:open` 只判断路径存在，路径实际是文件时仍会交给 `shell.openPath`。
+  2. **存档与截图入口错误提示缺少具体操作、备份/截图定位只提示「打开失败」**：`renderer/js/pages/more.js` 的存档打开在接口返回 `{ok:false,error}` 时直接 toast 原始原因（如「存档目录已被移动」，没有说明是打开存档失败），备份位置、截图定位失败只提示「打开失败」；截图预览弹窗、截图目录与崩溃目录入口各自为政。
+  - 旧代码复现：新增测试在 1.5.57 旧代码 `/tmp/spl1558-repro-old` 上运行。`scripts/main-launch-test.js` RC=1，在「截图目录打开失败会返回明确错误而不是静默成功」处失败（`/tmp/spl1558-old-main.log`）；`scripts/ui-smoke.js` 102 步 RC=1，报 2 个 JS 错误：`未提示 打开存档失败：存档目录已被移动，实际: 存档目录已被移动` 与 `打开崩溃目录失败未提示具体操作: 操作失败：崩溃目录不存在或已被移动`（`/tmp/spl1558-old-ui.log`）。
+- 本轮改动：
+  - `main.js`：在 IPC 注册区域新增 `openDirectoryChecked(dir, opts)`，先用 `fsp.stat` 确认目标存在且 `isDirectory()`，再 `await shell.openPath(dir)` 并检查错误；`versions:open` 改为使用该助手，版本/游戏路径是文件时分别报「版本目录不是文件夹」「游戏目录不是文件夹」；`crash:openDir` 区分「崩溃目录不存在或已被移动」「崩溃目录不是文件夹」与系统打开失败；`saves:backupOpenDir`、`screenshots:openDir` 不再吞掉 `shell.openPath` 错误，成功后分别返回 `{ok:true, dir}`；`logs:openDir`、`personal:openDir`、`content:open`、`mods:open`、`update:openDir` 同步复用该助手，保持原有返回结构。
+  - `renderer/js/pages/more.js`：存档打开、备份目录、备份文件位置、截图目录、截图文件位置（网格「文件位置」与预览弹窗「在文件夹中显示」）、崩溃分析弹窗「打开崩溃目录」统一改走 `PCL.openDir`，失败时清理 Electron 前缀并提示具体操作，例如「打开存档失败：存档目录已被移动」「打开备份目录失败：…」「在文件夹中显示备份失败：…」「打开截图目录失败：…」「在文件夹中显示截图失败：…」「打开崩溃目录失败：…」；接口返回 `{ok:false,error}` 与 Promise reject 两种失败路径都由 `PCL.openDir` 统一处理。
+  - 测试：`scripts/main-launch-test.js` 118→123 项，新增截图目录/备份目录打开失败回传与成功目录返回、版本/游戏路径为文件时拒绝打开、崩溃目录缺失/非文件夹/合法目录等待打开共 5 项；`scripts/ui-smoke.js` 100→102 步，新增「百宝箱·存档与截图打开失败提示具体操作」（存档返回失败与抛错、备份目录、备份位置、截图目录、截图位置、预览弹窗定位）与「百宝箱·崩溃目录打开失败提示具体操作」，旧代码均复现失败。
+  - 版本与文档：`package.json`、`package-lock.json`、`main.js`、`renderer/index.html`、`renderer/js/api.js`、`core/{accounts,curseforge,diagnostics,modrinth,net}.js`、`scripts/{diagnostics-report,log-viewer,logger,main-launch,ui-smoke}-test.js`、`运行说明.txt` 从 1.5.57 升至 1.5.58；两份 README 当前版本、`## v1.5.58 修复`、main-launch-test 123 项说明与 `verify-release` 示例路径更新并逐字节一致；重建 `StartPro-Web.html` 699,386 B，含 4 处 `1.5.58`、0 处 `1.5.57`。
+- 验证结果（全部在发布前完成）：
+  - 语法：84 个 JS 文件 `node --check` 全部通过（`JS_CHECKED=84 FAIL=0`）；`git diff --check` 通过。
+  - 离线回归：28 组测试在源码（`NODE_PATH`，`/tmp/spl1558-tests/`）、asar 解包 `/tmp/spl1558-asar-env`（`env -u NODE_PATH`，`/tmp/spl1558-tests-asar-env/`）、源码包解压 `/tmp/spl1558-src-unzip`（`NODE_PATH`，`/tmp/spl1558-tests-src-unzip/`）三环境均 `TOTAL=28 FAIL=0`。关键计数：main-launch 123/123、content 24/24、config 43/43、version 47/47、net 41/41、curseforge 29/29、repair 31/31、loader 26/26、servers 25/25、launch-session 24/24、accounts 22/22、packexport 22/22、logger 21/21、lan 20/20、java 19/19、updater 19/19、modrinth 19/19、window-state 19/19、diagnostics-report 18/18、log-viewer 17/17、installer 13/13、install 7/7、crash 7/7、saves 6/6、starmoon 6/6、authlib 4/4，launch 与 diagnostics 通过。
+  - 界面冒烟：102 步在 6 个环境全部通过，每份日志 102 个 ` … ok`、RC=0、输出「界面冒烟测试通过：无 JS 异常」：源码 `renderer/index.html`（`/tmp/spl1558-ui-src.log`）、源码 `StartPro-Web.html`（`/tmp/spl1558-ui-src-web.log`）、asar 解包 `renderer/index.html`（`/tmp/spl1558-ui-asar-index.log`）、发行目录 `StartPro-Web.html`（`/tmp/spl1558-ui-release-web.log`）、源码包解压 `StartPro-Web.html`（`/tmp/spl1558-ui-src-unzip-web.log`）、完整包解压 `StartPro-Web.html`（`/tmp/spl1558-ui-full-web.log`）。
+  - 真实网络自检：`PCL2_TEST_DIR=/tmp/spl1558-selftest node scripts/selftest.js 1.21.4 --full` 通过，用时 21.8 s，日志 `/tmp/spl1558-selftest.log`：客户端 27.0 MB SHA-1 与官方清单一致、classpath 71 项缺失 0 / Java 21、命令行 `-Dminecraft.launcher.version=1.5.58`、Fabric 0.20.1 classpath 79 项、Modrinth 搜索 39 条首条 Sodium、启动链路 OK、退出码 0。
+  - 发行完整性：`resources/app.asar` 单独 `verify-release` 12/12（`/tmp/spl1558-verify-asar.log`，1,753,377 B、92 条目、SHA-256 `2ecf3afc8a88b9c4eac697f796a41e689d26c51c1f03bbd7ae25bb0a90bbfd58`）；发行目录 14/14（`/tmp/spl1558-verify-release.log`）；完整包解压 `/tmp/spl1558-full-unzip/StartPro-Launcher-1.5.58` 14/14（`/tmp/spl1558-verify-full.log`）。`StartPro-Web.html` 699,386 B、SHA-256 `322c1f0112376be4d6d7a28d41cd426d580699cc5895b695fa6bf38c8844b2a0`（源码/发行目录/完整包一致）。
+- 发布：是，已发布 v1.5.58（https://github.com/ACMagnus/StartPro-Launcher/releases/tag/v1.5.58 ）。
+  - 功能提交 `f1ba3bac754b391444cc9557262b3b05cf845911`（`Release 1.5.58: validate and surface archive, screenshot, and crash directory opens`，20 files changed, 157 insertions(+), 86 deletions(-)），附注标签 `v1.5.58`（tag 对象 `19dec8e511f0ed77dda0ade7ad752f060916603f`，指向 `f1ba3ba…`）；`git push origin main` 与 `git push origin v1.5.58` 成功。
+  - `gh release create v1.5.58` 成功：Release 非 draft/非 prerelease，`publishedAt=2026-12-22T20:57:26Z`（北京时间 2026-12-23 04:57:26），三附件 state 均为 `uploaded`（完整包 105,500,830 B、源码包 1,166,410 B、校验文件 197 B），`gh release list` 显示为 Latest。
+  - `StartPro-Launcher-1.5.58.zip`（105,500,830 B）SHA-256：`6863f06730dfaf48c6732f81712322a02a0b23fa96ddedbd8f1dd12556fe9dc1`。
+  - `StartPro-Launcher-1.5.58-source.zip`（1,166,410 B、109 文件、无 `node_modules`）SHA-256：`5c053f9f7774c574efbe3bddbd1acdbc1a1da2f11d0676f1bb38aa592061787a`。
+  - `StartPro-Launcher-1.5.58-SHA256SUMS.txt`（197 B）SHA-256：`f548318e2e50739e44327d8a7c7306c702f191c1cebf0d5fa51a0670753da615`。
+  - 下载站同步提交 `38cf6ae3b2f3fddb160dc6395cb162733d630340`（`Sync download site to 1.5.58`，已推送）：`index.html` 379,856 B、导航/首屏/流程说明/下载卡及全部下载链接切到 1.5.58，文案改为「存档/截图/崩溃目录打开修复」，两包 SHA-256 更新为实际值，新增 1.5.58 当前日志卡并把 1.5.57 改为「版本回顾」；`update.json` 925 B、version 1.5.58、notes 概括本轮修复与回归、url 指向 v1.5.58 完整包、sha256/size 为实际值、publishedAt `2026-12-23`；`SHA256SUMS.txt` 与根目录 1.5.58 校验文件逐字节一致。
+- 发布后复核：
+  - Release 附件回下载：`gh release download v1.5.58` 回下载完整包、源码包与校验文件至 `/tmp/spl1558-release-download/`，三份均与本地 `cmp` 逐字节一致，`sha256sum -c StartPro-Launcher-1.5.58-SHA256SUMS.txt` 两包均 OK；完整包直链 `curl -sIL` 经 302 后返回 HTTP 200、`content-type: application/octet-stream`、`content-length: 105500830`。
+  - 在线更新链路：仓库源码中用 `core/updater.js` 模拟旧版 1.5.57 调用 `check('', '1.5.57')`，识别 1.5.58（`hasUpdate:true`、`size:105500830`、`sha256:6863f067…`、URL 指向 v1.5.58 完整包）；`stageUpdate` 6.7 s 下载、校验并解压至 `/tmp/spl1558-online-stage/staging-1.5.58/StartPro-Launcher-1.5.58`，暂存 `resources/app.asar` 1,753,377 B、SHA-256 `2ecf3afc…`，`StartPro-Web.html` 699,386 B、SHA-256 `322c1f01…`，与发行目录一致；`StartPro Launcher.exe`、`start.bat` 均存在，输出 `ONLINE_UPDATE_CHAIN_OK`（`/tmp/spl1558-online-update.log`）。
+  - 线上核对：用带 cache-busting 的 `curl` 轮询确认三个文件均返回 200 且与仓库逐字节一致（首轮 update.json 遇一次瞬时 503，第 2 次成功）：`index.html` 379,856 B（SHA-256 `fda3ed706eaa1ea6125048be4402a7bb78a69ddb112dfbf1e2373f5d32c5f9c3`）、`update.json` 925 B（SHA-256 `e72032c05cbb8b7c57ea43df27c2ddb49876d886e42ac0705641565943955d73`，version 1.5.58、size 105500830、sha256/url 为实际值）、`SHA256SUMS.txt` 197 B（SHA-256 `f548318e…`）；证据目录 `/tmp/spl1558-online-check/`。
+- 遗留/下轮优先：
+  - Windows 实机 Electron、真实更新替换脚本与真实点击安装仍未在 Windows 实机验证；`shell.openPath` 在 Windows 文件管理器/默认程序下的具体错误文案仍需实机确认（自动化用 Mock 错误、真实目录缺失、路径为文件与系统打开失败覆盖）。
+  - `saves:backupOpen` / `screenshots:open` 使用 `shell.showItemInFolder`（返回 void），主进程已校验文件存在且能定位，但无法感知系统文件管理器是否成功高亮；如需强反馈可评估改为先打开父目录或记录事件。
+  - `crash:openDir` 目前校验目标存在且为文件夹，但尚未限制只能打开当前游戏目录内的崩溃目录；`open:external` 的系统调用失败仍未显式反馈。后续可继续审计系统集成入口。
+  - 历史遗留同前：ZIP64/分卷/特殊 ZIP、分段 `.tmp` 跨进程恢复、NeoForge/Forge 实机安装、Quilt 镜像回退（BMCLAPI 404）；下载站移动端 390px 布局不在迭代优化范围；外部网络 503/超时仍偶发（本轮线上 update.json 首轮遇一次 503，重试成功）。
+- 本轮结束：2026-12-23 05:00（自 2026-12-23 04:14:26 起实际迭代约 46 分钟）。
