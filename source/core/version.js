@@ -135,13 +135,20 @@ async function listLocalVersionsAsync(gameDir) {
 }
 
 function detectLoader(json, id) {
-  const name = id.toLowerCase();
-  const lower = JSON.stringify((json && json.mainClass) || '') + JSON.stringify((json && json.id) || '');
-  if (/fabric/i.test(name) || /fabric/i.test(lower)) return 'Fabric';
-  if (/quilt/i.test(name)) return 'Quilt';
-  if (/neoforge/i.test(name)) return 'NeoForge';
-  if (/forge/i.test(name) || /forge/i.test(lower)) return 'Forge';
-  if (/optifine|opti/i.test(name)) return 'OptiFine';
+  // 优先读取版本 JSON 的类型与主类，其次再看目录名/JSON id；
+  // 这样自定义命名的 Fabric/Quilt/NeoForge 版本也能被正确识别。
+  const explicit = `${(json && json.type) || ''} ${(json && json.mainClass) || ''}`.toLowerCase();
+  if (/quilt/i.test(explicit)) return 'Quilt';
+  if (/fabric/i.test(explicit)) return 'Fabric';
+  if (/neoforge/i.test(explicit)) return 'NeoForge';
+  if (/forge/i.test(explicit)) return 'Forge';
+  if (/optifine/i.test(explicit)) return 'OptiFine';
+  const label = `${id || ''} ${(json && json.id) || ''}`.toLowerCase();
+  if (/quilt/i.test(label)) return 'Quilt';
+  if (/fabric/i.test(label)) return 'Fabric';
+  if (/neoforge/i.test(label)) return 'NeoForge';
+  if (/forge/i.test(label)) return 'Forge';
+  if (/optifine|opti/i.test(label)) return 'OptiFine';
   return '';
 }
 

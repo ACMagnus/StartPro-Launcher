@@ -14,6 +14,7 @@ const { StringDecoder } = require('string_decoder');
 const { fetchJson, fetchText, downloadFile } = require('./net');
 const { versionDir, listLocalVersions, sanitizeVersionName } = require('./version');
 const { installVersion } = require('./install');
+const { snapshotVersionIds, cleanupNewVersionDirs } = require('./packutil');
 
 const FORGE_META = 'https://maven.minecraftforge.net/net/minecraftforge/forge/maven-metadata.xml';
 const FORGE_PROMO = 'https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json';
@@ -300,62 +301,70 @@ async function renameInstalled(gameDir, fromId, toId, loaderTag) {
 async function installForge(opts) {
   const { mcVersion, forgeVersion, gameDir, javaPath = 'java', mirror = 'official', manifest, installBase = true, name = '', onProgress = () => {}, onLog = () => {} } = opts;
   if (!mcVersion || !forgeVersion) throw new Error('缺少 Forge 版本信息');
-  if (installBase) await ensureBase(mcVersion, gameDir, mirror, onProgress, manifest);
-  await ensureLauncherProfiles(gameDir);
 
+  // 名称与冲突检查必须在安装基础版本/下载安装器之前完成，失败时不留下多余底座
   const autoTarget = `${mcVersion}-Forge ${forgeVersion}`;
   const targetId = sanitizeVersionName(name, autoTarget) || autoTarget;
   if (targetId === mcVersion) throw new Error('安装后名称不能与原版版本相同');
-  if (fs.existsSync(versionDir(gameDir, targetId))) {
-    if (targetId === autoTarget) return { id: targetId, baseVersion: mcVersion, reused: true };
-    throw new Error(`版本「${targetId}」已存在，请先删除或换一个名称`);
-  }
+  const existing = fs.existsSync(versionDir(gameDir, targetId));
+  if (existing && targetId !== autoTarget) throw new Error(`版本「${targetId}」已存在，请先删除或换一个名称`);
 
-  const file = `forge-${mcVersion}-${forgeVersion}-installer.jar`;
-  const urls = [
-    `${FORGE_MIRROR_MAVEN}/${mcVersion}-${forgeVersion}/${file}`,
-    `${FORGE_MAVEN}/${mcVersion}-${forgeVersion}/${file}`,
-  ];
-  // 每次安装使用独立临时目录：并发/重试互不踩同一个 installer.jar，失败或超时后也由 finally 清理
-  const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'startpro-forge-'));
-  const tmp = path.join(tmpDir, file);
+  const before = snapshotVersionIds(gameDir);
   try {
-    onProgress({ phase: 'download', title: '下载 Forge 安装器', detail: file, current: 0, total: 1 });
-    await downloadFirst(urls, tmp, 3);
-    onProgress({ phase: 'download', title: '下载 Forge 安装器', detail: file, current: 1, total: 1 });
+    if (installBase) await ensureBase(mcVersion, gameDir, mirror, onProgress, manifest);
+    if (existing) return { id: targetId, baseVersion: mcVersion, reused: true };
+    await ensureLauncherProfiles(gameDir);
 
-    onProgress({ phase: 'installer', title: '运行 Forge 安装器', detail: '正在下载依赖库…', current: 0, total: 0 });
-    await runInstaller(javaPath, tmp, gameDir, onLog, onProgress);
-  } finally {
-    await fsp.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
-  }
+    const file = `forge-${mcVersion}-${forgeVersion}-installer.jar`;
+    const urls = [
+      `${FORGE_MIRROR_MAVEN}/${mcVersion}-${forgeVersion}/${file}`,
+      `${FORGE_MAVEN}/${mcVersion}-${forgeVersion}/${file}`,
+    ];
+    // 每次安装使用独立临时目录：并发/重试互不踩同一个 installer.jar，失败或超时后也由 finally 清理
+    const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'startpro-forge-'));
+    const tmp = path.join(tmpDir, file);
+    try {
+      onProgress({ phase: 'download', title: '下载 Forge 安装器', detail: file, current: 0, total: 1 });
+      await downloadFirst(urls, tmp, 3);
+      onProgress({ phase: 'download', title: '下载 Forge 安装器', detail: file, current: 1, total: 1 });
 
-  const installedId = `${mcVersion}-forge-${forgeVersion}`;
-  // 1.13+ installer 可能生成 neoforge/forge 两种命名，做一次兜底探测
-  const candidates = [installedId, `${mcVersion}-forge-${forgeVersion}-client`];
-  let found = null;
-  for (const c of candidates) {
-    if (fs.existsSync(versionDir(gameDir, c))) {
-      found = c;
-      break;
+      onProgress({ phase: 'installer', title: '运行 Forge 安装器', detail: '正在下载依赖库…', current: 0, total: 0 });
+      await runInstaller(javaPath, tmp, gameDir, onLog, onProgress);
+    } finally {
+      await fsp.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
     }
-  }
-  if (!found) {
-    // 扫描目录里最新的 forge 版本目录
-    const dir = path.join(gameDir, 'versions');
-    if (fs.existsSync(dir)) {
-      const hit = fs
-        .readdirSync(dir)
-        .filter((d) => d.startsWith(`${mcVersion}-forge-`) || d.startsWith(`forge-${mcVersion}-`))
-        .sort((a, b) => fs.statSync(path.join(dir, b)).mtimeMs - fs.statSync(path.join(dir, a)).mtimeMs)[0];
-      if (hit) found = hit;
-    }
-  }
-  if (!found) throw new Error('安装器执行完成，但没有找到生成的 Forge 版本目录');
 
-  const id = await renameInstalled(gameDir, found, targetId, 'forge');
-  onProgress({ phase: 'finish', title: 'Forge 安装完成', detail: id, current: 1, total: 1 });
-  return { id, baseVersion: mcVersion };
+    const installedId = `${mcVersion}-forge-${forgeVersion}`;
+    // 1.13+ installer 可能生成 neoforge/forge 两种命名，做一次兜底探测
+    const candidates = [installedId, `${mcVersion}-forge-${forgeVersion}-client`];
+    let found = null;
+    for (const c of candidates) {
+      if (fs.existsSync(versionDir(gameDir, c))) {
+        found = c;
+        break;
+      }
+    }
+    if (!found) {
+      // 扫描目录里最新的 forge 版本目录
+      const dir = path.join(gameDir, 'versions');
+      if (fs.existsSync(dir)) {
+        const hit = fs
+          .readdirSync(dir)
+          .filter((d) => d.startsWith(`${mcVersion}-forge-`) || d.startsWith(`forge-${mcVersion}-`))
+          .sort((a, b) => fs.statSync(path.join(dir, b)).mtimeMs - fs.statSync(path.join(dir, a)).mtimeMs)[0];
+        if (hit) found = hit;
+      }
+    }
+    if (!found) throw new Error('安装器执行完成，但没有找到生成的 Forge 版本目录');
+
+    const id = await renameInstalled(gameDir, found, targetId, 'forge');
+    onProgress({ phase: 'finish', title: 'Forge 安装完成', detail: id, current: 1, total: 1 });
+    return { id, baseVersion: mcVersion };
+  } catch (err) {
+    // 清理本轮新建的基础版本、安装器生成的半成品目录；预先存在的版本与共享依赖库保留
+    await cleanupNewVersionDirs(gameDir, before);
+    throw err;
+  }
 }
 
 /**
@@ -364,60 +373,67 @@ async function installForge(opts) {
 async function installNeoForge(opts) {
   const { mcVersion, neoVersion, gameDir, javaPath = 'java', mirror = 'official', manifest, installBase = true, name = '', onProgress = () => {}, onLog = () => {} } = opts;
   if (!mcVersion || !neoVersion) throw new Error('缺少 NeoForge 版本信息');
-  if (installBase) await ensureBase(mcVersion, gameDir, mirror, onProgress, manifest);
-  await ensureLauncherProfiles(gameDir);
 
   const autoTarget = `${mcVersion}-NeoForge ${neoVersion}`;
   const targetId = sanitizeVersionName(name, autoTarget) || autoTarget;
   if (targetId === mcVersion) throw new Error('安装后名称不能与原版版本相同');
-  if (fs.existsSync(versionDir(gameDir, targetId))) {
-    if (targetId === autoTarget) return { id: targetId, baseVersion: mcVersion, reused: true };
-    throw new Error(`版本「${targetId}」已存在，请先删除或换一个名称`);
-  }
+  const existing = fs.existsSync(versionDir(gameDir, targetId));
+  if (existing && targetId !== autoTarget) throw new Error(`版本「${targetId}」已存在，请先删除或换一个名称`);
 
-  const file = `neoforge-${neoVersion}-installer.jar`;
-  const urls = [];
-  // 1.20.1 等过渡版本的真实安装器路径由 BMCLAPI 列表给出
+  const before = snapshotVersionIds(gameDir);
   try {
-    const list = await listNeoForgeVersions(mcVersion);
-    const item = list.find((v) => v.version === neoVersion);
-    if (item && item.installerPath) urls.push(`https://bmclapi2.bangbang93.com${item.installerPath}`);
-  } catch {}
-  urls.push(`${NEO_MIRROR_MAVEN}/${neoVersion}/${file}`, `${NEO_MAVEN}/${neoVersion}/${file}`);
-  const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'startpro-neoforge-'));
-  const tmp = path.join(tmpDir, file);
-  try {
-    onProgress({ phase: 'download', title: '下载 NeoForge 安装器', detail: file, current: 0, total: 1 });
-    await downloadFirst(urls, tmp, 3);
-    onProgress({ phase: 'download', title: '下载 NeoForge 安装器', detail: file, current: 1, total: 1 });
+    if (installBase) await ensureBase(mcVersion, gameDir, mirror, onProgress, manifest);
+    if (existing) return { id: targetId, baseVersion: mcVersion, reused: true };
+    await ensureLauncherProfiles(gameDir);
 
-    onProgress({ phase: 'installer', title: '运行 NeoForge 安装器', detail: '正在下载依赖库…', current: 0, total: 0 });
-    await runInstaller(javaPath, tmp, gameDir, onLog, onProgress);
-  } finally {
-    await fsp.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
-  }
+    const file = `neoforge-${neoVersion}-installer.jar`;
+    const urls = [];
+    // 1.20.1 等过渡版本的真实安装器路径由 BMCLAPI 列表给出
+    try {
+      const list = await listNeoForgeVersions(mcVersion);
+      const item = list.find((v) => v.version === neoVersion);
+      if (item && item.installerPath) urls.push(`https://bmclapi2.bangbang93.com${item.installerPath}`);
+    } catch {}
+    urls.push(`${NEO_MIRROR_MAVEN}/${neoVersion}/${file}`, `${NEO_MAVEN}/${neoVersion}/${file}`);
+    const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'startpro-neoforge-'));
+    const tmp = path.join(tmpDir, file);
+    try {
+      onProgress({ phase: 'download', title: '下载 NeoForge 安装器', detail: file, current: 0, total: 1 });
+      await downloadFirst(urls, tmp, 3);
+      onProgress({ phase: 'download', title: '下载 NeoForge 安装器', detail: file, current: 1, total: 1 });
 
-  let generated = `neoforge-${neoVersion}`;
-  if (!fs.existsSync(versionDir(gameDir, generated))) {
-    // 1.20.1 的 NeoForge 安装器会沿用 Forge 命名
-    const dir = path.join(gameDir, 'versions');
-    const candidates = [];
-    if (fs.existsSync(dir)) {
-      for (const d of fs.readdirSync(dir)) {
-        if (d.startsWith(`${mcVersion}-forge-`) || d.startsWith(`forge-${mcVersion}-`)) {
-          candidates.push({ d, mtime: fs.statSync(path.join(dir, d)).mtimeMs });
+      onProgress({ phase: 'installer', title: '运行 NeoForge 安装器', detail: '正在下载依赖库…', current: 0, total: 0 });
+      await runInstaller(javaPath, tmp, gameDir, onLog, onProgress);
+    } finally {
+      await fsp.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+    }
+
+    let generated = `neoforge-${neoVersion}`;
+    if (!fs.existsSync(versionDir(gameDir, generated))) {
+      // 1.20.1 的 NeoForge 安装器会沿用 Forge 命名
+      const dir = path.join(gameDir, 'versions');
+      const candidates = [];
+      if (fs.existsSync(dir)) {
+        for (const d of fs.readdirSync(dir)) {
+          if (d.startsWith(`${mcVersion}-forge-`) || d.startsWith(`forge-${mcVersion}-`)) {
+            candidates.push({ d, mtime: fs.statSync(path.join(dir, d)).mtimeMs });
+          }
         }
       }
+      candidates.sort((a, b) => b.mtime - a.mtime);
+      if (candidates.length) generated = candidates[0].d;
     }
-    candidates.sort((a, b) => b.mtime - a.mtime);
-    if (candidates.length) generated = candidates[0].d;
+    if (!fs.existsSync(versionDir(gameDir, generated))) {
+      throw new Error(`安装器没有生成 NeoForge 版本目录`);
+    }
+    const id = await renameInstalled(gameDir, generated, targetId, 'neoforge');
+    onProgress({ phase: 'finish', title: 'NeoForge 安装完成', detail: id, current: 1, total: 1 });
+    return { id, baseVersion: mcVersion };
+  } catch (err) {
+    // 清理本轮新建的基础版本、安装器生成的半成品目录；预先存在的版本与共享依赖库保留
+    await cleanupNewVersionDirs(gameDir, before);
+    throw err;
   }
-  if (!fs.existsSync(versionDir(gameDir, generated))) {
-    throw new Error(`安装器没有生成 NeoForge 版本目录`);
-  }
-  const id = await renameInstalled(gameDir, generated, targetId, 'neoforge');
-  onProgress({ phase: 'finish', title: 'NeoForge 安装完成', detail: id, current: 1, total: 1 });
-  return { id, baseVersion: mcVersion };
 }
 
 module.exports = { listForgeVersions, listNeoForgeVersions, installForge, installNeoForge };
