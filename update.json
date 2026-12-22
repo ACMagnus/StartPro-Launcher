@@ -1,8 +1,8 @@
 {
-  "version": "1.5.44",
-  "notes": "整合包与加载器识别更准确：版本列表沿 inheritsFrom 链解析自定义名称父版本的加载器，整合包展示名不再误判；导出 .mrpack 会写入父加载器的正确依赖版本；Quilt 版本新增专属淡紫羊毛方块图标。28 组离线回归（源码/发行 asar/源码包解压）、59 步界面冒烟、1.21.4 真实网络自检、Fabric/Quilt 继承链真实导出与发行完整性校验 14/14 通过。",
-  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.44/StartPro-Launcher-1.5.44.zip",
-  "sha256": "1078711112ef94a68a80262426fe58a0f71b081ecff2cb4c6b5f311e8774b5ac",
-  "size": 105476229,
+  "version": "1.5.45",
+  "notes": "个性化与版本隔离开关更可靠：清除背景后不再被背景目录旧图自动恢复，背景目录回退改为选择修改时间最新的图片；版本详情、设置页或配置导入切换版本隔离后立即清理内容/版本详情/服务器列表缓存并刷新版本列表，不再展示或操作旧目录文件。28 组离线回归（源码/发行 asar/源码包解压）、61 步界面冒烟、1.21.4 真实网络自检与发行完整性校验 14/14 通过。",
+  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.45/StartPro-Launcher-1.5.45.zip",
+  "sha256": "d08325ef1223b438d643250c4c5b5ed91aace4364f845cecd8251528b04d6c5c",
+  "size": 105477833,
   "publishedAt": "2026-12-22"
 }
