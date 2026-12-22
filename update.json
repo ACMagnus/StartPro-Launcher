@@ -1,8 +1,8 @@
 {
-  "version": "1.5.48",
-  "notes": "更改游戏目录后自动选中可用版本：设置页手动输入或选择新目录后，若新目录有版本且当前选择无效，自动选中最新的第一个可用版本并保存，同时清理旧目录/旧版本缓存，修复主页版本设置按钮无反应与下载页未选择版本；切换失败会提示并恢复输入框。网页预览配置备份与桌面版对齐，排除 launcherIcon 与 backgroundCleared。ui-smoke 68 步；28 组离线回归、六环境界面冒烟、1.21.4 真实网络自检与发行完整性校验 14/14 全部通过。",
-  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.48/StartPro-Launcher-1.5.48.zip",
-  "sha256": "da7474d8c58007d6c3a60f57197b9272494d7706d5628c5f683926fcae10a3e6",
-  "size": 105482750,
+  "version": "1.5.49",
+  "notes": "版本自动切换统一走设置保存入口并清理旧缓存：版本选择页刷新后当前版本失效/无可用版本时自动补选或清空并清理服务器缓存；版本选择页与版本管理页删除当前版本、版本详情重命名当前版本后同步设置并清理旧版本缓存。移除下载页无调用点的旧安装弹窗及其专属辅助函数。ui-smoke 73 步；28 组离线回归、六环境界面冒烟、1.21.4 真实网络自检与发行完整性校验 14/14 全部通过。",
+  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.49/StartPro-Launcher-1.5.49.zip",
+  "sha256": "83776f8c6b3dedfcc6577a1cee50a39adcff3959caaa10e715144c9b40a748a7",
+  "size": 105480322,
   "publishedAt": "2026-12-22"
 }
