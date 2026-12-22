@@ -138,6 +138,7 @@ function assertModName(name) {
   return name;
 }
 
+const DEFAULT_LAUNCHER_ICON = path.join(__dirname, 'renderer', 'assets', 'icon.png');
 const PERSONAL_MIME = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
@@ -145,6 +146,7 @@ const PERSONAL_MIME = {
   '.webp': 'image/webp',
   '.gif': 'image/gif',
   '.bmp': 'image/bmp',
+  '.ico': 'image/x-icon',
   '.mp3': 'audio/mpeg',
   '.ogg': 'audio/ogg',
   '.wav': 'audio/wav',
@@ -156,6 +158,43 @@ async function personalDataUrl(file) {
   const mime = PERSONAL_MIME[ext] || 'application/octet-stream';
   const data = await fsp.readFile(file);
   return `data:${mime};base64,${data.toString('base64')}`;
+}
+
+/** 读取并验证图标图片；不存在、损坏或当前 Electron 无法解码时返回 null，由调用方安全回退默认图标 */
+function loadLauncherIconImage(file) {
+  if (!file || typeof file !== 'string') return null;
+  try {
+    const img = nativeImage && typeof nativeImage.createFromPath === 'function' ? nativeImage.createFromPath(file) : null;
+    if (!img) return null;
+    if (typeof img.isEmpty === 'function' && img.isEmpty()) return null;
+    return img;
+  } catch {
+    return null;
+  }
+}
+
+function configuredLauncherIconImage() {
+  const file = config && config.get('launcherIcon');
+  if (!file || typeof file !== 'string' || !fs.existsSync(file)) return null;
+  return loadLauncherIconImage(file);
+}
+
+function applyLauncherIconToWindow(image) {
+  if (!image) return false;
+  let applied = false;
+  if (win && !win.isDestroyed()) {
+    try {
+      win.setIcon(image);
+      applied = true;
+    } catch {}
+  }
+  if (process.platform === 'darwin' && app.dock && typeof app.dock.setIcon === 'function') {
+    try {
+      app.dock.setIcon(image);
+      applied = true;
+    } catch {}
+  }
+  return applied;
 }
 
 /** 背景目录自动回退：只选图片文件，并按修改时间取最新，而不是按文件名排序 */
@@ -182,10 +221,14 @@ function latestBackgroundFile(dir) {
   return latest;
 }
 
-async function pickPersonalFile(kind, filters, subdir, filename) {
+async function pickPersonalFile(kind, filters, subdir, filename, validateFile) {
   const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters });
   if (r.canceled || !r.filePaths[0]) return null;
   const src = r.filePaths[0];
+  if (typeof validateFile === 'function') {
+    const reason = validateFile(src);
+    if (reason) return { error: reason };
+  }
   const ext = path.extname(src).toLowerCase() || '.bin';
   const dir = path.join(config.root, subdir);
   await fsp.mkdir(dir, { recursive: true });
@@ -253,6 +296,7 @@ function resolveInitialBounds(c) {
 function createWindow() {
   const c = config.get();
   const initialBounds = resolveInitialBounds(c);
+  const customIcon = configuredLauncherIconImage();
   const windowOpts = {
     width: initialBounds.width,
     height: initialBounds.height,
@@ -262,7 +306,7 @@ function createWindow() {
     show: false,
     backgroundColor: '#eaf2fb',
     title: 'StartPro Launcher',
-    icon: path.join(__dirname, 'renderer', 'assets', 'icon.png'),
+    icon: customIcon || DEFAULT_LAUNCHER_ICON,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -276,6 +320,9 @@ function createWindow() {
     windowOpts.y = initialBounds.y;
   }
   win = new BrowserWindow(windowOpts);
+  if (customIcon && process.platform === 'darwin' && app.dock && typeof app.dock.setIcon === 'function') {
+    try { app.dock.setIcon(customIcon); } catch {}
+  }
   attachWindowState(win, {
     getConfig: () => config.get(),
     save: (patch) => config.set(patch),
@@ -1184,7 +1231,7 @@ function registerIpc() {
     if (!acc || acc.type !== 'msa' || !acc.accessToken) return { ok: false };
     try {
       const res = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.46' },
+        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.47' },
         signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) return { ok: false };
@@ -1202,16 +1249,27 @@ function registerIpc() {
     return { ok: false };
   });
   handle('personal:pickIcon', async () => {
-    const picked = await pickPersonalFile('icon', [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'webp'] }], 'icon', 'icon');
+    const picked = await pickPersonalFile(
+      'icon',
+      [{ name: '图标图片', extensions: ['png', 'jpg', 'jpeg', 'ico', 'webp'] }],
+      'icon',
+      'icon',
+      (src) => (loadLauncherIconImage(src) ? '' : '选择的图片无法作为启动器图标，请换一张有效的 PNG / JPG / ICO 图片')
+    );
     if (!picked) return { ok: false, cancelled: true };
+    if (picked.error) return { ok: false, error: picked.error };
     config.set({ launcherIcon: picked.path });
-    if (win && !win.isDestroyed()) {
-      try {
-        const { nativeImage } = require('electron');
-        win.setIcon(nativeImage.createFromPath(picked.path));
-      } catch {}
-    }
+    applyLauncherIconToWindow(loadLauncherIconImage(picked.path));
     return { ok: true, ...picked };
+  });
+  handle('personal:clearIcon', () => {
+    config.set({ launcherIcon: '' });
+    const defaultImage = loadLauncherIconImage(DEFAULT_LAUNCHER_ICON);
+    if (defaultImage) applyLauncherIconToWindow(defaultImage);
+    else if (win && !win.isDestroyed()) {
+      try { win.setIcon(DEFAULT_LAUNCHER_ICON); } catch {}
+    }
+    return { ok: true };
   });
 
   handle('crash:analyze', (e, id) => {
@@ -2719,14 +2777,14 @@ function migrateLegacyData() {
       if (!fs.existsSync(oldConf)) continue;
       fs.mkdirSync(target, { recursive: true });
       const parsed = JSON.parse(fs.readFileSync(oldConf, 'utf8'));
-      for (const k of ['backgroundImage', 'backgroundMusic', 'skinFile']) {
+      for (const k of ['backgroundImage', 'backgroundMusic', 'skinFile', 'launcherIcon']) {
         if (typeof parsed[k] === 'string' && parsed[k].startsWith(legacy + path.sep)) {
           parsed[k] = path.join(target, parsed[k].slice(legacy.length + 1));
         }
       }
       if (parsed.customInfo === 'Pro Start' || parsed.customInfo === 'PS') parsed.customInfo = 'StartPro';
       fs.writeFileSync(newConf, JSON.stringify(parsed, null, 2), 'utf8');
-      for (const sub of ['background', 'music', 'skin']) {
+      for (const sub of ['background', 'music', 'skin', 'icon']) {
         const src = path.join(legacy, sub);
         const dst = path.join(target, sub);
         if (fs.existsSync(src) && !fs.existsSync(dst)) {

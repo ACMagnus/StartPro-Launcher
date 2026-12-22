@@ -69,6 +69,7 @@ contextBridge.exposeInMainWorld('pcl', {
     getSkin: () => invoke('personal:getSkin'),
     refreshSkin: () => invoke('personal:refreshSkin'),
     pickIcon: () => invoke('personal:pickIcon'),
+    clearIcon: () => invoke('personal:clearIcon'),
   },
   update: {
     check: () => invoke('update:check'),

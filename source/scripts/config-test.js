@@ -137,6 +137,10 @@ try {
     bgDefault.get('backgroundCleared') === false && bgLoaded.get('backgroundCleared') === false);
   fs.writeFileSync(path.join(d7, 'config.json'), JSON.stringify({ backgroundCleared: true }), 'utf8');
   ok('backgroundCleared=true 在重新加载后保持开启', new Config(d7).get('backgroundCleared') === true);
+  const iconDefault = new Config(dir('icon-default'));
+  ok('launcherIcon 默认空字符串', iconDefault.get('launcherIcon') === '');
+  const exportWithIcon = buildBackup({ launcherIcon: '/secret/icon.png' });
+  ok('启动器图标路径属于本机资源，不写入配置备份', !('launcherIcon' in exportWithIcon.data));
   const rawImport = JSON.parse(`{
     "customInfo": "Imported",
     "maxMemory": 3072,

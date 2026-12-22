@@ -18,6 +18,7 @@ const SECRET_KEYS = new Set([
   'backgroundCleared',
   'backgroundMusic',
   'skinFile',
+  'launcherIcon',
   'versionList',
 ]);
 

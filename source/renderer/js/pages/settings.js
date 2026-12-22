@@ -517,6 +517,16 @@
       </div>
 
       <div class="card settings-card mt-12">
+        <div class="card-title">启动器图标</div>
+        <div class="tiny muted" style="line-height:1.8">设置任务栏与窗口使用的启动器图标，支持 PNG / JPG / ICO 图片；更换后立即生效，下次启动继续使用。</div>
+        <div class="pers-btns">
+          <button class="btn" id="persIconPick">选择图标</button>
+          <button class="btn" id="persIconClear" ${s.launcherIcon ? '' : 'disabled'}>恢复默认图标</button>
+        </div>
+        <div class="tiny muted mt-6 ellipsis" id="persIconFileLabel">${s.launcherIcon ? PCL.esc(s.launcherIcon) : '当前使用默认 SPL 图标'}</div>
+      </div>
+
+      <div class="card settings-card mt-12">
         <div class="card-title">标题栏</div>
         <div class="pers-titlebar">
           ${[
@@ -593,6 +603,26 @@
       PCL.state.settings.backgroundCleared = true;
       await PCL.applyPersonal();
       PCL.toast('已清除背景', 'success');
+      PCL.render();
+    });
+    PCL.$('#persIconPick', root)?.addEventListener('click', async () => {
+      const r = await API.personal.pickIcon();
+      if (!r || !r.ok) {
+        if (!r || !r.cancelled) PCL.toast((r && r.error) || '设置启动器图标失败', 'error');
+        return;
+      }
+      PCL.state.settings.launcherIcon = r.path;
+      PCL.toast('启动器图标已更新', 'success');
+      PCL.render();
+    });
+    PCL.$('#persIconClear', root)?.addEventListener('click', async () => {
+      const r = await API.personal.clearIcon();
+      if (!r || !r.ok) {
+        PCL.toast((r && r.error) || '恢复默认图标失败', 'error');
+        return;
+      }
+      PCL.state.settings.launcherIcon = '';
+      PCL.toast('已恢复默认图标', 'success');
       PCL.render();
     });
     PCL.$('#persMusicPick', root)?.addEventListener('click', async () => {

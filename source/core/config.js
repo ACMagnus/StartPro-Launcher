@@ -52,6 +52,7 @@ const DEFAULTS = {
   titleBar: 'default',
   showPclIcon: true,
   skinFile: '',
+  launcherIcon: '', // 自定义启动器图标文件路径（本机路径，不进入配置备份）
   autoSelectVersion: true,
   closeLauncherAfterGameStart: false,
   logLevel: 'info',

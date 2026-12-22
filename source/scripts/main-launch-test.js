@@ -49,6 +49,8 @@ const scenario = {
   lanStatusHandler: null,
   starmoonCalls: [],
   opacityCalls: [],
+  iconCalls: [],
+  emptyIcons: [],
   windows: [],
   displays: [{ id: 1, workArea: { x: 0, y: 0, width: 1920, height: 1080 } }],
   appListeners: {},
@@ -86,6 +88,10 @@ class FakeWindow {
   setOpacity(v) {
     this.opacity = v;
     scenario.opacityCalls.push(v);
+  }
+  setIcon(img) {
+    this.icon = img;
+    scenario.iconCalls.push(img);
   }
   once() {}
   on(evt, fn) {
@@ -164,7 +170,12 @@ const electronStub = {
     showSaveDialog: async () => (scenario.saveDialogPath ? { canceled: false, filePath: scenario.saveDialogPath } : { canceled: true }),
     showOpenDialog: async () => (scenario.openDialogPath ? { canceled: false, filePaths: [scenario.openDialogPath] } : { canceled: true, filePaths: [] }),
   },
-  nativeImage: {},
+  nativeImage: {
+    createFromPath: (file) => ({
+      filePath: file,
+      isEmpty: () => (scenario.emptyIcons || []).includes(file),
+    }),
+  },
   clipboard: { writeText: (text) => { scenario.clipboardText = text; } },
   screen: {
     getAllDisplays: () => scenario.displays,
@@ -854,7 +865,7 @@ async function main() {
     checks: [
       {
         group: 'runtime', id: 'runtime', title: '运行环境', status: 'pass',
-        detail: `StartPro 1.5.46 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
+        detail: `StartPro 1.5.47 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
       },
       {
         group: 'java', id: 'match', title: 'Java 版本匹配', status: 'warn', detail: '当前版本需要 Java 21',
@@ -869,7 +880,7 @@ async function main() {
     'diagnostics:copyReport 重算评分并把脱敏诊断与全部启动器日志写入剪贴板',
     diagCopy && diagCopy.ok === true && diagCopy.score === 92 && diagCopy.lines >= 3 && diagCopy.selectedFile === 'all'
       && diagCopy.scopeLabel === '全部日志（含轮转历史）' && diagCopy.bytes === Buffer.byteLength(diagClip, 'utf8')
-      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.46')
+      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.47')
       && diagClip.includes('综合评分: 92 / 100（通过 1 · 警告 1 · 失败 0 · 提示 0）')
       && diagClip.includes('检查结论: 发现 1 个建议优化项')
       && diagClip.includes('日志范围: 全部日志（含轮转历史）') && diagClip.includes('附带日志行数: ')
@@ -1309,6 +1320,48 @@ async function main() {
     offscreenWin !== restoredWin && offscreenWin.opts.width === 1320 && offscreenWin.opts.height === 760
       && offscreenWin.opts.x === 300 && offscreenWin.opts.y === 160
   );
+
+  // 11. 自定义启动器图标：默认回退、选择校验、立即应用、重启恢复与恢复默认
+  const defaultIconFile = path.join(path.resolve(__dirname, '..'), 'renderer', 'assets', 'icon.png');
+  ok('首次启动默认使用内置 SPL 图标', mainWin.opts.icon === defaultIconFile);
+  const iconSrc = path.join(tmp, 'picked-launcher-icon.png');
+  fs.writeFileSync(iconSrc, Buffer.from('fake-icon'));
+  scenario.openDialogPath = iconSrc;
+  const iconBefore = scenario.iconCalls.length;
+  const pickedIcon = await call('personal:pickIcon');
+  const savedIconPath = path.join(paths.userData, 'icon', 'icon.png');
+  const iconAfterPick = await call('settings:get');
+  ok('选择启动器图标后保存路径并立即应用到当前窗口',
+    pickedIcon.ok === true && iconAfterPick.launcherIcon === savedIconPath
+      && scenario.iconCalls.length === iconBefore + 1
+      && scenario.iconCalls[scenario.iconCalls.length - 1].filePath === savedIconPath);
+  const badIconSrc = path.join(tmp, 'bad-icon.png');
+  fs.writeFileSync(badIconSrc, Buffer.from('not-an-image'));
+  scenario.emptyIcons = [badIconSrc];
+  scenario.openDialogPath = badIconSrc;
+  const iconBeforeBad = scenario.iconCalls.length;
+  const badIcon = await call('personal:pickIcon');
+  const iconAfterBad = await call('settings:get');
+  ok('无效图片不会覆盖图标设置或应用到窗口',
+    badIcon.ok === false && /图标|图片/.test(badIcon.error || '')
+      && iconAfterBad.launcherIcon === savedIconPath
+      && scenario.iconCalls.length === iconBeforeBad);
+  delete scenario.openDialogPath;
+  scenario.emptyIcons = [];
+  for (const fn of scenario.appListeners.activate || []) fn();
+  const customIconWin = scenario.windows[scenario.windows.length - 1];
+  ok('重新创建窗口时沿用已保存的自定义图标',
+    !!customIconWin && customIconWin.opts.icon && customIconWin.opts.icon.filePath === savedIconPath);
+  const clearedIcon = await call('personal:clearIcon');
+  const iconAfterClear = await call('settings:get');
+  const lastIconCall = scenario.iconCalls[scenario.iconCalls.length - 1];
+  ok('恢复默认图标会清空配置并把内置图标重新应用到当前窗口',
+    clearedIcon.ok === true && iconAfterClear.launcherIcon === ''
+      && !!lastIconCall && lastIconCall.filePath === defaultIconFile);
+  for (const fn of scenario.appListeners.activate || []) fn();
+  const defaultIconWin = scenario.windows[scenario.windows.length - 1];
+  ok('清除自定义图标后新窗口回退内置图标',
+    !!defaultIconWin && defaultIconWin.opts.icon === defaultIconFile);
 
   console.log(`\n主进程启动 IPC 集成回归：${pass}/${pass} 通过`);
 }

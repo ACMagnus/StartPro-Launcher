@@ -597,15 +597,24 @@
     const gen = (pd._shotsGen || 0) + 1;
     pd._shotsGen = gen;
     const gameDir = String((state.settings && state.settings.gameDir) || '');
+    const keepThumbs = () => {
+      // 只继承已有结果（成功 dataUrl 或失败 ''）；进行中的 null 不能带进新列表，否则会永远不再请求
+      const src = (pd.shotsData && pd.shotsData.gameDir === gameDir && pd.shotsData.thumbs) || {};
+      const out = {};
+      for (const key of Object.keys(src)) {
+        if (typeof src[key] === 'string') out[key] = src[key];
+      }
+      return out;
+    };
     if (!silent) {
-      const oldThumbs = (pd.shotsData && pd.shotsData.gameDir === gameDir && pd.shotsData.thumbs) || {};
+      const oldThumbs = keepThumbs();
       pd.shotsData = { loading: true, items: [], thumbs: oldThumbs, gameDir };
       if (onShotsPage(state)) PCL.render();
     }
     try {
       const items = await API.screenshots.list();
       if (pd._shotsGen !== gen) return;
-      const oldThumbs = (pd.shotsData && pd.shotsData.gameDir === gameDir && pd.shotsData.thumbs) || {};
+      const oldThumbs = keepThumbs();
       pd.shotsData = { items: items || [], thumbs: oldThumbs, gameDir, loading: false };
     } catch (e) {
       if (pd._shotsGen !== gen) return;
@@ -630,24 +639,28 @@
     const d = pd.shotsData;
     if (!d || !d.items || !d.items.length || !onShotsPage(state)) return;
     const d2 = d;
+    if (!d2.thumbs) d2.thumbs = {};
+    const thumbs = d2.thumbs;
     let running = 0;
-    const queue = d2.items.filter((s) => !d2.thumbs[s.key]);
+    // undefined=未请求、null=请求中、''=失败（不再自动重试，手动刷新时才清除）、非空=成功
+    const queue = d2.items.filter((s) => !Object.prototype.hasOwnProperty.call(thumbs, s.key));
     const next = () => {
       while (running < 4 && queue.length) {
         const s = queue.shift();
-        if (d2.thumbs[s.key]) continue;
+        if (Object.prototype.hasOwnProperty.call(thumbs, s.key)) continue;
         const key = s.key;
+        thumbs[key] = null;
         running++;
         API.screenshots.thumb(s.file)
           .then((r) => {
             const url = r && r.ok ? r.dataUrl : '';
             if (pd.shotsData !== d2) return;
-            d2.thumbs[key] = url;
+            thumbs[key] = url;
             updateShotThumb(key, url);
           })
           .catch(() => {
             if (pd.shotsData !== d2) return;
-            d2.thumbs[key] = '';
+            thumbs[key] = '';
             updateShotThumb(key, '');
           })
           .finally(() => {
@@ -703,6 +716,12 @@
       btn.addEventListener('click', () => {
         const act = btn.dataset.shot;
         if (act === 'refresh') {
+          // 手动刷新允许重新尝试上次失败的缩略图，成功/进行中的保持不变
+          if (pd.shotsData && pd.shotsData.thumbs) {
+            for (const key of Object.keys(pd.shotsData.thumbs)) {
+              if (pd.shotsData.thumbs[key] === '') delete pd.shotsData.thumbs[key];
+            }
+          }
           loadShots(state, true);
         } else if (act === 'openDir') {
           API.screenshots.openDir().catch((e) => PCL.toast(safeErr(e, '无法打开截图目录'), 'error'));
