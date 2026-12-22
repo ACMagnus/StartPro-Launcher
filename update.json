@@ -1,8 +1,8 @@
 {
-  "version": "1.5.59",
-  "notes": "外部链接协议校验与崩溃目录范围收紧：主进程只允许打开 http/https/mailto 外链并等待 shell.openExternal 结果，失败提示「系统无法打开该链接：…」；渲染层统一走 PCL.openExternal 并提示具体操作，浏览器预览同步校验。core/crash.js 新增 crashDirs，crash:openDir 仅允许当前游戏目录或当前隔离版本的崩溃报告/日志目录，越界返回「崩溃目录不在当前游戏目录内」。crash-test 9 项、main-launch-test 128 项、ui-smoke 103 步；28 组离线回归三环境、六环境界面冒烟、1.21.4 真实网络自检与发行完整性校验 12/12、14/14 全部通过。",
-  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.59/StartPro-Launcher-1.5.59.zip",
-  "sha256": "7d8e9c2b02a04508a8c1dfeb7ae5a45ec7c9f8ee4bb95a00e0f2548a5970bbd4",
-  "size": 105145342,
+  "version": "1.5.60",
+  "notes": "崩溃目录打开版本适配与符号链接边界校验：crash:openDir 接收崩溃分析使用的版本并沿用同一隔离规则，修复配置未选版本时无法打开隔离版本崩溃目录（提示「崩溃目录不在当前游戏目录内」）的问题；core/crash.js 新增 resolveCrashOpenDir，在白名单命中后解析真实路径，拒绝符号链接/junction 指向游戏目录外，目录内链接、缺失与非文件夹提示保持原有行为。main-launch-test 131 项、ui-smoke 103 步；28 组离线回归三环境、六环境界面冒烟、1.21.4 真实网络自检与发行完整性校验 12/12、14/14 全部通过。",
+  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.60/StartPro-Launcher-1.5.60.zip",
+  "sha256": "800582b9d1f3c50bccd1ab1b8f3b358b4d2ecf99a2224c3b7e68ba479b5ccd9b",
+  "size": 105504683,
   "publishedAt": "2026-12-23"
 }
