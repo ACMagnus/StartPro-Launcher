@@ -1,8 +1,8 @@
 {
-  "version": "1.5.45",
-  "notes": "个性化与版本隔离开关更可靠：清除背景后不再被背景目录旧图自动恢复，背景目录回退改为选择修改时间最新的图片；版本详情、设置页或配置导入切换版本隔离后立即清理内容/版本详情/服务器列表缓存并刷新版本列表，不再展示或操作旧目录文件。28 组离线回归（源码/发行 asar/源码包解压）、61 步界面冒烟、1.21.4 真实网络自检与发行完整性校验 14/14 通过。",
-  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.45/StartPro-Launcher-1.5.45.zip",
-  "sha256": "d08325ef1223b438d643250c4c5b5ed91aace4364f845cecd8251528b04d6c5c",
-  "size": 105477833,
+  "version": "1.5.46",
+  "notes": "设置页即时生效修复：切换全局版本隔离后立即清理内容/版本详情/服务器缓存并刷新版本列表；选择自定义皮肤后同步本地模型与文件并立即应用个人化外观。28 组离线回归（源码/发行 asar/源码包解压）、六环境 63 步界面冒烟、1.21.4 真实网络自检与发行完整性校验 14/14 通过。",
+  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.46/StartPro-Launcher-1.5.46.zip",
+  "sha256": "7583dca8090ffe6c4db0dfc8f6baf7df69b4491d336a54cf161cd7910252a225",
+  "size": 105479027,
   "publishedAt": "2026-12-22"
 }
