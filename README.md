@@ -2,7 +2,7 @@
 
 StartPro Launcher（简称 SPL）是以 Plain Craft Launcher 2（PCL2）界面为蓝本的开源 Minecraft 启动器：**布局与配色按 PCL2 实机截图逐页对齐**，底层是真实的 Mojang 下载与启动流程，而不是只有外壳的演示页。
 
-Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.48**。
+Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.49**。
 
 作者：**竹下一刀魂**。
 
@@ -183,6 +183,13 @@ npm run dist          # 当前系统出安装包；--win / --mac / --linux 可�
 ```
 
 `package.json` 里已写好 `build` 配置（Windows NSIS、macOS dmg、Linux AppImage）。
+
+## v1.5.49 修复
+
+- 版本自动切换统一走设置保存入口并清理旧缓存：版本选择页刷新版本列表后，如果当前版本已被删除/失效，原先直接改写本地 `settings.version` 并调用 `API.settings.set`，没有经过 `PCL.saveSettings` 的变化检测，服务器列表等旧版本缓存会残留；现在自动补选第一个可用版本或清空选择时统一走 `PCL.saveSettings`，缓存世代立即失效并清理旧数据，保存失败时回退本地状态并提示错误。
+- 删除/重命名当前版本后同步设置与缓存：版本选择页与版本管理页删除当前版本时，原先先把本地版本号改成下一个版本再调用 `PCL.saveSettings`，旧设置快照被提前污染，导致版本变化检测失效；现在传入新版本号交给统一保存入口更新状态与缓存。版本详情重命名当前版本后也从直接改写本地版本号改为调用 `PCL.saveSettings`，服务器列表缓存随版本变化一起失效。
+- 清理下载页废弃安装弹窗：移除无调用点的旧 `openInstallModal` 及其专属 `loadForge` / `loadNeo` 辅助函数（实际安装流程使用 `openLoaderWizard`），减少约 180 行遗留代码和后续误维护风险。
+- 回归：`scripts/ui-smoke.js` 68→73 步（刷新后当前版本失效自动补选并清理服务器缓存；刷新后无可用版本自动清空并清理缓存；版本选择页与版本管理页删除当前版本后自动补选并清理缓存；版本详情重命名当前版本后同步设置、进入新版本详情并清理缓存）。其余测试计数不变。
 
 ## v1.5.48 修复
 
@@ -407,7 +414,7 @@ node scripts/lan-test.js           # 局域网发现：默认/自定义监听端
 node scripts/logger-test.js         # 启动器日志：info/debug 过滤、1 MB 轮转保留 3 份、令牌/API Key/密码/Bearer/JSON 敏感键脱敏、换行压平、不可写目录不抛出、按白名单文件名单独读取轮转文件（21 项）
 node scripts/log-viewer-test.js     # 启动器日志查看辅助：级别识别、问题/仅错误筛选、关键词搜索、统计、日志文件选择与范围、导出头部与二次脱敏（17 项）
 node scripts/window-state-test.js   # 主窗口位置/尺寸持久化：880×560 最小限制、多显示器恢复与夹紧、离屏回退、move/resize 防抖、最大化/全屏/最小化忽略、关闭立即冲刷与释放（19 项）
-NODE_PATH=/tmp/tools/node_modules node scripts/verify-release.js ../../StartPro-Launcher-1.5.48  # 发行包完整性：asar 核心文件、生产依赖（adm-zip）与干净环境模块加载校验
+NODE_PATH=/tmp/tools/node_modules node scripts/verify-release.js ../../StartPro-Launcher-1.5.49  # 发行包完整性：asar 核心文件、生产依赖（adm-zip）与干净环境模块加载校验
 node scripts/starmoon-test.js      # 游玩辅助·彗星端：版本表与别名解析、下载落盘隔离/共享目录、旧包与禁用包替换、下载失败保护（6 项）
 NODE_PATH=/tmp/tools/node_modules node scripts/content-test.js  # 内容管理：带版本号/点号的资源包与光影包文件夹启停删除、Mod 元数据与重复检测、重名与路径校验（23 项）
 node scripts/modrinth-test.js      # Modrinth 安装：资源包/数据包加载器筛选、前置兼容校验、事务式失败回滚、主/前置校验复用、整合包版本/加载器筛选、client-overrides 优先级、版本元数据保护、安装前预检与失败清理新建底座（19 项）

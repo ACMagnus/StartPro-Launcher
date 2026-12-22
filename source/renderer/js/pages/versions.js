@@ -108,10 +108,10 @@
                 if (r && r.ok === false) throw new Error(r.error || '版本不存在');
                 state.versions = await API.versions.list();
                 if (state.settings.version === id) {
-                  state.settings.version = state.versions[0] ? state.versions[0].id : '';
-                  await PCL.saveSettings({ version: state.settings.version });
+                  // 不预先改写本地版本号，交给 PCL.saveSettings 检测变化并清理旧版本缓存
+                  await PCL.saveSettings({ version: state.versions[0] ? state.versions[0].id : '' });
                 }
-                PCL.toast('已删除', 'success');
+                PCL.toast('已删除', 'success', 3000);
                 PCL.render();
               } catch (e) {
                 PCL.toast('删除失败：' + String(e.message || e).replace(/^Error invoking remote method .*?: /, ''), 'error');
@@ -734,7 +734,7 @@
                 PCL.state.pageData.vSettings = null;
                 PCL.state.pageData.content = null;
                 PCL.state.versions = await API.versions.list();
-                if (state.settings.version === id) state.settings.version = r.id;
+                if (state.settings.version === id) await PCL.saveSettings({ version: r.id });
                 await PCL.go('version', { id: r.id });
               } catch (e) {
                 if (err) err.textContent = String(e.message || e).replace(/^Error invoking remote method .*?: /, '');

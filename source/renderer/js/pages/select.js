@@ -219,12 +219,17 @@
         state.settings = { ...prevSettings, ...(settings || {}) };
         if (PCL.syncGameDataCaches) PCL.syncGameDataCaches(prevSettings, state.settings);
         const hasCurrent = state.versions.some((v) => v.id === state.settings.version);
-        if (state.versions.length && !hasCurrent) {
-          state.settings.version = state.versions[0].id;
-          await API.settings.set({ version: state.settings.version }).catch(() => {});
-        } else if (!state.versions.length && state.settings.version) {
-          state.settings.version = '';
-          await API.settings.set({ version: '' }).catch(() => {});
+        const nextVersion = state.versions.length ? (hasCurrent ? state.settings.version : state.versions[0].id) : '';
+        if (nextVersion !== state.settings.version) {
+          const prevVersion = state.settings.version;
+          try {
+            // 走统一的保存入口，确保自动补选/清空版本时同步清理旧版本的服务器等缓存
+            await PCL.saveSettings({ version: nextVersion });
+          } catch (e) {
+            state.settings.version = nextVersion;
+            if (PCL.syncGameDataCaches) PCL.syncGameDataCaches({ ...state.settings, version: prevVersion }, state.settings);
+            PCL.toast('自动切换版本失败：' + String(e.message || e), 'error');
+          }
         }
         PCL.render();
       };
@@ -388,10 +393,10 @@
               if (r && r.ok === false) throw new Error(r.error || '版本不存在');
               state.versions = await API.versions.list();
               if (state.settings.version === id) {
-                state.settings.version = state.versions[0] ? state.versions[0].id : '';
-                await PCL.saveSettings({ version: state.settings.version });
+                // 先保存再让统一入口更新本地状态，避免旧值快照漏检版本变化而残留服务器缓存
+                await PCL.saveSettings({ version: state.versions[0] ? state.versions[0].id : '' });
               }
-              PCL.toast('已删除', 'success');
+              PCL.toast('已删除', 'success', 3000);
               PCL.render();
             } catch (e) {
               PCL.toast('删除失败：' + String(e.message || e).replace(/^Error invoking remote method .*?: /, ''), 'error');

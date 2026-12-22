@@ -3323,7 +3323,7 @@ body:has(.launch-power) .web-note{display:none}
       <div class="brand">
         <span class="brand-mark">SPL</span>
         <span class="brand-logo">StartPro</span>
-        <span class="brand-ver" id="brandVer">1.5.48</span><span class="web-tag">WEB</span>
+        <span class="brand-ver" id="brandVer">1.5.49</span><span class="web-tag">WEB</span>
       </div>
       <div class="vdtb" id="vdBar" hidden>
         <button class="vd-back" id="vdBack" title="返回">
@@ -3659,7 +3659,7 @@ window.Icons = (() => {
   ]);
 
   const MOCK_LAUNCHER_LOGS = [
-    '2026-12-21T07:30:00.000Z [INFO] [app] 启动器已启动 | {"version":"1.5.48","platform":"linux","logLevel":"info"}',
+    '2026-12-21T07:30:00.000Z [INFO] [app] 启动器已启动 | {"version":"1.5.49","platform":"linux","logLevel":"info"}',
     '2026-12-21T07:30:00.120Z [INFO] [window] 创建主窗口 | {"width":1024,"height":640}',
     '2026-12-21T07:30:01.200Z [INFO] [settings] 保存设置 | {"keys":["logLevel"],"logLevel":"debug"}',
     '2026-12-21T07:30:01.250Z [INFO] [settings] 日志级别已切换 | {"level":"debug","file":"浏览器预览不写入本地日志"}',
@@ -3669,7 +3669,7 @@ window.Icons = (() => {
     '2026-12-21T07:30:15.000Z [INFO] [settings] 保存设置 | {"keys":["aiApiKey"],"aiApiKey":"***"}',
   ];
   const MOCK_LAUNCHER_HISTORY = [
-    '2026-12-21T07:20:00.000Z [INFO] [app] 历史轮转日志：启动器上次运行记录 | {"version":"1.5.48","note":"rotated"}',
+    '2026-12-21T07:20:00.000Z [INFO] [app] 历史轮转日志：启动器上次运行记录 | {"version":"1.5.49","note":"rotated"}',
     '2026-12-21T07:20:02.000Z [INFO] [update] 更新检查完成 | {"hasUpdate":false}',
   ];
   const mockLogSummary = (lines) => {
@@ -3731,7 +3731,7 @@ window.Icons = (() => {
     const conclusion = counts.fail ? `发现 ${counts.fail} 个必须处理的问题` : counts.warn ? `发现 ${counts.warn} 个建议优化项` : '全部通过，可以放心启动';
     const text = [
       'StartPro Launcher 诊断与日志报告',
-      '启动器版本: 1.5.48',
+      '启动器版本: 1.5.49',
       '运行平台: 浏览器预览 · 网页版',
       `生成时间: ${new Date().toLocaleString('zh-CN', { hour12: false })}`,
       `诊断时间: ${new Date(result.generatedAt || Date.now()).toLocaleString('zh-CN', { hour12: false })}`,
@@ -6102,12 +6102,17 @@ window.Icons = (() => {
         state.settings = { ...prevSettings, ...(settings || {}) };
         if (PCL.syncGameDataCaches) PCL.syncGameDataCaches(prevSettings, state.settings);
         const hasCurrent = state.versions.some((v) => v.id === state.settings.version);
-        if (state.versions.length && !hasCurrent) {
-          state.settings.version = state.versions[0].id;
-          await API.settings.set({ version: state.settings.version }).catch(() => {});
-        } else if (!state.versions.length && state.settings.version) {
-          state.settings.version = '';
-          await API.settings.set({ version: '' }).catch(() => {});
+        const nextVersion = state.versions.length ? (hasCurrent ? state.settings.version : state.versions[0].id) : '';
+        if (nextVersion !== state.settings.version) {
+          const prevVersion = state.settings.version;
+          try {
+            // 走统一的保存入口，确保自动补选/清空版本时同步清理旧版本的服务器等缓存
+            await PCL.saveSettings({ version: nextVersion });
+          } catch (e) {
+            state.settings.version = nextVersion;
+            if (PCL.syncGameDataCaches) PCL.syncGameDataCaches({ ...state.settings, version: prevVersion }, state.settings);
+            PCL.toast('自动切换版本失败：' + String(e.message || e), 'error');
+          }
         }
         PCL.render();
       };
@@ -6271,10 +6276,10 @@ window.Icons = (() => {
               if (r && r.ok === false) throw new Error(r.error || '版本不存在');
               state.versions = await API.versions.list();
               if (state.settings.version === id) {
-                state.settings.version = state.versions[0] ? state.versions[0].id : '';
-                await PCL.saveSettings({ version: state.settings.version });
+                // 先保存再让统一入口更新本地状态，避免旧值快照漏检版本变化而残留服务器缓存
+                await PCL.saveSettings({ version: state.versions[0] ? state.versions[0].id : '' });
               }
-              PCL.toast('已删除', 'success');
+              PCL.toast('已删除', 'success', 3000);
               PCL.render();
             } catch (e) {
               PCL.toast('删除失败：' + String(e.message || e).replace(/^Error invoking remote method .*?: /, ''), 'error');
@@ -6500,10 +6505,10 @@ window.Icons = (() => {
                 if (r && r.ok === false) throw new Error(r.error || '版本不存在');
                 state.versions = await API.versions.list();
                 if (state.settings.version === id) {
-                  state.settings.version = state.versions[0] ? state.versions[0].id : '';
-                  await PCL.saveSettings({ version: state.settings.version });
+                  // 不预先改写本地版本号，交给 PCL.saveSettings 检测变化并清理旧版本缓存
+                  await PCL.saveSettings({ version: state.versions[0] ? state.versions[0].id : '' });
                 }
-                PCL.toast('已删除', 'success');
+                PCL.toast('已删除', 'success', 3000);
                 PCL.render();
               } catch (e) {
                 PCL.toast('删除失败：' + String(e.message || e).replace(/^Error invoking remote method .*?: /, ''), 'error');
@@ -7126,7 +7131,7 @@ window.Icons = (() => {
                 PCL.state.pageData.vSettings = null;
                 PCL.state.pageData.content = null;
                 PCL.state.versions = await API.versions.list();
-                if (state.settings.version === id) state.settings.version = r.id;
+                if (state.settings.version === id) await PCL.saveSettings({ version: r.id });
                 await PCL.go('version', { id: r.id });
               } catch (e) {
                 if (err) err.textContent = String(e.message || e).replace(/^Error invoking remote method .*?: /, '');
@@ -7814,159 +7819,6 @@ window.Icons = (() => {
     );
   }
 
-  async function openInstallModal(state, gv) {
-    const pd = state.pageData;
-    pd.gameVersion = gv;
-    const javas = pd.javaList || [];
-    const need = javaNeeded(pd, gv);
-    const javaReady = javas.find((j) => j.major === need) || javas.find((j) => j.major > need);
-
-    const body = `
-      <div class="set-row"><label>游戏版本</label><input class="input" value="${PCL.esc(gv)}" readonly /></div>
-      <div class="set-row"><label>加载器</label>
-        <select class="select" id="imLoader">
-          <option value="">原版</option>
-          <option value="fabric">Fabric</option>
-          <option value="quilt">Quilt</option>
-          <option value="forge">Forge</option>
-          <option value="neo">NeoForge</option>
-          <option value="optifine">OptiFine</option>
-        </select>
-      </div>
-      <div id="imLoaderBox"></div>
-      <div class="set-row"><label>安装后名称</label><input class="input" id="imName" value="${PCL.esc(gv)}" /></div>
-      <div class="tiny muted mt-8">该版本需要 Java ${need} · ${
-        javaReady ? `已找到 Java ${javaReady.major}` : '本机未检测到，安装后启动时会自动下载'
-      }</div>`;
-
-    PCL.modal({
-      title: '安装游戏',
-      width: 520,
-      body,
-      footer: '<button class="btn" data-close>取消</button><button class="btn primary" id="imInstall">开始安装</button>',
-      onMount: (wrap, close) => {
-        const loaderSel = PCL.$('#imLoader', wrap);
-        const box = PCL.$('#imLoaderBox', wrap);
-        const nameInput = PCL.$('#imName', wrap);
-
-        const refreshLoaderBox = async (loader) => {
-          if (!loader) {
-            box.innerHTML = '';
-            nameInput.value = gv;
-            return;
-          }
-          if (loader === 'fabric') {
-            if (!pd.fabricLoaders) await loadFabric(state);
-            const opts = (pd.fabricLoaders || [])
-              .map((l) => `<option value="${PCL.esc(l.version)}">${PCL.esc(l.version)}${l.stable ? '（推荐）' : ''}</option>`)
-              .join('');
-            box.innerHTML = `<div class="set-row"><label>Fabric 版本</label><select class="select" id="imFab">${opts}</select></div>
-              <div class="tiny muted mt-6">按 PCL 习惯，安装 Fabric 时会自动下载并安装 Fabric API。</div>`;
-            nameInput.value = `${gv}-Fabric ${pd.fabricLoader || ''}`.trim();
-          } else if (loader === 'quilt') {
-            box.innerHTML = '<div class="set-row"><label>Quilt 版本</label><select class="select" id="imQuilt"><option>加载中…</option></select></div>';
-            const r = await API.quilt.list(gv);
-            if (loaderSel.value !== 'quilt') return;
-            const opts = (r.versions || [])
-              .map((l) => `<option value="${PCL.esc(l.version)}">${PCL.esc(l.version)}${l.stable ? '（推荐）' : ''}</option>`)
-              .join('');
-            box.innerHTML = `<div class="set-row"><label>Quilt 版本</label><select class="select" id="imQuilt">${opts || '<option value="">暂无可用版本</option>'}</select></div>`;
-            nameInput.value = `${gv}-Quilt ${((r.versions || [])[0] || {}).version || ''}`.trim();
-          } else if (loader === 'optifine') {
-            box.innerHTML = '<div class="set-row"><label>OptiFine 版本</label><select class="select" id="imOF"><option>加载中…</option></select></div>';
-            const r = await API.optifine.list(gv);
-            if (loaderSel.value !== 'optifine') return;
-            const opts = (r.versions || [])
-              .map((v) => `<option value="${PCL.esc(v.edition)}">${PCL.esc(v.edition)}</option>`)
-              .join('');
-            box.innerHTML = `<div class="set-row"><label>OptiFine 版本</label><select class="select" id="imOF">${
-              opts || `<option value="">${PCL.esc(r.error || '暂无该版本的 OptiFine')}</option>`
-            }</select></div><div class="tiny muted mt-6">从 optifine.net 官方下载并调用官方安装器，需要 Java 8+。</div>`;
-            nameInput.value = `${gv}-OptiFine ${((r.versions || [])[0] || {}).edition || ''}`.trim();
-          } else if (loader === 'forge') {
-            box.innerHTML = '<div class="set-row"><label>Forge 版本</label><select class="select" id="imForge"><option>加载中…</option></select></div>';
-            await loadForge(state);
-            if (loaderSel.value !== 'forge') return;
-            const opts = (pd.forgeVersions || [])
-              .map((f) => `<option value="${PCL.esc(f.version)}">${PCL.esc(f.version)}${f.recommended ? '（推荐）' : ''}</option>`)
-              .join('');
-            box.innerHTML = `<div class="set-row"><label>Forge 版本</label><select class="select" id="imForge">${
-              opts || '<option value="">暂无可用版本</option>'
-            }</select></div>${
-              pd.forgeError
-                ? `<div class="tiny" style="color:var(--danger);line-height:1.7;word-break:break-all">${PCL.esc(pd.forgeError)}</div>
-                   <button class="btn small mt-8" id="btnRetryForge">重新获取</button>`
-                : ''
-            }`;
-            PCL.$('#btnRetryForge', wrap)?.addEventListener('click', () => refreshLoaderBox('forge'));
-            nameInput.value = `${gv}-Forge ${pd.forgeVersion || ''}`.trim();
-          } else {
-            box.innerHTML = '<div class="set-row"><label>NeoForge 版本</label><select class="select" id="imNeo"><option>加载中…</option></select></div>';
-            await loadNeo(state);
-            if (loaderSel.value !== 'neo') return;
-            const opts = (pd.neoVersions || [])
-              .map((n) => `<option value="${PCL.esc(n.version)}">${PCL.esc(n.version)}</option>`)
-              .join('');
-            box.innerHTML = `<div class="set-row"><label>NeoForge 版本</label><select class="select" id="imNeo">${
-              opts || '<option value="">暂无可用版本</option>'
-            }</select></div>${
-              pd.neoError
-                ? `<div class="tiny" style="color:var(--danger);line-height:1.7;word-break:break-all">${PCL.esc(pd.neoError)}</div>
-                   <button class="btn small mt-8" id="btnRetryNeo">重新获取</button>`
-                : ''
-            }`;
-            PCL.$('#btnRetryNeo', wrap)?.addEventListener('click', () => refreshLoaderBox('neo'));
-            nameInput.value = `${gv}-NeoForge ${pd.neoVersion || ''}`.trim();
-          }
-        };
-
-        loaderSel.addEventListener('change', () => refreshLoaderBox(loaderSel.value));
-
-        PCL.$('#imInstall', wrap).addEventListener('click', async (e) => {
-          const btn = e.currentTarget;
-          const loader = loaderSel.value;
-          btn.disabled = true;
-          btn.textContent = '安装中…';
-          try {
-            if (loader === 'fabric') {
-              const lv = PCL.$('#imFab', wrap).value;
-              const r = await API.install.fabric({ gameVersion: gv, loaderVersion: lv, installBase: true, name: nameInput.value.trim() });
-              await afterInstall(state, r);
-            } else if (loader === 'quilt') {
-              const lv = PCL.$('#imQuilt', wrap).value;
-              if (!lv) throw new Error('暂无可用 Quilt 版本');
-              const r = await API.quilt.install({ gameVersion: gv, loaderVersion: lv, installBase: true, name: nameInput.value.trim() });
-              await afterInstall(state, r);
-            } else if (loader === 'optifine') {
-              const edition = PCL.$('#imOF', wrap).value;
-              if (!edition) throw new Error('暂无可用 OptiFine 版本');
-              const r = await API.optifine.install({ mcVersion: gv, edition, name: nameInput.value.trim() });
-              await afterInstall(state, r);
-            } else if (loader === 'forge') {
-              const fv = PCL.$('#imForge', wrap).value;
-              if (!fv) throw new Error('暂无可用 Forge 版本');
-              const r = await API.forge.install({ mcVersion: gv, forgeVersion: fv, kind: 'forge', name: nameInput.value.trim() });
-              await afterInstall(state, r);
-            } else if (loader === 'neo') {
-              const nv = PCL.$('#imNeo', wrap).value;
-              if (!nv) throw new Error('暂无可用 NeoForge 版本');
-              const r = await API.forge.install({ mcVersion: gv, neoVersion: nv, kind: 'neoforge', name: nameInput.value.trim() });
-              await afterInstall(state, r);
-            } else {
-              const r = await API.install.version(gv, nameInput.value.trim());
-              await afterInstall(state, r);
-            }
-            close();
-          } catch (err) {
-            PCL.toast(String(err.message || err).replace(/^Error invoking remote method .*?: /, ''), 'error', 5000);
-            btn.disabled = false;
-            btn.textContent = '开始安装';
-          }
-          PCL.render();
-        });
-      },
-    });
-  }
 
 /** PCL 风格加载器向导：先选游戏版本，再选加载器版本 */
   function openLoaderWizard(state, loaderId, presetGv = '') {
@@ -8383,50 +8235,6 @@ window.Icons = (() => {
     }
   }
 
-  async function loadForge(state) {
-    const pd = state.pageData;
-    pd.forgeVersions = [];
-    pd.forgeVersion = '';
-    pd.forgeError = '';
-    try {
-      const list = await API.forge.versions(pd.gameVersion || (pd.gameVersions && pd.gameVersions[0].id));
-      if (list && list.error) {
-        pd.forgeError = String(list.error);
-        PCL.toast('Forge 版本列表获取失败：' + pd.forgeError, 'error', 4500);
-        return;
-      }
-      pd.forgeVersions = Array.isArray(list) ? list : [];
-      if (!pd.forgeVersions.length) throw new Error('没有可用的 Forge 版本');
-      const rec = pd.forgeVersions.find((f) => f.recommended) || pd.forgeVersions.find((f) => f.latest) || pd.forgeVersions[0];
-      pd.forgeVersion = rec ? rec.version : '';
-    } catch (e) {
-      pd.forgeVersions = [];
-      pd.forgeError = String(e && e.message ? e.message : e);
-      PCL.toast('Forge 版本列表获取失败：' + pd.forgeError, 'error', 4500);
-    }
-  }
-
-  async function loadNeo(state) {
-    const pd = state.pageData;
-    pd.neoVersions = [];
-    pd.neoVersion = '';
-    pd.neoError = '';
-    try {
-      const list = await API.forge.neoVersions(pd.gameVersion || (pd.gameVersions && pd.gameVersions[0].id));
-      if (list && list.error) {
-        pd.neoError = String(list.error);
-        PCL.toast('NeoForge 版本列表获取失败：' + pd.neoError, 'error', 4500);
-        return;
-      }
-      pd.neoVersions = Array.isArray(list) ? list : [];
-      if (!pd.neoVersions.length) throw new Error('没有可用的 NeoForge 版本');
-      pd.neoVersion = pd.neoVersions[0].version;
-    } catch (e) {
-      pd.neoVersions = [];
-      pd.neoError = String(e && e.message ? e.message : e);
-      PCL.toast('NeoForge 版本列表获取失败：' + pd.neoError, 'error', 4500);
-    }
-  }
 
   /* ---------------------- 手动安装 ---------------------- */
   function manualHtml() {
