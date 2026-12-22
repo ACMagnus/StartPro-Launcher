@@ -8,7 +8,7 @@ const fsp = fs.promises;
 const os = require('os');
 const path = require('path');
 const assert = require('assert');
-const { validateVersionName, findDependentVersions, renameVersionOnDisk, mergeVersionJson } = require('../core/version');
+const { validateVersionName, findDependentVersions, renameVersionOnDisk, mergeVersionJson, listLocalVersions, listLocalVersionsAsync, resolveLoader } = require('../core/version');
 
 let passed = 0;
 function ok(name, cond) {
@@ -125,6 +125,40 @@ function makeVersion(gameDir, id, json, jar = 'jar') {
     } else {
       console.log('SKIP 当前为 root，跳过权限型回滚测试');
     }
+
+    // 7. 加载器识别沿 inheritsFrom 链解析：自定义名称父版本可识别、modpack 展示名不误判、循环/缺失安全
+    const g3 = path.join(root, 'game-chain');
+    makeVersion(g3, '1.21.4', { type: 'release', mainClass: 'net.minecraft.client.main.Main' });
+    makeVersion(g3, '我的主加载器', { type: 'fabric', inheritsFrom: '1.21.4', mainClass: 'net.fabricmc.loader.impl.launch.knot.KnotClient' });
+    makeVersion(g3, '我的 Quilt 主版本', { inheritsFrom: '1.21.4', mainClass: 'org.quiltmc.loader.impl.launch.knot.KnotClient' });
+    makeVersion(g3, '1.20.1-Fabric 0.16.10', { type: 'release', inheritsFrom: '1.20.1', mainClass: 'net.minecraft.client.main.Main' });
+    makeVersion(g3, 'pack-custom-fabric', { type: 'modpack', inheritsFrom: '我的主加载器' });
+    makeVersion(g3, 'Forge 冒险整合包', { type: 'modpack', inheritsFrom: '我的主加载器' });
+    makeVersion(g3, 'Quilt 风格名称但继承原版', { type: 'modpack', inheritsFrom: '1.21.4' });
+    makeVersion(g3, 'pack-custom-quilt', { type: 'modpack', inheritsFrom: '我的 Quilt 主版本' });
+    makeVersion(g3, 'pack-name-parent', { type: 'modpack', inheritsFrom: '1.20.1-Fabric 0.16.10' });
+    makeVersion(g3, 'pack-missing-parent', { type: 'modpack', inheritsFrom: '1.19.2-Fabric 0.14.0' });
+    makeVersion(g3, 'cycle-a', { type: 'modpack', inheritsFrom: 'cycle-b' });
+    makeVersion(g3, 'cycle-b', { type: 'modpack', inheritsFrom: 'cycle-a' });
+
+    const syncLoaders = Object.fromEntries(listLocalVersions(g3).map((v) => [v.id, v.loader]));
+    const asyncLoaders = Object.fromEntries((await listLocalVersionsAsync(g3)).map((v) => [v.id, v.loader]));
+    ok('自定义名称 Fabric 父版本的整合包识别为 Fabric（同步/异步一致）',
+      syncLoaders['pack-custom-fabric'] === 'Fabric' && asyncLoaders['pack-custom-fabric'] === 'Fabric');
+    ok('整合包展示名含 Forge 时仍按父版本显式类型识别为 Fabric',
+      syncLoaders['Forge 冒险整合包'] === 'Fabric' && asyncLoaders['Forge 冒险整合包'] === 'Fabric');
+    ok('仅整合包展示名含 Quilt、实际继承原版时不误判加载器',
+      syncLoaders['Quilt 风格名称但继承原版'] === '' && asyncLoaders['Quilt 风格名称但继承原版'] === '');
+    ok('自定义名称 Quilt 主类的父版本链识别为 Quilt',
+      syncLoaders['pack-custom-quilt'] === 'Quilt' && asyncLoaders['pack-custom-quilt'] === 'Quilt');
+    ok('父版本无显式类型时回退到父目录名关键词识别 Fabric',
+      syncLoaders['pack-name-parent'] === 'Fabric' && asyncLoaders['pack-name-parent'] === 'Fabric');
+    ok('父版本 JSON 缺失时保留 inheritsFrom 字符串回退识别',
+      resolveLoader({ type: 'modpack', inheritsFrom: '1.19.2-Fabric 0.14.0' }, 'pack-missing-parent', path.join(root, 'no-such-game')) === 'Fabric');
+    ok('继承链成环时安全终止且不误判',
+      syncLoaders['cycle-a'] === '' && syncLoaders['cycle-b'] === '' && asyncLoaders['cycle-a'] === '' && asyncLoaders['cycle-b'] === '');
+    ok('原版与自定义名称加载器本身识别不受影响',
+      syncLoaders['1.21.4'] === '' && syncLoaders['我的主加载器'] === 'Fabric' && syncLoaders['我的 Quilt 主版本'] === 'Quilt');
 
     console.log(`\n版本目录操作回归：${passed}/${passed} 通过`);
   } finally {

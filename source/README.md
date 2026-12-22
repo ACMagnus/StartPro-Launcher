@@ -2,7 +2,7 @@
 
 StartPro Launcher（简称 SPL）是以 Plain Craft Launcher 2（PCL2）界面为蓝本的开源 Minecraft 启动器：**布局与配色按 PCL2 实机截图逐页对齐**，底层是真实的 Mojang 下载与启动流程，而不是只有外壳的演示页。
 
-Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.43**。
+Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.44**。
 
 作者：**竹下一刀魂**。
 
@@ -28,7 +28,7 @@ npm run selftest     # 命令行跑真实下载链路自检（不启动界面）
 | 模块 | 状态 | 说明 |
 | --- | --- | --- |
 | 界面复刻 | ✅ | 无边框窗口、深蓝标题栏、居中五个导航页、浅蓝渐变背景、白色圆角卡片、左栏子导航；主页 / 下载 / 联机 / 设置 / 更多 / 版本管理全部可切换 |
-| 版本方块图案 | ✅ | 所有版本名前绘制等距像素方块：草方块=正式版、命令方块=快照、石头=远古版、熔炉=Forge、白羊毛=Fabric、紫珀=NeoForge、钻石=OptiFine、工作台=整合包；纯内联 SVG，无外部图片 |
+| 版本方块图案 | ✅ | 所有版本名前绘制等距像素方块：草方块=正式版、命令方块=快照、石头=远古版、熔炉=Forge、白羊毛=Fabric、淡紫羊毛=Quilt、紫珀=NeoForge、钻石=OptiFine、工作台=整合包；纯内联 SVG，无外部图片 |
 | 原版安装 | ✅ | 从 Mojang 版本清单拉取，下载客户端 jar、70+ 依赖库、资源文件与资源索引，全程 SHA-1 校验、16~32 并发、失败重试 |
 | 版本覆盖 | ✅ | 清单里的**全部 936 个版本**：103 正式版 / 761 快照 / 26 远古 Beta / 35 远古 Alpha；旧版本自动建立 `assets/virtual/*` 与 `resources` 目录 |
 | 版本选择器 | ✅ | 下载页弹窗内可搜索版本号、按正式版/快照/远古筛选，已安装版本会打标 |
@@ -38,8 +38,8 @@ npm run selftest     # 命令行跑真实下载链路自检（不启动界面）
 | Fabric 安装 | ✅ | 通过 meta.fabricmc.net 安装，自动装好原版底座，版本命名同 PCL2（`1.21.4-Fabric 0.16.10`）；选 Fabric 会按 PCL 默认行为一起安装 Fabric API；安装前先校验名称冲突与 Fabric profile 配置，失败会清理本轮新建的基础版本与未完成的加载器目录（保留已有版本与共享缓存） |
 | Mod / 数据包 / 资源包 / 光影 | ✅ | Modrinth + CurseForge 全量搜索（CurseForge 默认免 Key 镜像，PCL2 同款开箱即用）；自动落到当前版本的 `mods` / `datapacks` / `resourcepacks` / `shaderpacks`；自动递归安装必需前置 |
 | 游玩辅助（彗星端） | ✅ | 下载侧栏新增「游玩辅助」，内置彗星端 Star Moon（Meteor Client）1.21 → 26.3 全正式版 17 个版本，对应 12 个「本体 + 汉化 + 依赖」单 jar 大杂烩包；只走 Star Moon 官方直链，下载时校验 SHA-256，直接放进当前版本的 `mods` 并替换旧的 Star Moon 包（含被内容管理禁用成 `.jar.disabled` 的旧包）；仅当前版本为对应 Fabric 版本时可点「下载到 mods」，其他版本行禁用并提示「先切该版本」，原版/Forge/NeoForge 提示「需 Fabric」或「版本不支持」，避免把不匹配的 jar 写进当前版本；主进程安装 IPC 也会二次校验当前版本确为 Fabric、游戏版本一致且存在对应官方包，并固定放进该版本隔离 mods |
-| 整合包 | ✅ | 支持 Modrinth `.mrpack` 与 CurseForge `.zip`：自动识别格式、安装基础版本与加载器、下载全部文件、写入 overrides；Modrinth 热门/搜索与安装按当前游戏版本+加载器筛选，`client-overrides` 始终优先于同名 `overrides`，index 与覆盖文件都经路径规范化与大小写不敏感校验，不能改写版本元数据；两个平台的整合包都会在安装基础版本/加载器前完成名称冲突、覆盖路径与清单预检，失败时清理未完成版本及本轮新建的底座版本（保留已有版本与共享缓存）；版本设置可导出 `.mrpack` |
-| 版本管理 | ✅ | 扫描 `versions/`，版本隔离、复制、重命名、删除、打开目录、查看主类 / Java 要求 / Mod 列表；加载器类型优先依据版本 JSON 的 `type` / `mainClass` 判定，再回退目录名关键词，自定义名称的 Fabric / Quilt / Forge / NeoForge 都能正确显示；重命名会自动同步版本目录、JSON、jar、独立设置与最近使用记录；导出单版本 ZIP 时排除存档、日志、natives、崩溃报告与符号链接，避免泄露个人数据或打进运行产物 |
+| 整合包 | ✅ | 支持 Modrinth `.mrpack` 与 CurseForge `.zip`：自动识别格式、安装基础版本与加载器、下载全部文件、写入 overrides；Modrinth 热门/搜索与安装按当前游戏版本+加载器筛选，`client-overrides` 始终优先于同名 `overrides`，index 与覆盖文件都经路径规范化与大小写不敏感校验，不能改写版本元数据；两个平台的整合包都会在安装基础版本/加载器前完成名称冲突、覆盖路径与清单预检，失败时清理未完成版本及本轮新建的底座版本（保留已有版本与共享缓存）；版本设置可导出 `.mrpack`，导出时沿继承链读取父加载器的元数据/依赖库坐标，自定义名称的加载器版本也能写入正确依赖 |
+| 版本管理 | ✅ | 扫描 `versions/`，版本隔离、复制、重命名、删除、打开目录、查看主类 / Java 要求 / Mod 列表；加载器类型沿 `inheritsFrom` 链优先依据版本 JSON 的 `type` / `mainClass` 判定，再回退目录名关键词，自定义名称的 Fabric / Quilt / Forge / NeoForge 及其衍生整合包都能正确显示，整合包展示名不会造成误判；重命名会自动同步版本目录、JSON、jar、独立设置与最近使用记录；导出单版本 ZIP 时排除存档、日志、natives、崩溃报告与符号链接，避免泄露个人数据或打进运行产物 |
 | 版本修复 | ✅ | 版本设置 → 概览 → 「检查并修复」：沿 `inheritsFrom` 回溯检查客户端 jar，0 字节、截断或与官方清单不符且不是有效 ZIP 的 jar 会重新补全（含 Fabric/Forge 底座 jar）；ZIP 校验会核对 EOCD、中央目录偏移/条目数/签名，并逐个核对全部本地文件头签名与边界，仅凭伪造 EOCD 尾部或损坏中央目录的残片会被拒绝；子版本目录已有独立且有效的客户端 jar 时直接复用，不再额外下载底座；启动、启动前检查、诊断与修复共用同一解析逻辑，损坏子 jar 不会遮蔽完整底座 jar；逐个检查依赖库与 natives、资源索引与资源对象、旧版 `virtual` / `resources` 映射，只补缺失或大小不符的文件；即使 natives 分类器 jar 完好，只要本地库缺失或被误删也会直接解压补回并写入共享标记，复用下一次启动；依赖库与补全目标先去重，重复条目不会重复统计或重复排队；支持进度条与修复结果统计（含本地库补回数量） |
 | 启动前完整性校验 | ✅ | 点击启动前先快速核对客户端 jar、当前系统所需依赖库与旧版 natives 分类器 jar；缺失、0 字节或损坏（非有效 ZIP 且大小与官方不符）的客户端 jar 会直接提示并引导到「版本设置 → 概览 → 检查并修复」，避免启动后才崩溃；重复的官方依赖条目只统计一次 |
 | 启动并发与取消 | ✅ | 同一时间只允许一个启动流程处于准备阶段，并发重复启动会被直接拒绝；取消令牌按次隔离，取消只作用于当前那次启动、不会污染下一次启动；每次 IPC 调用拥有独立取消作用域，全局取消旧任务时立即从活动集合移除已中止控制器，旧任务在自身作用域内继续收尾清理，紧接着开始的新任务不会被误取消或加入正在取消的旧共享下载；准备阶段取消会立即中止本次自动安装 Java / authlib-injector 的下载与账号续期请求，旧流程尚未收尾时也能直接重新启动并安全接管门闩，旧流程不会误清新启动的进程状态或释放新门闩；启动准备或运行期间禁止删除、重命名、修复该版本 |
@@ -120,9 +120,9 @@ StartPro/
     ├── install-test.js  基础版本安装与资源失败警告回归
     ├── java-test.js     Java 自动安装、跨平台解压与深层目录探测回归
     ├── accounts-test.js 微软 Xbox/XSTS 登录请求体与账号流程回归
-    ├── version-test.js  版本重命名引用同步、版本名校验与回滚回归
+    ├── version-test.js  版本重命名引用同步、版本名校验、回滚与继承链加载器识别回归
     ├── servers-test.js  服务器列表版本隔离、NBT 读写与本地 Ping 回归
-    ├── packexport-test.js 整合包导出隔离目录与加载器依赖识别回归
+    ├── packexport-test.js 整合包导出隔离目录与继承链加载器依赖识别回归
     ├── launch-session-test.js 启动并发门闩与取消令牌回归
     ├── main-launch-test.js 主进程启动 IPC 集成回归（Electron/Java/Launch/LAN/Star Moon 桩，含配置导入与彗星端主进程兜底校验）
     ├── modrinth-test.js 资源包/数据包不受 Mod 加载器误过滤离线回归
@@ -183,6 +183,13 @@ npm run dist          # 当前系统出安装包；--win / --mac / --linux 可�
 ```
 
 `package.json` 里已写好 `build` 配置（Windows NSIS、macOS dmg、Linux AppImage）。
+
+## v1.5.44 修复
+
+- 继承链加载器识别：`core/version.js` 新增 `resolveLoader` / `resolveLoaderDetail`，同步与异步版本扫描都沿 `inheritsFrom` 链解析加载器，并优先采信各层级版本 JSON 的 `type` / `mainClass`，其次才回退目录名/JSON id 关键词；整合包继承自定义名称的 Fabric / Quilt / Forge / NeoForge 父版本时不再显示为空，名称含其他加载器关键词的整合包（如「Forge 冒险整合包」）也不会被误判。整包展示名不再参与加载器推断；继承链成环、层级过深或父版本 JSON 缺失（保留对 `inheritsFrom` 字符串的最后回退）均安全处理。
+- 整合包导出加载器依赖：`core/packexport.js` 的 `detectPackLoader` 接收 `gameDir`，会读取整条继承链的安装元数据与 `libraries` 坐标；为自定义名称父版本导出 `.mrpack` 时现在能正确写入 `fabric-loader` / `quilt-loader` / `neoforge` / `forge` 依赖版本（优先父加载器 `loaderVersion`，缺失时从 `net.fabricmc:fabric-loader` 等库坐标补齐），不再漏写加载器依赖或用整合包展示名误判加载器。
+- Quilt 版本图标：`renderer/js/app.js` 的版本方块新增 Quilt 专属淡紫羊毛配色（`blockKind` 返回 `quilt`），Quilt 版本在版本选择、版本管理与详情页显示专属方块，不再落回草方块；其他加载器与原版图标保持不变。
+- 回归：`scripts/version-test.js` 39→47 项（8 项继承链加载器识别，含同步/异步一致、自定义名称父版本、展示名不误判、父目录名与缺失父 JSON 回退、循环继承安全）；`scripts/packexport-test.js` 18→22 项（自定义名称 Fabric/Quilt 父版本导出依赖、从父加载器库坐标补齐版本、modpack 展示名不推断）；`scripts/ui-smoke.js` 58→59 步（Quilt 方块类型、QT 角标与专属配色）。其余测试计数不变。
 
 ## v1.5.43 修复
 
@@ -362,7 +369,7 @@ npm run dist          # 当前系统出安装包；--win / --mac / --linux 可�
 
 ```bash
 node scripts/selftest.js          # 核心：真实下载 + 参数构建 + 启动链路
-node scripts/ui-smoke.js          # 界面：无头 Chromium 逐页点击（58 步，含非法窗口宽高/最大内存/窗口不透明度修正、局域网真实主机/复制/过期清理/监听失败与组播告警、微软登录取消、搜索竞态、加载器切换与 CurseForge/Modrinth 整合包安装参数回归），捕获 JS 异常
+node scripts/ui-smoke.js          # 界面：无头 Chromium 逐页点击（59 步，含非法窗口宽高/最大内存/窗口不透明度修正、局域网真实主机/复制/过期清理/监听失败与组播告警、微软登录取消、搜索竞态、加载器切换与 CurseForge/Modrinth 整合包安装参数回归、Quilt 方块图标回归），捕获 JS 异常
 node scripts/diagnostics-test.js   # 全面检查：完整版本应通过，缺库版本应报失败
 node scripts/diagnostics-report-test.js # 诊断与反馈报告：结果规整与评分重算、合并报告结构、日志筛选与二次脱敏、用户/游戏/配置/Java 路径替换、Windows 大小写不敏感、未知 POSIX（中文首段）/Windows（带空格目录与自定义空格目录）/UNC 路径匿名化（18 项）
 node scripts/updater-test.js       # 更新检查：重试、备用源、坏清单处理、更新包 .tmp 校验复用/损坏重下与清单 size 写错自动重探（19 项）
@@ -375,16 +382,16 @@ node scripts/lan-test.js           # 局域网发现：默认/自定义监听端
 node scripts/logger-test.js         # 启动器日志：info/debug 过滤、1 MB 轮转保留 3 份、令牌/API Key/密码/Bearer/JSON 敏感键脱敏、换行压平、不可写目录不抛出、按白名单文件名单独读取轮转文件（21 项）
 node scripts/log-viewer-test.js     # 启动器日志查看辅助：级别识别、问题/仅错误筛选、关键词搜索、统计、日志文件选择与范围、导出头部与二次脱敏（17 项）
 node scripts/window-state-test.js   # 主窗口位置/尺寸持久化：880×560 最小限制、多显示器恢复与夹紧、离屏回退、move/resize 防抖、最大化/全屏/最小化忽略、关闭立即冲刷与释放（19 项）
-NODE_PATH=/tmp/tools/node_modules node scripts/verify-release.js ../StartPro-Launcher-1.5.43  # 发行包完整性：asar 核心文件、生产依赖（adm-zip）与干净环境模块加载校验
+NODE_PATH=/tmp/tools/node_modules node scripts/verify-release.js ../StartPro-Launcher-1.5.44  # 发行包完整性：asar 核心文件、生产依赖（adm-zip）与干净环境模块加载校验
 node scripts/starmoon-test.js      # 游玩辅助·彗星端：版本表与别名解析、下载落盘隔离/共享目录、旧包与禁用包替换、下载失败保护（6 项）
 NODE_PATH=/tmp/tools/node_modules node scripts/content-test.js  # 内容管理：带版本号/点号的资源包与光影包文件夹启停删除、Mod 元数据与重复检测、重名与路径校验（23 项）
 node scripts/modrinth-test.js      # Modrinth 安装：资源包/数据包加载器筛选、前置兼容校验、事务式失败回滚、主/前置校验复用、整合包版本/加载器筛选、client-overrides 优先级、版本元数据保护、安装前预检与失败清理新建底座（19 项）
 node scripts/curseforge-test.js    # CurseForge 安装：Search/Server 文件名、版本与加载器严格校验、覆盖目录、事务式失败回滚、前置元数据失败回滚、主/前置校验复用、整合包覆盖路径保护与安装前预检/失败清理（29 项）
 node scripts/accounts-test.js      # 账号：Xbox Live/XSTS/Minecraft 请求体、XUID 采集、设备码轮询、refresh 续期与取消信号、外置登录（22 项）
 node scripts/authlib-test.js       # authlib-injector：SHA-256 校验、缓存复用、下载取消与立即重试不误删（4 项）
-node scripts/version-test.js       # 版本目录：版本名校验、继承依赖查询、重命名同步 inheritsFrom/安装元数据与失败回滚（39 项）
+node scripts/version-test.js       # 版本目录：版本名校验、继承依赖查询、重命名同步 inheritsFrom/安装元数据与失败回滚、继承链加载器识别（47 项）
 node scripts/servers-test.js       # 服务器列表：版本隔离路径、servers.dat 读写、异常条目原始索引与增删改、地址校验、MOTD 与本地 Server List Ping（25 项）
-NODE_PATH=/tmp/tools/node_modules node scripts/packexport-test.js  # 整合包与版本 ZIP 导出：隔离开关内容目录、加载器依赖识别、排除存档/日志/natives 与符号链接跳过（18 项）
+NODE_PATH=/tmp/tools/node_modules node scripts/packexport-test.js  # 整合包与版本 ZIP 导出：隔离开关内容目录、继承链加载器依赖识别、排除存档/日志/natives 与符号链接跳过（22 项）
 NODE_PATH=/tmp/tools/node_modules node scripts/saves-test.js  # 存档导入：正常导入 / 同名自动改名 / 拒绝路径穿越、绝对路径与符号链接
 node scripts/config-test.js        # 配置持久化：原子写入、备份自动恢复、损坏保留、默认值深拷贝、主配置/set/导入去原型污染键、版本级 javaPath 不进入备份、历史空 gameDir 自动修复、全局/版本游戏窗口宽高、内存上限与窗口不透明度规范化（35 项）
 node scripts/crash-test.js         # 崩溃分析：2MB+ latest.log 尾部异常、crash-report 头部 Description、全局日志回退

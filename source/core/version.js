@@ -77,7 +77,7 @@ function listLocalVersions(gameDir) {
       lastUsed: mtime.toISOString(),
       jar: jarExists,
       size,
-      loader: detectLoader(json, name) || (json.inheritsFrom ? detectLoader(null, json.inheritsFrom) : ''),
+      loader: resolveLoader(json, name, gameDir),
     });
   }
   return out.sort((a, b) => new Date(b.lastUsed) - new Date(a.lastUsed));
@@ -127,22 +127,26 @@ async function listLocalVersionsAsync(gameDir) {
         lastUsed: mtime.toISOString(),
         jar: jarExists,
         size,
-        loader: detectLoader(json, name) || (json.inheritsFrom ? detectLoader(null, json.inheritsFrom) : ''),
+        loader: resolveLoader(json, name, gameDir),
       };
     })
   );
   return items.filter(Boolean).sort((a, b) => new Date(b.lastUsed) - new Date(a.lastUsed));
 }
 
-function detectLoader(json, id) {
-  // 优先读取版本 JSON 的类型与主类，其次再看目录名/JSON id；
-  // 这样自定义命名的 Fabric/Quilt/NeoForge 版本也能被正确识别。
+function loaderFromExplicit(json) {
   const explicit = `${(json && json.type) || ''} ${(json && json.mainClass) || ''}`.toLowerCase();
   if (/quilt/i.test(explicit)) return 'Quilt';
   if (/fabric/i.test(explicit)) return 'Fabric';
   if (/neoforge/i.test(explicit)) return 'NeoForge';
   if (/forge/i.test(explicit)) return 'Forge';
   if (/optifine/i.test(explicit)) return 'OptiFine';
+  return '';
+}
+
+function loaderFromName(id, json) {
+  // 整合包名称是用户/作者自定义的展示名（如「Forge 冒险整合包」），不能拿来推断实际加载器
+  if (json && String(json.type || '').toLowerCase() === 'modpack') return '';
   const label = `${id || ''} ${(json && json.id) || ''}`.toLowerCase();
   if (/quilt/i.test(label)) return 'Quilt';
   if (/fabric/i.test(label)) return 'Fabric';
@@ -150,6 +154,55 @@ function detectLoader(json, id) {
   if (/forge/i.test(label)) return 'Forge';
   if (/optifine|opti/i.test(label)) return 'OptiFine';
   return '';
+}
+
+function detectLoader(json, id) {
+  // 优先读取版本 JSON 的类型与主类，其次再看目录名/JSON id；
+  // 这样自定义命名的 Fabric/Quilt/NeoForge 版本也能被正确识别。
+  return loaderFromExplicit(json) || loaderFromName(id, json);
+}
+
+/**
+ * 沿 inheritsFrom 链解析实际加载器：
+ * 1. 先在所有层级里找显式 type / mainClass（比名称可靠，且能穿过自定义名称的父版本与整合包）；
+ * 2. 再按目录名/JSON id 关键词回退（跳过 modpack 展示名，避免整合包名字造成误判）；
+ * 3. 父版本 JSON 缺失时保留对 inheritsFrom 字符串的最后回退。
+ */
+function resolveLoaderDetail(json, id, gameDir) {
+  const nodes = [];
+  const seen = new Set();
+  if (id) seen.add(id);
+  let curJson = json;
+  let curId = id;
+  for (let depth = 0; depth < 9 && curJson; depth++) {
+    nodes.push({ json: curJson, id: curId });
+    const parent = curJson.inheritsFrom;
+    if (!parent || typeof parent !== 'string' || !parent.trim() || seen.has(parent)) break;
+    seen.add(parent);
+    try {
+      curJson = readVersionJson(parent, gameDir);
+      curId = parent;
+    } catch {
+      break;
+    }
+  }
+  for (const n of nodes) {
+    const hit = loaderFromExplicit(n.json);
+    if (hit) return { loader: hit, source: 'explicit', nodeId: n.id, json: n.json, nodes };
+  }
+  for (const n of nodes) {
+    const hit = loaderFromName(n.id, n.json);
+    if (hit) return { loader: hit, source: 'name', nodeId: n.id, json: n.json, nodes };
+  }
+  if (json && typeof json.inheritsFrom === 'string') {
+    const hit = loaderFromName(json.inheritsFrom, null);
+    if (hit) return { loader: hit, source: 'inheritsFrom', nodeId: json.inheritsFrom, json: null, nodes };
+  }
+  return { loader: '', source: '', nodeId: '', json: null, nodes };
+}
+
+function resolveLoader(json, id, gameDir) {
+  return resolveLoaderDetail(json, id, gameDir).loader;
 }
 
 /** 沿 inheritsFrom 追到真正的 Minecraft 原版版本（整合包 / 加载器 / 自定义名称都能正确归位） */
@@ -343,5 +396,7 @@ module.exports = {
   mergeVersionJson,
   versionGameDir,
   detectLoader,
+  resolveLoader,
+  resolveLoaderDetail,
   baseVersionId,
 };

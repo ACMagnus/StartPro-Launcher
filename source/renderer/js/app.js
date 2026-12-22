@@ -274,6 +274,7 @@
     forge: { top: '#8f969c', top2: '#757c82', left: '#6f767c', right: '#565d63', fringe: '#4a5055', fringe2: '#3b4044' },
     neoforge: { top: '#b98ad8', top2: '#9a66bd', left: '#8d5cab', right: '#6d4288', fringe: '#5f3a76', fringe2: '#4c2d5f' },
     fabric: { top: '#ececdf', top2: '#d3d3c2', left: '#c9c9b8', right: '#a7a795', fringe: '#8f8f7c', fringe2: '#7a7a68' },
+    quilt: { top: '#dcc7ea', top2: '#c4a8d8', left: '#b596ca', right: '#9576aa', fringe: '#86669b', fringe2: '#715687' },
     modpack: { top: '#b98a5c', top2: '#9a6d42', left: '#8d6039', right: '#6c472a', fringe: '#5a3a22', fringe2: '#492e1b' },
     optifine: { top: '#8fe6e2', top2: '#5fc9c6', left: '#4fb5b3', right: '#378b8a', fringe: '#2f7877', fringe2: '#256261' },
   };
@@ -286,6 +287,7 @@
     const deco = {
       forge: `<rect x="5.5" y="15.2" width="7.5" height="7.5" fill="#33302b"/><rect x="6.8" y="16.6" width="5" height="4.8" fill="#f08a2c"/><rect x="7.6" y="18" width="3.4" height="2.2" fill="#ffce7a"/><rect x="20" y="17" width="2" height="2" fill="${dot}"/>`,
       command: `<rect x="4" y="10.8" width="1.4" height="1.4" fill="${dot}"/><rect x="9" y="13.6" width="1.4" height="1.4" fill="${dot}"/><rect x="14" y="16.4" width="1.4" height="1.4" fill="${dot}"/><rect x="20" y="13" width="1.4" height="1.4" fill="${dot}"/><rect x="24" y="15" width="1.4" height="1.4" fill="${dot}"/>`,
+      quilt: `<rect x="6" y="14" width="3" height="3" fill="rgba(75,45,95,.18)"/><rect x="11" y="20" width="3" height="3" fill="rgba(75,45,95,.2)"/><rect x="19" y="17" width="2" height="2" fill="rgba(75,45,95,.16)"/><rect x="23" y="21" width="3" height="3" fill="rgba(75,45,95,.2)"/><rect x="7" y="17.5" width="2.6" height="2.6" fill="#f1e6f8"/><rect x="22" y="19" width="2.6" height="2.6" fill="#a7d8e8"/><rect x="13" y="7" width="2" height="2" fill="#f1e6f8"/>`,
       fabric: `<rect x="6" y="14" width="3" height="3" fill="rgba(0,0,0,.16)"/><rect x="11" y="20" width="3" height="3" fill="rgba(0,0,0,.18)"/><rect x="8" y="24" width="2" height="2" fill="rgba(0,0,0,.14)"/><rect x="19" y="17" width="2" height="2" fill="rgba(0,0,0,.16)"/><rect x="23" y="21" width="3" height="3" fill="rgba(0,0,0,.18)"/><rect x="20" y="25" width="2" height="2" fill="rgba(0,0,0,.12)"/><rect x="6.5" y="17.5" width="2.6" height="2.6" fill="#e59fc4"/><rect x="22.5" y="19" width="2.6" height="2.6" fill="#8fc0e4"/><rect x="13" y="7" width="2" height="2" fill="#e59fc4"/>`,
       optifine: `<rect x="8" y="12" width="2" height="2" fill="#eaffff"/><rect x="6" y="14" width="2" height="2" fill="#d8fbfa"/><rect x="21" y="18" width="2" height="2" fill="#eaffff"/><rect x="23" y="20" width="2" height="2" fill="#d8fbfa"/>`,
       modpack: `<rect x="4" y="10" width="12" height="1.2" fill="rgba(60,35,15,.35)"/><rect x="16" y="16.6" width="12" height="1.2" fill="rgba(60,35,15,.35)"/><rect x="14" y="4" width="1.2" height="12" fill="rgba(60,35,15,.30)"/>`,
@@ -313,6 +315,7 @@
     const loader = ((v && v.loader) || '').toLowerCase();
     if (loader.includes('neoforge')) return 'neoforge';
     if (loader.includes('forge')) return 'forge';
+    if (loader.includes('quilt')) return 'quilt';
     if (loader.includes('fabric')) return 'fabric';
     if (loader.includes('opti')) return 'optifine';
     if ((v && v.type) === 'modpack') return 'modpack';

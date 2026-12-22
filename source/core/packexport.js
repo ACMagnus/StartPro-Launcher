@@ -7,7 +7,7 @@
 const fs = require('fs');
 const path = require('path');
 const AdmZip = require('adm-zip');
-const { versionDir, versionGameDir, readVersionJson, baseVersionId } = require('./version');
+const { versionDir, versionGameDir, readVersionJson, baseVersionId, resolveLoaderDetail } = require('./version');
 
 const COPY_DIRS = ['mods', 'resourcepacks', 'shaderpacks', 'config', 'defaultconfigs', 'datapacks'];
 const COPY_FILES = ['options.txt', 'optionsof.txt'];
@@ -56,39 +56,94 @@ function copyDirToZip(zip, srcDir, prefix) {
   }
 }
 
-/** 根据版本名、inheritsFrom、安装器元数据与主类推断 .mrpack 需要的加载器及版本 */
-function detectPackLoader({ versionId, raw, meta, base }) {
-  const originalId = String(meta.originalId || '');
-  const candidates = [versionId, raw && raw.inheritsFrom, originalId, meta.parentId, meta.loader].filter(Boolean).map(String);
-  const src = String(meta.source || '').toLowerCase();
-  const mainClass = String((raw && raw.mainClass) || '');
+function readInstallMeta(gameDir, id) {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(versionDir(gameDir, id), '.pcl2_install.json'), 'utf8')) || {};
+  } catch {
+    return {};
+  }
+}
+
+/** 从加载器依赖库坐标读取版本，例如 net.fabricmc:fabric-loader:0.16.10 */
+function loaderVersionFromLibraries(kind, libraries) {
+  if (!Array.isArray(libraries)) return '';
+  for (const lib of libraries) {
+    const name = String((lib && lib.name) || '');
+    let m = null;
+    if (kind === 'fabric') m = /^net\.fabricmc:fabric-loader:([^:]+)$/i.exec(name);
+    else if (kind === 'quilt') m = /^org\.quiltmc:quilt-loader:([^:]+)$/i.exec(name);
+    else if (kind === 'neoforge') m = /^net\.neoforged:neoforge:([^:]+)$/i.exec(name);
+    else if (kind === 'forge') m = /^net\.minecraftforge:forge:([^:]+)$/i.exec(name);
+    if (m) return kind === 'forge' ? m[1].replace(/^\d+(?:\.\d+)*-(?=\d)/, '') : m[1];
+  }
+  return '';
+}
+
+/** 根据继承链、安装器元数据与主类推断 .mrpack 需要的加载器及版本（自定义名称父版本也能识别） */
+function detectPackLoader({ versionId, raw, meta, base, gameDir }) {
+  const safeRaw = raw || {};
+  const chain = resolveLoaderDetail(safeRaw, versionId, gameDir);
+  const nodes = chain.nodes.length ? chain.nodes : [{ id: versionId, json: safeRaw }];
+  const items = nodes.map((n, i) => ({
+    id: n.id,
+    json: n.json || {},
+    meta: i === 0 ? (meta || {}) : (gameDir ? readInstallMeta(gameDir, n.id) : {}),
+  }));
   const kinds = ['neoforge', 'fabric', 'quilt', 'forge'];
-  let kind = '';
-  if (kinds.includes(src)) kind = src;
+  const src = String((meta && meta.source) || '').toLowerCase();
+  const typeOf = (it) => String((it.json && it.json.type) || '').toLowerCase();
+  let kind = kinds.includes(src) ? src : '';
   if (!kind) {
+    const resolved = String(chain.loader || '').toLowerCase();
+    if (kinds.includes(resolved)) kind = resolved;
+  }
+  if (!kind) {
+    // 兼容只传片段、不读版本目录的调用方：只信安装元数据/父版本，不用 modpack 展示名判断
+    const candidates = [meta && meta.originalId, meta && meta.loader, meta && meta.parentId, safeRaw.inheritsFrom].filter(Boolean).map(String);
     for (const c of candidates) {
       const hit = kinds.find((k) => new RegExp(k, 'i').test(c));
       if (hit) { kind = hit; break; }
     }
   }
-  if (!kind) {
-    if (/quilt/i.test(mainClass)) kind = 'quilt';
-    else if (/fabric/i.test(mainClass)) kind = 'fabric';
-    else if (/neoforge/i.test(mainClass)) kind = 'neoforge';
-    else if (/forge|modlauncher|bootstraplauncher/i.test(mainClass)) kind = 'forge';
+  if (!kind && typeOf(items[0]) !== 'modpack') {
+    kind = kinds.find((k) => new RegExp(k, 'i').test(String(versionId || ''))) || '';
   }
   if (!kind) return null;
+
   let ver = '';
-  if (src === kind && meta.loaderVersion) ver = String(meta.loaderVersion).trim();
-  const patterns = {
-    fabric: /(?:fabric)[- _]*v?(\d+(?:\.\d+)+(?:[-\w.]*)?)/i,
-    quilt: /(?:quilt)[- _]*v?(\d+(?:\.\d+)+(?:[-\w.]*)?)/i,
-    neoforge: /(?:neo[- _]?forge)[- _]*v?(\d+(?:\.\d+)+(?:[-\w.]*)?)/i,
-    forge: /(?:forge)[- _]*v?(\d+(?:\.\d+)+(?:[-\w.]*)?)/i,
-  };
+  // 1. 安装元数据里对应加载器的 loaderVersion（整合包自身的元数据没有时，继续看父加载器）
+  for (const it of items) {
+    const m = it.meta || {};
+    if (String(m.source || '').toLowerCase() === kind && m.loaderVersion) {
+      ver = String(m.loaderVersion).trim();
+      if (ver) break;
+    }
+  }
+  // 2. 继承链上加载器 JSON 的 libraries 坐标（改名后依然可靠）
   if (!ver) {
-    for (const c of [originalId, meta.parentId, versionId, raw && raw.inheritsFrom].filter(Boolean).map(String)) {
-      const m = c.match(patterns[kind]);
+    for (const it of items) {
+      ver = loaderVersionFromLibraries(kind, it.json && it.json.libraries);
+      if (ver) break;
+    }
+  }
+  // 3. 名称 / originalId 关键词回退；跳过 modpack 展示名，避免整合包名字里的数字被当成加载器版本
+  if (!ver) {
+    const patterns = {
+      fabric: /(?:fabric)[- _]*v?(\d+(?:\.\d+)+(?:[-\w.]*)?)/i,
+      quilt: /(?:quilt)[- _]*v?(\d+(?:\.\d+)+(?:[-\w.]*)?)/i,
+      neoforge: /(?:neo[- _]?forge)[- _]*v?(\d+(?:\.\d+)+(?:[-\w.]*)?)/i,
+      forge: /(?:forge)[- _]*v?(\d+(?:\.\d+)+(?:[-\w.]*)?)/i,
+    };
+    const labels = [];
+    for (const it of items) {
+      if (typeOf(it) === 'modpack') continue;
+      labels.push(it.id, it.json.id, it.json.inheritsFrom, it.meta && it.meta.originalId, it.meta && it.meta.parentId);
+    }
+    if (meta && meta.originalId) labels.push(meta.originalId);
+    if (typeOf(items[0]) !== 'modpack') labels.push(versionId);
+    if (safeRaw.inheritsFrom) labels.push(safeRaw.inheritsFrom);
+    for (const label of labels.filter(Boolean).map(String)) {
+      const m = label.match(patterns[kind]);
       if (m && m[1]) { ver = m[1]; break; }
     }
   }
@@ -118,7 +173,7 @@ function exportPack({ gameDir, versionId, name, isolation = true }) {
     files: [],
     dependencies: { minecraft: base },
   };
-  const loader = detectPackLoader({ versionId, raw, meta, base });
+  const loader = detectPackLoader({ versionId, raw, meta, base, gameDir });
   if (loader && loader.version) index.dependencies[loader.key] = loader.version;
   zip.addFile('modrinth.index.json', Buffer.from(JSON.stringify(index, null, 2), 'utf8'));
 

@@ -98,6 +98,38 @@ function readPack(file) {
     const none = detectPackLoader({ versionId: '1.20.1', raw: { mainClass: 'net.minecraft.client.main.Main' }, meta: { source: 'mojang' } });
     ok('原版版本不写入加载器依赖', none === null);
 
+    // 4b. 自定义名称父版本与整合包展示名：沿继承链识别加载器，并兼容父版本改名后元数据/依赖库
+    const g2 = path.join(root, 'game-export-chain');
+    makeVersion(g2, '1.20.1', { type: 'release', mainClass: 'net.minecraft.client.main.Main' });
+    makeVersion(g2, '我的主加载器', {
+      type: 'fabric', inheritsFrom: '1.20.1', mainClass: 'net.fabricmc.loader.impl.launch.knot.KnotClient',
+    }, { source: 'fabric', loaderVersion: '0.16.10', parentId: '1.20.1' });
+    makeVersion(g2, '我的 Quilt 主版本', {
+      type: 'quilt', inheritsFrom: '1.20.1', mainClass: 'org.quiltmc.loader.impl.launch.knot.KnotClient',
+    }, { source: 'quilt', loaderVersion: '0.24.0', parentId: '1.20.1' });
+    makeVersion(g2, '我的库坐标加载器', {
+      type: 'fabric', inheritsFrom: '1.20.1', mainClass: 'net.fabricmc.loader.impl.launch.knot.KnotClient',
+      libraries: [{ name: 'net.fabricmc:fabric-loader:0.16.11' }],
+    });
+    makeVersion(g2, 'pack-custom-parent', { type: 'modpack', inheritsFrom: '我的主加载器' }, { source: 'modrinth-pack', parentId: '我的主加载器' });
+    makeVersion(g2, 'pack-custom-quilt', { type: 'modpack', inheritsFrom: '我的 Quilt 主版本' }, { source: 'modrinth-pack', parentId: '我的 Quilt 主版本' });
+    makeVersion(g2, 'pack-library-version', { type: 'modpack', inheritsFrom: '我的库坐标加载器' }, { source: 'modrinth-pack', parentId: '我的库坐标加载器' });
+    makeVersion(g2, 'Fabric 风格名字的 Quilt 包', { type: 'modpack', inheritsFrom: '我的 Quilt 主版本' }, { source: 'modrinth-pack', parentId: '我的 Quilt 主版本' });
+    const rCustom = exportPack({ gameDir: g2, versionId: 'pack-custom-parent', name: 'Custom Parent Pack', isolation: true });
+    const pCustom = readPack(rCustom.path);
+    ok('自定义名称 Fabric 父版本的整合包导出写入父加载器依赖与版本',
+      pCustom.index.dependencies['fabric-loader'] === '0.16.10' && !pCustom.index.dependencies.forge && !pCustom.index.dependencies.quilt);
+    const rQuiltNamed = exportPack({ gameDir: g2, versionId: 'Fabric 风格名字的 Quilt 包', name: 'Misnamed Quilt Pack', isolation: true });
+    const pQuiltNamed = readPack(rQuiltNamed.path);
+    ok('整合包展示名含 Fabric 但父版本为 Quilt 时按继承链识别 quilt-loader',
+      pQuiltNamed.index.dependencies['quilt-loader'] === '0.24.0' && !pQuiltNamed.index.dependencies['fabric-loader']);
+    const rLibVer = exportPack({ gameDir: g2, versionId: 'pack-library-version', name: 'Library Version Pack', isolation: true });
+    const pLibVer = readPack(rLibVer.path);
+    ok('父加载器缺少 loaderVersion 元数据时从依赖库坐标补齐 fabric-loader 版本',
+      pLibVer.index.dependencies['fabric-loader'] === '0.16.11');
+    ok('仅凭 modpack 展示名不推断加载器或加载器版本',
+      detectPackLoader({ versionId: 'Forge 1.20.1 冒险整合包', raw: { type: 'modpack', inheritsFrom: '1.20.1' }, meta: { source: 'modrinth-pack' }, gameDir: g2 }) === null);
+
     // 5. 符号链接与失效链接不应导致导出失败或泄露外部文件
     const secret = path.join(root, 'secret.txt');
     fs.writeFileSync(secret, 'top-secret');
