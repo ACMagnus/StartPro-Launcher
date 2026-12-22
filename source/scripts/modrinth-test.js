@@ -68,6 +68,23 @@ const versionsByProject = {
     version_type: 'release', game_versions: ['1.20.1'], loaders: ['fabric'],
     files: [{ url: 'https://cdn.example/badver-lib-1.20.1.jar', filename: 'badver-lib-1.20.1.jar', primary: true, size: payload.length, hashes: { sha1 } }],
   }],
+  'needs-nested': [{
+    id: 'nn1', project_id: 'nn1p', name: 'Needs Nested Dep', version_number: '1.0',
+    version_type: 'release', game_versions: ['1.21.4'], loaders: ['fabric'],
+    dependencies: [{ dependency_type: 'required', project_id: 'nest-a', version_id: null }],
+    files: [{ url: 'https://cdn.example/needs-nested.jar', filename: 'needs-nested.jar', primary: true, size: payload.length, hashes: { sha1 } }],
+  }],
+  'nest-a': [{
+    id: 'na1', project_id: 'nest-a', name: 'Nested A', version_number: '1.0',
+    version_type: 'release', game_versions: ['1.21.4'], loaders: ['fabric'],
+    dependencies: [{ dependency_type: 'required', project_id: 'nest-missing', version_id: null }],
+    files: [{ url: 'https://cdn.example/nest-a.jar', filename: 'nest-a.jar', primary: true, size: payload.length, hashes: { sha1 } }],
+  }],
+  'nest-missing': [{
+    id: 'nm1', project_id: 'nest-missing', name: 'Nested Missing Compatible', version_number: '0.1',
+    version_type: 'release', game_versions: ['1.20.1'], loaders: ['fabric'],
+    files: [{ url: 'https://cdn.example/nest-missing-1.20.1.jar', filename: 'nest-missing-1.20.1.jar', primary: true, size: payload.length, hashes: { sha1 } }],
+  }],
 };
 const versionById = {};
 for (const list of Object.values(versionsByProject)) for (const v of list) versionById[v.id] = v;
@@ -139,15 +156,46 @@ function ok(name, cond) {
       });
     } catch (e) { err = String(e.message || e); }
     const badDepDest = path.join(gameDir, 'versions', '1.21.4-Fabric', 'mods', 'dep-lib-1.20.1.jar');
-    ok('必需前置没有兼容版本时明确失败且不退回旧版本', /前置 dep-lib 没有兼容 1\.21\.4 \/ fabric 的版本/.test(err) && !fs.existsSync(badDepDest) && !seen.includes('https://cdn.example/dep-lib-1.20.1.jar'));
+    const needsDepMain = path.join(gameDir, 'versions', '1.21.4-Fabric', 'mods', 'needs-dep.jar');
+    ok('必需前置没有兼容版本时明确失败、不退回旧版本且回滚已下载主文件', /前置 dep-lib 没有兼容 1\.21\.4 \/ fabric 的版本/.test(err) && !fs.existsSync(badDepDest) && !fs.existsSync(needsDepMain) && !seen.includes('https://cdn.example/dep-lib-1.20.1.jar'));
 
+    fs.mkdirSync(path.dirname(needsDepMain), { recursive: true });
+    fs.writeFileSync(needsDepMain, 'existing-main');
+    err = '';
+    try {
+      await modrinth.installProject({
+        idOrSlug: 'needs-dep', gameDir, versionId: '1.21.4-Fabric', gameVersion: '1.21.4',
+        loader: 'fabric', kind: 'mod', isolation: true,
+      });
+    } catch (e) { err = String(e.message || e); }
+    ok('失败回滚保留安装前已存在的同名文件', /前置 dep-lib 没有兼容/.test(err) && fs.existsSync(needsDepMain) && fs.readFileSync(needsDepMain, 'utf8') === 'existing-main');
+    fs.rmSync(needsDepMain, { force: true });
+
+    const modsDirNested = path.join(gameDir, 'versions', '1.21.4-Fabric', 'mods');
+    fs.mkdirSync(modsDirNested, { recursive: true });
+    const keepFile = path.join(modsDirNested, 'keep.jar');
+    fs.writeFileSync(keepFile, 'keep');
+    err = '';
+    try {
+      await modrinth.installProject({
+        idOrSlug: 'needs-nested', gameDir, versionId: '1.21.4-Fabric', gameVersion: '1.21.4',
+        loader: 'fabric', kind: 'mod', isolation: true,
+      });
+    } catch (e) { err = String(e.message || e); }
+    const nestedFiles = ['needs-nested.jar', 'nest-a.jar', 'nest-missing-1.20.1.jar'].map((f) => path.join(modsDirNested, f));
+    ok('嵌套前置失败时一并回滚主文件与各级已下载前置，不误删其他 Mod', /前置 nest-missing 没有兼容 1\.21\.4 \/ fabric 的版本/.test(err) && nestedFiles.every((f) => !fs.existsSync(f)) && !seen.includes('https://cdn.example/nest-missing-1.20.1.jar') && fs.existsSync(keepFile) && fs.readFileSync(keepFile, 'utf8') === 'keep' && fs.readdirSync(modsDirNested).every((n) => !n.startsWith('.spl-install-') && !n.startsWith('.spl-backup-')));
+
+    const okMods = path.join(gameDir, 'versions', '1.21.4-Fabric', 'mods');
+    fs.writeFileSync(path.join(okMods, 'needs-okdep.jar'), 'older-main-version');
     const okDep = await modrinth.installProject({
       idOrSlug: 'needs-okdep', gameDir, versionId: '1.21.4-Fabric', gameVersion: '1.21.4',
       loader: 'fabric', kind: 'mod', isolation: true,
     });
-    const okDepDest = path.join(gameDir, 'versions', '1.21.4-Fabric', 'mods', 'okdep-1.21.4.jar');
-    const wrongDepDest = path.join(gameDir, 'versions', '1.21.4-Fabric', 'mods', 'okdep-1.20.1.jar');
-    ok('必需前置优先选择当前版本+加载器的兼容文件', fs.existsSync(okDepDest) && !fs.existsSync(wrongDepDest) && okDep.dependencies.some((d) => d.version_id === 'ok-fit') && !seen.includes('https://cdn.example/okdep-1.20.1.jar'));
+    const okMainDest = path.join(okMods, 'needs-okdep.jar');
+    const okDepDest = path.join(okMods, 'okdep-1.21.4.jar');
+    const wrongDepDest = path.join(okMods, 'okdep-1.20.1.jar');
+    ok('必需前置优先选择当前版本+加载器的兼容文件，并整体提交替换旧主文件', fs.existsSync(okDepDest) && fs.existsSync(okMainDest) && fs.readFileSync(okMainDest).equals(payload) && !fs.existsSync(wrongDepDest) && okDep.dependencies.some((d) => d.version_id === 'ok-fit') && !seen.includes('https://cdn.example/okdep-1.20.1.jar'));
+    ok('安装成功与失败回滚后均不遗留暂存目录或备份文件', fs.readdirSync(okMods).every((n) => !n.startsWith('.spl-install-') && !n.startsWith('.spl-backup-')));
 
     err = '';
     try {

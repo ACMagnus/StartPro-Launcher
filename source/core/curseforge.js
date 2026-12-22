@@ -8,6 +8,7 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const crypto = require('crypto');
 const AdmZip = require('adm-zip');
 const { downloadFile, pool } = require('./net');
 const { installVersion } = require('./install');
@@ -21,7 +22,7 @@ const MIRROR_API = 'https://mod.mcimirror.top/curseforge/v1';
 const GAME_ID = 432;
 const CLASS_ID = { mod: 6, modpack: 4471, resourcepack: 12 };
 const LOADER_ID = { forge: 1, fabric: 4, quilt: 5, neoforge: 6 };
-const UA = 'StartPro/1.5.38';
+const UA = 'StartPro/1.5.39';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function normalizeKey(key) {
@@ -268,8 +269,8 @@ function safeJoin(root, rel) {
   return dest;
 }
 
-async function downloadCfFile(file, destDir, onProgress = null) {
-  const dest = safeJoin(destDir, path.basename(file.fileName || `curseforge-${file.id}.jar`));
+async function downloadCfFileTo(file, dest, onProgress = null) {
+  await fs.promises.mkdir(path.dirname(dest), { recursive: true });
   const primary = fileUrl(file);
   const candidates = [primary];
   const mirrored = mirrorFileUrl(primary);
@@ -300,6 +301,68 @@ async function downloadCfFile(file, destDir, onProgress = null) {
   throw lastErr || new Error(`下载失败: ${path.basename(dest)}`);
 }
 
+async function downloadCfFile(file, destDir, onProgress = null) {
+  const dest = safeJoin(destDir, path.basename(file.fileName || `curseforge-${file.id}.jar`));
+  await downloadCfFileTo(file, dest, onProgress);
+  return dest;
+}
+
+async function localFileMatches(dest, file) {
+  try {
+    const st = await fs.promises.stat(dest);
+    if (!st.isFile()) return false;
+    const size = Number(file.fileLength) || 0;
+    if (size && st.size !== size) return false;
+    const sha1 = sha1Of(file);
+    if (sha1) {
+      const digest = await new Promise((resolve, reject) => {
+        const hash = crypto.createHash('sha1');
+        const rs = fs.createReadStream(dest);
+        rs.on('error', reject);
+        rs.on('data', (chunk) => hash.update(chunk));
+        rs.on('end', () => resolve(hash.digest('hex')));
+      });
+      return digest === String(sha1).toLowerCase();
+    }
+    return !!size;
+  } catch {
+    return false;
+  }
+}
+
+/** 全部文件下载并校验完成后再统一落位；任一步失败时恢复原有同名文件，不留下残缺安装 */
+async function commitStaged(pairs) {
+  const committed = [];
+  try {
+    for (const pair of pairs) {
+      await fs.promises.mkdir(path.dirname(pair.dest), { recursive: true });
+      let backup = null;
+      if (fs.existsSync(pair.dest)) {
+        backup = path.join(path.dirname(pair.dest), `.spl-backup-${process.pid}-${Date.now()}-${committed.length}`);
+        await fs.promises.rename(pair.dest, backup);
+      }
+      try {
+        await fs.promises.rename(pair.tmp, pair.dest);
+      } catch (e) {
+        if (backup) await fs.promises.rename(backup, pair.dest).catch(() => {});
+        throw e;
+      }
+      committed.push({ dest: pair.dest, backup });
+    }
+    for (const c of committed) {
+      if (c.backup) await fs.promises.rm(c.backup, { force: true }).catch(() => {});
+    }
+  } catch (e) {
+    for (const c of committed.slice().reverse()) {
+      try { await fs.promises.rm(c.dest, { force: true }); } catch {}
+      if (c.backup) {
+        try { await fs.promises.rename(c.backup, c.dest); } catch {}
+      }
+    }
+    throw e;
+  }
+}
+
 async function installDependencies(file, destDir, key, ctx, depth = 0, visited = new Set(), gameVersion = '', loader = '') {
   if (depth >= 4) return [];
   const deps = (file.dependencies || []).filter((d) => d.relationType === 3);
@@ -316,7 +379,8 @@ async function installDependencies(file, destDir, key, ctx, depth = 0, visited =
       continue;
     }
     try {
-      await downloadCfFile(dep, destDir);
+      if (typeof ctx.download === 'function') await ctx.download(dep);
+      else await downloadCfFile(dep, destDir);
       out.push(dep.fileName || `curseforge-${dep.id}.jar`);
       out.push(...(await installDependencies(dep, destDir, key, ctx, depth + 1, visited, gameVersion, loader)));
     } catch (e) {
@@ -336,12 +400,30 @@ async function installProject(opts) {
   const destDir = path.join(base, folder);
   await fs.promises.mkdir(destDir, { recursive: true });
 
-  onProgress({ phase: 'download', title: '下载 CurseForge 文件', detail: file.fileName || title, current: 0, total: 1 });
-  await downloadCfFile(file, destDir, onProgress);
-  onProgress({ phase: 'download', title: '下载 CurseForge 文件', detail: file.fileName || title, current: 1, total: 1 });
+  const mainDest = safeJoin(destDir, path.basename(file.fileName || `curseforge-${file.id}.jar`));
+  const stageDir = await fs.promises.mkdtemp(path.join(destDir, '.spl-install-'));
+  const pending = [];
+  let seq = 0;
+  const stageDownload = async (f, progress = null) => {
+    const target = safeJoin(destDir, path.basename(f.fileName || `curseforge-${f.id}.jar`));
+    const tmp = path.join(stageDir, `file-${seq++}`);
+    await downloadCfFileTo(f, tmp, progress);
+    pending.push({ tmp, dest: target });
+  };
+  try {
+    onProgress({ phase: 'download', title: '下载 CurseForge 文件', detail: file.fileName || title, current: 0, total: 1 });
+    // 主文件已存在且大小/SHA-1 校验一致时复用，避免重复下载；前置关系仍会重新校验
+    if (!(await localFileMatches(mainDest, file))) await stageDownload(file, onProgress);
+    onProgress({ phase: 'download', title: '下载 CurseForge 文件', detail: file.fileName || title, current: 1, total: 1 });
 
-  const deps = kind === 'mod' ? await installDependencies(file, destDir, key, { onLog }, 0, new Set(), gameVersion, loader) : [];
-  return { file: file.fileName, dependencies: deps, id: projectId, fileId };
+    const deps = kind === 'mod'
+      ? await installDependencies(file, destDir, key, { onLog, download: (dep) => stageDownload(dep) }, 0, new Set(), gameVersion, loader)
+      : [];
+    await commitStaged(pending);
+    return { file: file.fileName, dependencies: deps, id: projectId, fileId };
+  } finally {
+    await fs.promises.rm(stageDir, { recursive: true, force: true }).catch(() => {});
+  }
 }
 
 function loaderSpec(manifest) {

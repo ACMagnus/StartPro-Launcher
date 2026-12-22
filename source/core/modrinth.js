@@ -6,6 +6,7 @@ const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
 const os = require('os');
+const crypto = require('crypto');
 const { fetchJson, downloadFile, pool } = require('./net');
 const { installVersion } = require('./install');
 const { installQuilt } = require('./quilt');
@@ -14,7 +15,7 @@ const { installFabric } = require('./fabric');
 const { installForge, installNeoForge } = require('./forge');
 
 const API = 'https://api.modrinth.com/v2';
-const UA = 'StartPro/1.5.38';
+const UA = 'StartPro/1.5.39';
 
 async function api(pathname) {
   const res = await fetch(`${API}${pathname}`, {
@@ -105,6 +106,62 @@ function preferredVersion(list) {
   return list.find((v) => v.version_type === 'release') || list[0];
 }
 
+async function localFileMatches(dest, file) {
+  try {
+    const st = await fsp.stat(dest);
+    if (!st.isFile()) return false;
+    const size = Number(file.size) || 0;
+    if (size && st.size !== size) return false;
+    const sha1 = file.hashes && file.hashes.sha1;
+    if (sha1) {
+      const digest = await new Promise((resolve, reject) => {
+        const hash = crypto.createHash('sha1');
+        const rs = fs.createReadStream(dest);
+        rs.on('error', reject);
+        rs.on('data', (chunk) => hash.update(chunk));
+        rs.on('end', () => resolve(hash.digest('hex')));
+      });
+      return digest === String(sha1).toLowerCase();
+    }
+    return !!size;
+  } catch {
+    return false;
+  }
+}
+
+/** 全部文件下载并校验完成后再统一落位；任一步失败时恢复原有同名文件，不留下残缺安装 */
+async function commitStaged(pairs) {
+  const committed = [];
+  try {
+    for (const pair of pairs) {
+      await fsp.mkdir(path.dirname(pair.dest), { recursive: true });
+      let backup = null;
+      if (fs.existsSync(pair.dest)) {
+        backup = path.join(path.dirname(pair.dest), `.spl-backup-${process.pid}-${Date.now()}-${committed.length}`);
+        await fsp.rename(pair.dest, backup);
+      }
+      try {
+        await fsp.rename(pair.tmp, pair.dest);
+      } catch (e) {
+        if (backup) await fsp.rename(backup, pair.dest).catch(() => {});
+        throw e;
+      }
+      committed.push({ dest: pair.dest, backup });
+    }
+    for (const c of committed) {
+      if (c.backup) await fsp.rm(c.backup, { force: true }).catch(() => {});
+    }
+  } catch (e) {
+    for (const c of committed.slice().reverse()) {
+      try { await fsp.rm(c.dest, { force: true }); } catch {}
+      if (c.backup) {
+        try { await fsp.rename(c.backup, c.dest); } catch {}
+      }
+    }
+    throw e;
+  }
+}
+
 /** 递归安装 Mod 的必需前置（Modrinth dependencies.required） */
 async function installRequiredDependencies(version, ctx) {
   if (!version || ctx.depth >= 4) return [];
@@ -140,7 +197,8 @@ async function installRequiredDependencies(version, ctx) {
           current: 0,
           total: 1,
         });
-        await downloadFile(file.url, dest, {
+        const download = typeof ctx.download === 'function' ? ctx.download : downloadFile;
+        await download(file.url, dest, {
           sha1: (file.hashes && file.hashes.sha1) || null,
           size: file.size,
           onProgress: (current, total) => ctx.onProgress({
@@ -196,33 +254,51 @@ async function installProject(opts) {
 
   onProgress({ phase: 'download', title: '下载文件', detail: file.filename, current: 0, total: 1 });
   const dest = safeJoin(dir, file.filename || 'download.bin');
-  await downloadFile(file.url, dest, {
-    sha1: (file.hashes && file.hashes.sha1) || null,
-    size: file.size,
-    onProgress: (current, total) => onProgress({
-      phase: 'download',
-      title: '下载文件',
-      detail: file.filename,
-      current: Number(current) || 0,
-      total: Number(total) || file.size || 0,
-      unit: 'bytes',
-    }),
-  });
-  onProgress({ phase: 'download', title: '下载完成', detail: file.filename, current: 1, total: 1 });
-  let dependencies = [];
-  if (kind === 'mod') {
-    visited.add(chosen.id);
-    if (chosen.project_id) visited.add(chosen.project_id);
-    dependencies = await installRequiredDependencies(chosen, {
-      dir,
-      gameVersion,
-      loader,
-      onProgress,
-      visited,
-      depth: 0,
-    });
+  await fsp.mkdir(dir, { recursive: true });
+  const stageDir = await fsp.mkdtemp(path.join(dir, '.spl-install-'));
+  const pending = [];
+  let seq = 0;
+  const stageFile = async (url, target, dlOpts) => {
+    const tmp = path.join(stageDir, `file-${seq++}`);
+    await downloadFile(url, tmp, dlOpts);
+    pending.push({ tmp, dest: target });
+  };
+  try {
+    // 主文件已存在且内容校验一致时直接复用，避免重复下载；前置关系仍会重新校验
+    if (!(await localFileMatches(dest, file))) {
+      await stageFile(file.url, dest, {
+        sha1: (file.hashes && file.hashes.sha1) || null,
+        size: file.size,
+        onProgress: (current, total) => onProgress({
+          phase: 'download',
+          title: '下载文件',
+          detail: file.filename,
+          current: Number(current) || 0,
+          total: Number(total) || file.size || 0,
+          unit: 'bytes',
+        }),
+      });
+    }
+    onProgress({ phase: 'download', title: '下载完成', detail: file.filename, current: 1, total: 1 });
+    let dependencies = [];
+    if (kind === 'mod') {
+      visited.add(chosen.id);
+      if (chosen.project_id) visited.add(chosen.project_id);
+      dependencies = await installRequiredDependencies(chosen, {
+        dir,
+        gameVersion,
+        loader,
+        onProgress,
+        visited,
+        depth: 0,
+        download: stageFile,
+      });
+    }
+    await commitStaged(pending);
+    return { file: dest, version: chosen.version_number, dependencies };
+  } finally {
+    await fsp.rm(stageDir, { recursive: true, force: true }).catch(() => {});
   }
-  return { file: dest, version: chosen.version_number, dependencies };
 }
 
 /** 读取 zip 内文件（优先 adm-zip，退回系统 unzip） */

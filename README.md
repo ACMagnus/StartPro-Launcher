@@ -2,7 +2,7 @@
 
 StartPro Launcher（简称 SPL）是以 Plain Craft Launcher 2（PCL2）界面为蓝本的开源 Minecraft 启动器：**布局与配色按 PCL2 实机截图逐页对齐**，底层是真实的 Mojang 下载与启动流程，而不是只有外壳的演示页。
 
-Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.38**。
+Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.39**。
 
 作者：**竹下一刀魂**。
 
@@ -182,6 +182,12 @@ npm run dist          # 当前系统出安装包；--win / --mac / --linux 可�
 
 `package.json` 里已写好 `build` 配置（Windows NSIS、macOS dmg、Linux AppImage）。
 
+## v1.5.39 修复
+
+- Modrinth 与 CurseForge 单个 Mod 安装统一改为事务式暂存：`core/modrinth.js` 与 `core/curseforge.js` 先把主文件和各级必需前置下载、校验到目标目录下的 `.spl-install-*` 临时目录，全部成功后再统一落位；主文件已存在且大小/SHA-1 校验一致时直接复用，不重复下载。
+- 失败不残留残缺安装：前置没有兼容版本、前置下载失败或嵌套前置失败时，清理暂存目录，不留下缺前置的主 Mod 或半截前置；安装前已存在的同名文件保持原内容，成功后整体替换并清理 `.spl-backup-*` 备份与暂存目录，不误删其他 Mod。
+- 回归：`scripts/modrinth-test.js` 6→9 项（前置失败回滚刚下载的主文件、保留安装前已有同名文件、嵌套前置失败一并回滚且不误删其他 Mod、成功替换旧主文件并清理暂存/备份、显式不兼容前置仍拒绝）；`scripts/curseforge-test.js` 16→20 项（前置下载失败回滚主文件、保留已有同名主文件、成功整体替换并清理暂存、校验一致的主文件复用不重复下载）；其余测试计数不变（界面冒烟 56 步、27 组离线回归、主进程集成 92 项）。
+
 ## v1.5.38 修复
 
 - CurseForge Mod 文件名误伤：`core/curseforge.js` 的 `kindMatchesFile` 此前对所有文件一律用 `/server/i` 过滤，导致 `servercore-fabric-1.5.8+1.21.4.jar` 这类文件名含 Server 的 Mod 在搜索/显式下载/自动选择时被判定为“不是当前下载类别支持的文件”。现在 `server` 过滤只作用于整合包等非 Mod 文件，真实 ServerCore 与离线回归用例都能正常选择并下载。
@@ -337,11 +343,11 @@ node scripts/lan-test.js           # 局域网发现：默认/自定义监听端
 node scripts/logger-test.js         # 启动器日志：info/debug 过滤、1 MB 轮转保留 3 份、令牌/API Key/密码/Bearer/JSON 敏感键脱敏、换行压平、不可写目录不抛出、按白名单文件名单独读取轮转文件（21 项）
 node scripts/log-viewer-test.js     # 启动器日志查看辅助：级别识别、问题/仅错误筛选、关键词搜索、统计、日志文件选择与范围、导出头部与二次脱敏（17 项）
 node scripts/window-state-test.js   # 主窗口位置/尺寸持久化：880×560 最小限制、多显示器恢复与夹紧、离屏回退、move/resize 防抖、最大化/全屏/最小化忽略、关闭立即冲刷与释放（19 项）
-NODE_PATH=/tmp/tools/node_modules node scripts/verify-release.js ../StartPro-Launcher-1.5.38  # 发行包完整性：asar 核心文件、生产依赖（adm-zip）与干净环境模块加载校验
+NODE_PATH=/tmp/tools/node_modules node scripts/verify-release.js ../StartPro-Launcher-1.5.39  # 发行包完整性：asar 核心文件、生产依赖（adm-zip）与干净环境模块加载校验
 node scripts/starmoon-test.js      # 游玩辅助·彗星端：版本表与别名解析、下载落盘隔离/共享目录、旧包与禁用包替换、下载失败保护（6 项）
 NODE_PATH=/tmp/tools/node_modules node scripts/content-test.js  # 内容管理：带版本号/点号的资源包与光影包文件夹启停删除、Mod 元数据与重复检测、重名与路径校验（23 项）
-node scripts/modrinth-test.js      # Modrinth 安装：资源包/数据包忽略 Mod 加载器筛选、Mod 与前置依赖均严格按版本/加载器校验（6 项）
-node scripts/curseforge-test.js    # CurseForge 安装：Search/Server 文件名、搜索索引与显式/自动文件/整合包的游戏版本与加载器严格校验、覆盖目录（16 项）
+node scripts/modrinth-test.js      # Modrinth 安装：资源包/数据包加载器筛选、前置兼容校验与事务式暂存失败回滚（9 项）
+node scripts/curseforge-test.js    # CurseForge 安装：Search/Server 文件名、版本与加载器严格校验、覆盖目录与事务式暂存失败回滚（20 项）
 node scripts/accounts-test.js      # 账号：Xbox Live/XSTS/Minecraft 请求体、XUID 采集、设备码轮询、refresh 续期与取消信号、外置登录（22 项）
 node scripts/authlib-test.js       # authlib-injector：SHA-256 校验、缓存复用、下载取消与立即重试不误删（4 项）
 node scripts/version-test.js       # 版本目录：版本名校验、继承依赖查询、重命名同步 inheritsFrom/安装元数据与失败回滚（39 项）

@@ -17,6 +17,13 @@ const modPayload = Buffer.from('offline-curseforge-fabric-mod');
 const modSha1 = crypto.createHash('sha1').update(modPayload).digest('hex');
 const serverPayload = Buffer.from('offline-curseforge-server-named-mod');
 const serverSha1 = crypto.createHash('sha1').update(serverPayload).digest('hex');
+const rollbackPayload = Buffer.from('offline-curseforge-rollback-main');
+const rollbackSha1 = crypto.createHash('sha1').update(rollbackPayload).digest('hex');
+const oldPayload = Buffer.from('existing-mod-before-failed-install');
+const goodMainPayload = Buffer.from('offline-curseforge-good-main');
+const goodMainSha1 = crypto.createHash('sha1').update(goodMainPayload).digest('hex');
+const goodDepPayload = Buffer.from('offline-curseforge-good-dep');
+const goodDepSha1 = crypto.createHash('sha1').update(goodDepPayload).digest('hex');
 
 const mods = {
   9001: {
@@ -49,6 +56,9 @@ const mods = {
     id: 9102, name: '多版本加服务端包的整合包', slug: 'mixed-pack',
     latestFilesIndexes: [{ gameVersion: '1.21.4', modLoader: 4, fileId: 802 }],
   },
+  9200: { id: 9200, name: '前置下载会失败的项目', slug: 'rollback-parent', latestFilesIndexes: [] },
+  9201: { id: 9201, name: '前置项目', slug: 'rollback-deps', latestFilesIndexes: [] },
+  9202: { id: 9202, name: '前置下载成功的项目', slug: 'good-parent', latestFilesIndexes: [] },
 };
 const files = {
   '9003:301': { id: 301, modId: 9003, fileName: 'old-forge.jar', fileDate: '2026-01-01T00:00:00Z', fileLength: 12, gameVersions: ['1.21.4', 'Forge'], hashes: [], downloadUrl: 'https://cdn.example/old-forge.jar' },
@@ -90,6 +100,24 @@ const files = {
     id: 804, modId: 9102, fileName: 'mixed-pack-1.1-server.zip', fileDate: '2026-06-01T00:00:00Z', fileLength: 12,
     gameVersions: ['1.21.4', 'Fabric'], hashes: [], downloadUrl: 'https://cdn.example/mixed-pack-1.1-server.zip',
   },
+  '9200:1001': {
+    id: 1001, modId: 9200, fileName: 'needs-dep.jar', fileDate: '2026-06-01T00:00:00Z', fileLength: rollbackPayload.length,
+    gameVersions: ['1.21.4', 'Fabric'], hashes: [{ algo: 1, value: rollbackSha1 }], downloadUrl: 'https://cdn.example/needs-dep.jar',
+    dependencies: [{ modId: 9201, fileId: 1002, relationType: 3 }],
+  },
+  '9201:1002': {
+    id: 1002, modId: 9201, fileName: 'broken-dep.jar', fileDate: '2026-06-01T00:00:00Z', fileLength: 15,
+    gameVersions: ['1.21.4', 'Fabric'], hashes: [{ algo: 1, value: 'f'.repeat(40) }], downloadUrl: 'https://cdn.example/broken-dep.jar',
+  },
+  '9202:1003': {
+    id: 1003, modId: 9202, fileName: 'good-main.jar', fileDate: '2026-06-01T00:00:00Z', fileLength: goodMainPayload.length,
+    gameVersions: ['1.21.4', 'Fabric'], hashes: [{ algo: 1, value: goodMainSha1 }], downloadUrl: 'https://cdn.example/good-main.jar',
+    dependencies: [{ modId: 9201, fileId: 1004, relationType: 3 }],
+  },
+  '9201:1004': {
+    id: 1004, modId: 9201, fileName: 'good-dep.jar', fileDate: '2026-06-01T00:00:00Z', fileLength: goodDepPayload.length,
+    gameVersions: ['1.21.4', 'Fabric'], hashes: [{ algo: 1, value: goodDepSha1 }], downloadUrl: 'https://cdn.example/good-dep.jar',
+  },
 };
 const downloads = [];
 function jsonResponse(obj) {
@@ -122,6 +150,16 @@ global.fetch = async (url) => {
     }
     if (u.pathname === '/servercore-1.2.0.jar') {
       return new Response(serverPayload, { status: 200, headers: { 'Content-Length': String(serverPayload.length) } });
+    }
+    if (u.pathname === '/needs-dep.jar') {
+      return new Response(rollbackPayload, { status: 200, headers: { 'Content-Length': String(rollbackPayload.length) } });
+    }
+    if (u.pathname === '/broken-dep.jar') return new Response('missing', { status: 404 });
+    if (u.pathname === '/good-main.jar') {
+      return new Response(goodMainPayload, { status: 200, headers: { 'Content-Length': String(goodMainPayload.length) } });
+    }
+    if (u.pathname === '/good-dep.jar') {
+      return new Response(goodDepPayload, { status: 200, headers: { 'Content-Length': String(goodDepPayload.length) } });
     }
     return new Response('x', { status: 200, headers: { 'Content-Length': '1' } });
   }
@@ -210,6 +248,34 @@ function ok(name, cond) {
     ok('整合包自动选文件只取当前版本+加载器，并跳过更新的服务端包', picked.id === 802 && picked.fileName === 'mixed-pack-1.0-fabric.zip');
 
     ok('整合包覆盖目录支持 manifest.overrides 自定义并拦截越界路径', curseforge.packOverridesPrefix({ overrides: 'overrides' }) === 'overrides/' && curseforge.packOverridesPrefix({ overrides: ' client-overrides\\cfg ' }) === 'client-overrides/cfg/' && curseforge.packOverridesPrefix({ overrides: '../outside' }) === 'overrides/' && curseforge.packOverridesPrefix({}) === 'overrides/');
+
+    const leftovers = (dir) => fs.readdirSync(dir).filter((n) => n.startsWith('.spl-'));
+    err = '';
+    const failMods = path.join(gameDir, 'versions', '1.21.4-Fail', 'mods');
+    try {
+      await curseforge.installProject({ projectId: '9200', fileId: 1001, kind: 'mod', gameDir, versionId: '1.21.4-Fail', isolation: true, gameVersion: '1.21.4', loader: 'fabric' });
+    } catch (e) { err = String(e.message || e); }
+    ok('前置下载失败时明确报错且不留下已下载主 Mod', /安装前置失败/.test(err) && downloads.includes('/needs-dep.jar') && !fs.existsSync(path.join(failMods, 'needs-dep.jar')) && !fs.existsSync(path.join(failMods, 'broken-dep.jar')) && leftovers(failMods).length === 0);
+
+    const oldMods = path.join(gameDir, 'versions', '1.21.4-Old', 'mods');
+    fs.mkdirSync(oldMods, { recursive: true });
+    fs.writeFileSync(path.join(oldMods, 'needs-dep.jar'), oldPayload);
+    err = '';
+    try {
+      await curseforge.installProject({ projectId: '9200', fileId: 1001, kind: 'mod', gameDir, versionId: '1.21.4-Old', isolation: true, gameVersion: '1.21.4', loader: 'fabric' });
+    } catch (e) { err = String(e.message || e); }
+    ok('前置失败时回滚本次下载并保留安装前已有的同名主文件', /安装前置失败/.test(err) && fs.readFileSync(path.join(oldMods, 'needs-dep.jar')).equals(oldPayload) && !fs.existsSync(path.join(oldMods, 'broken-dep.jar')) && leftovers(oldMods).length === 0);
+
+    const goodMods = path.join(gameDir, 'versions', '1.21.4-Good', 'mods');
+    fs.mkdirSync(goodMods, { recursive: true });
+    fs.writeFileSync(path.join(goodMods, 'good-main.jar'), oldPayload);
+    const goodRes = await curseforge.installProject({ projectId: '9202', fileId: 1003, kind: 'mod', gameDir, versionId: '1.21.4-Good', isolation: true, gameVersion: '1.21.4', loader: 'fabric' });
+    ok('主文件与前置均成功后整体替换旧主文件并清理暂存/备份', goodRes.file === 'good-main.jar' && fs.readFileSync(path.join(goodMods, 'good-main.jar')).equals(goodMainPayload) && fs.readFileSync(path.join(goodMods, 'good-dep.jar')).equals(goodDepPayload) && leftovers(goodMods).length === 0);
+
+    const mainDownloadsBefore = downloads.filter((p) => p === '/good-main.jar').length;
+    await curseforge.installProject({ projectId: '9202', fileId: 1003, kind: 'mod', gameDir, versionId: '1.21.4-Good', isolation: true, gameVersion: '1.21.4', loader: 'fabric' });
+    const mainDownloadsAfter = downloads.filter((p) => p === '/good-main.jar').length;
+    ok('已安装且校验一致的主 Mod 再次安装时复用本地文件，不重复下载', mainDownloadsAfter === mainDownloadsBefore && fs.readFileSync(path.join(goodMods, 'good-main.jar')).equals(goodMainPayload));
 
     console.log(`\nCurseForge 离线回归：${passed}/${passed} 通过`);
   } finally {
