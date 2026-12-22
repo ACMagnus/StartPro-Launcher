@@ -97,6 +97,36 @@ const logInfo = (scope, message, meta) => logEvent('info', scope, message, meta)
 const logWarn = (scope, message, meta) => logEvent('warn', scope, message, meta);
 const logDebug = (scope, message, meta) => logEvent('debug', scope, message, meta);
 
+const EXTERNAL_PROTOCOLS = new Set(['http:', 'https:', 'mailto:']);
+/** 校验交给系统打开的外部链接，阻止 file://、javascript: 等危险协议 */
+function normalizeExternalUrl(url) {
+  if (typeof url !== 'string' || !url.trim() || url.length > 4096 || /[\u0000-\u001f\u007f]/.test(url)) {
+    throw new Error('链接地址无效');
+  }
+  let parsed;
+  try {
+    parsed = new URL(url.trim());
+  } catch {
+    throw new Error('链接地址无效');
+  }
+  if (!EXTERNAL_PROTOCOLS.has(parsed.protocol)) {
+    throw new Error('只支持打开 http、https 或 mailto 链接');
+  }
+  return parsed.href;
+}
+/** 等待系统打开外部链接并返回统一结果，失败时给出可读原因而不是静默忽略 */
+async function openExternalChecked(url) {
+  const target = normalizeExternalUrl(url);
+  try {
+    await shell.openExternal(target);
+  } catch (e) {
+    const reason = String((e && e.message) || e || '').trim().slice(0, 200);
+    throw new Error(`系统无法打开该链接${reason ? `：${reason}` : ''}`);
+  }
+  logInfo('external', '外部链接已交给系统打开', { protocol: new URL(target).protocol });
+  return { ok: true, url: target };
+}
+
 // 两个启动器实例同时写 config.json 会互相覆盖，必须只允许一个
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
 if (!gotSingleInstanceLock) {
@@ -413,7 +443,7 @@ function createWindow() {
     win = null;
   });
   win.webContents.setWindowOpenHandler(({ url }) => {
-    shell.openExternal(url);
+    openExternalChecked(url).catch((e) => logWarn('external', '新窗口外部链接打开失败', { error: String((e && e.message) || e) }));
     return { action: 'deny' };
   });
 }
@@ -1299,7 +1329,7 @@ function registerIpc() {
     if (!acc || acc.type !== 'msa' || !acc.accessToken) return { ok: false };
     try {
       const res = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.58' },
+        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.59' },
         signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) return { ok: false };
@@ -1352,11 +1382,19 @@ function registerIpc() {
 
   handle('crash:openDir', async (e, dir) => {
     if (!dir || typeof dir !== 'string') throw new Error('崩溃目录不存在');
-    await openDirectoryChecked(dir, {
+    const gameDir = config.get('gameDir');
+    const versionId = config.get('version') || '';
+    const allowed = crash.crashDirs(gameDir, versionId, effectiveLaunch(versionId).isolation);
+    const target = path.resolve(dir);
+    const norm = (p) => (process.platform === 'win32' ? p.toLowerCase() : p);
+    if (!allowed.some((d) => norm(path.resolve(d)) === norm(target))) {
+      throw new Error('崩溃目录不在当前游戏目录内');
+    }
+    await openDirectoryChecked(target, {
       missing: '崩溃目录不存在或已被移动',
       notDirectory: '崩溃目录不是文件夹',
     });
-    return { ok: true };
+    return { ok: true, dir: target };
   });
 
   // 内容管理：Mod / 资源包 / 光影包
@@ -2610,7 +2648,7 @@ function registerIpc() {
   });
 
   // —— 其他 ——
-  handle('open:external', (e, url) => shell.openExternal(url));
+  handle('open:external', (e, url) => openExternalChecked(url));
   handle('app:info', () => ({
     version: app.getVersion(),
     platform: process.platform,

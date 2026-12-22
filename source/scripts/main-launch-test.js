@@ -58,6 +58,8 @@ const scenario = {
   appListeners: {},
   openedPaths: [],
   openPathError: '',
+  openedExternal: [],
+  openExternalError: '',
 };
 
 class FakeWebContents {
@@ -168,7 +170,13 @@ const electronStub = {
     },
     on() {},
   },
-  shell: { openExternal() {}, openPath: async (p) => { scenario.openedPaths.push(p); return scenario.openPathError || ''; } },
+  shell: {
+    openExternal: async (url) => {
+      scenario.openedExternal.push(url);
+      if (scenario.openExternalError) throw new Error(scenario.openExternalError);
+    },
+    openPath: async (p) => { scenario.openedPaths.push(p); return scenario.openPathError || ''; },
+  },
   dialog: {
     showSaveDialog: async () => (scenario.saveDialogPath ? { canceled: false, filePath: scenario.saveDialogPath } : { canceled: true }),
     showOpenDialog: async () => (scenario.openDialogPath ? { canceled: false, filePaths: [scenario.openDialogPath] } : { canceled: true, filePaths: [] }),
@@ -893,7 +901,7 @@ async function main() {
     checks: [
       {
         group: 'runtime', id: 'runtime', title: '运行环境', status: 'pass',
-        detail: `StartPro 1.5.58 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
+        detail: `StartPro 1.5.59 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
       },
       {
         group: 'java', id: 'match', title: 'Java 版本匹配', status: 'warn', detail: '当前版本需要 Java 21',
@@ -908,7 +916,7 @@ async function main() {
     'diagnostics:copyReport 重算评分并把脱敏诊断与全部启动器日志写入剪贴板',
     diagCopy && diagCopy.ok === true && diagCopy.score === 92 && diagCopy.lines >= 3 && diagCopy.selectedFile === 'all'
       && diagCopy.scopeLabel === '全部日志（含轮转历史）' && diagCopy.bytes === Buffer.byteLength(diagClip, 'utf8')
-      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.58')
+      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.59')
       && diagClip.includes('综合评分: 92 / 100（通过 1 · 警告 1 · 失败 0 · 提示 0）')
       && diagClip.includes('检查结论: 发现 1 个建议优化项')
       && diagClip.includes('日志范围: 全部日志（含轮转历史）') && diagClip.includes('附带日志行数: ')
@@ -1577,19 +1585,73 @@ async function main() {
     !!(gameNotDir.error && /游戏目录不是文件夹/.test(gameNotDir.error.message || ''))
       && scenario.openedPaths.length === 0 && restoredGameSettings.gameDir === gameDirBeforeBadOpen);
 
-  const crashMissingDir = path.join(tmp, '不存在-崩溃目录');
-  const crashPathFile = path.join(tmp, '崩溃路径是文件');
-  fs.writeFileSync(crashPathFile, 'not a directory');
+  // 外部链接：只允许 http/https/mailto，校验并等待系统打开；失败返回明确原因
+  scenario.openedExternal.length = 0;
+  scenario.openExternalError = '';
+  const openedHttps = await call('open:external', '  https://example.com/path?q=1  ');
+  const openedMailto = await call('open:external', 'mailto:test@example.com');
+  ok('打开 http/https/mailto 外部链接会校验并等待系统打开成功',
+    openedHttps && openedHttps.ok === true && openedHttps.url === 'https://example.com/path?q=1'
+      && openedMailto && openedMailto.ok === true && openedMailto.url === 'mailto:test@example.com'
+      && scenario.openedExternal.length === 2 && scenario.openedExternal[0] === 'https://example.com/path?q=1');
+  scenario.openedExternal.length = 0;
+  const badFileUrl = await settle(call('open:external', 'file:///etc/passwd'));
+  const badJsUrl = await settle(call('open:external', 'javascript:alert(1)'));
+  const badTextUrl = await settle(call('open:external', 'not a url'));
+  const emptyUrl = await settle(call('open:external', '   '));
+  ok('危险协议、非法或空链接会被拒绝且不会交给系统打开',
+    !!(badFileUrl.error && /只支持打开 http、https 或 mailto 链接/.test(badFileUrl.error.message || ''))
+      && !!(badJsUrl.error && /只支持打开 http、https 或 mailto 链接/.test(badJsUrl.error.message || ''))
+      && !!(badTextUrl.error && /链接地址无效/.test(badTextUrl.error.message || ''))
+      && !!(emptyUrl.error && /链接地址无效/.test(emptyUrl.error.message || ''))
+      && scenario.openedExternal.length === 0);
+  scenario.openExternalError = '模拟系统没有可用浏览器';
+  const failedExternal = await settle(call('open:external', 'https://example.com'));
+  ok('系统无法打开外部链接时返回可读错误而不是静默成功',
+    !!(failedExternal.error && /系统无法打开该链接：模拟系统没有可用浏览器/.test(failedExternal.error.message || '')));
+  scenario.openExternalError = '';
+
+  // 崩溃目录：只允许当前游戏目录下的 crash-reports/logs，且继续校验存在与类型
+  const prevCrashSettings = await call('settings:get');
+  await call('settings:set', { version: '1.0', versionIsolation: false });
+  const globalCrashReports = path.join(gameDir, 'crash-reports');
+  const globalLogsDir = path.join(gameDir, 'logs');
+  fs.rmSync(globalCrashReports, { recursive: true, force: true });
+  fs.rmSync(globalLogsDir, { recursive: true, force: true });
+  const crashMissingDir = globalCrashReports;
+  const crashPathFile = globalLogsDir;
   const crashDir = path.join(tmp, '崩溃目录');
-  fs.mkdirSync(crashDir);
+  fs.mkdirSync(crashDir, { recursive: true });
   const missingCrash = await settle(call('crash:openDir', crashMissingDir));
+  fs.mkdirSync(path.dirname(crashPathFile), { recursive: true });
+  fs.writeFileSync(crashPathFile, 'not a directory');
   const fileCrash = await settle(call('crash:openDir', crashPathFile));
+  fs.rmSync(crashPathFile, { force: true });
   scenario.openedPaths.length = 0;
-  const openedCrash = await call('crash:openDir', crashDir);
-  ok('崩溃目录不存在或不是文件夹时明确报错，合法目录等待系统打开成功',
+  const outsideCrash = await settle(call('crash:openDir', crashDir));
+  ok('崩溃目录缺失、不是文件夹或超出当前游戏目录时明确拒绝，不调用系统打开',
     !!(missingCrash.error && /崩溃目录不存在或已被移动/.test(missingCrash.error.message || ''))
       && !!(fileCrash.error && /崩溃目录不是文件夹/.test(fileCrash.error.message || ''))
-      && openedCrash && openedCrash.ok === true && scenario.openedPaths.includes(crashDir));
+      && !!(outsideCrash.error && /崩溃目录不在当前游戏目录内/.test(outsideCrash.error.message || ''))
+      && scenario.openedPaths.length === 0);
+  fs.mkdirSync(globalCrashReports, { recursive: true });
+  const openedGlobalCrash = await call('crash:openDir', globalCrashReports);
+  ok('当前游戏目录下的崩溃目录会等待系统打开并返回实际路径',
+    openedGlobalCrash && openedGlobalCrash.ok === true && openedGlobalCrash.dir === globalCrashReports
+      && scenario.openedPaths.includes(globalCrashReports));
+  const isolatedVersion = '崩溃隔离测试';
+  const isolatedCrashReports = path.join(gameDir, 'versions', isolatedVersion, 'crash-reports');
+  fs.mkdirSync(isolatedCrashReports, { recursive: true });
+  await call('settings:set', { version: isolatedVersion, versionIsolation: true });
+  const openedIsolatedCrash = await call('crash:openDir', isolatedCrashReports);
+  ok('版本隔离开启时允许打开当前版本的崩溃目录并返回实际路径',
+    openedIsolatedCrash && openedIsolatedCrash.ok === true && openedIsolatedCrash.dir === isolatedCrashReports
+      && scenario.openedPaths.includes(isolatedCrashReports));
+  await call('settings:set', {
+    version: prevCrashSettings.version || '',
+    versionIsolation: !!prevCrashSettings.versionIsolation,
+    gameDir: prevCrashSettings.gameDir || gameDir,
+  });
 
   console.log(`\n主进程启动 IPC 集成回归：${pass}/${pass} 通过`);
 }

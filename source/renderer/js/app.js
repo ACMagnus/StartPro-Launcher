@@ -189,6 +189,17 @@
       return null;
     }
   };
+  // 打开外部链接：统一处理主进程校验失败、系统无可用浏览器等错误，提示具体失败原因
+  PCL.openExternal = async (url, title = '打开链接') => {
+    try {
+      const r = await API.openExternal(url);
+      if (r && r.ok === false) throw new Error(r.error || '未能打开链接');
+      return r;
+    } catch (e) {
+      PCL.reportActionError(title, e);
+      return null;
+    }
+  };
 
   // 事件回调里没有显式 catch 的异步失败统一提示，避免 Promise 拒绝变成无反馈的未处理异常；
   // 调用方自己 try/catch 时会展示更具体的提示，不会进入这里。

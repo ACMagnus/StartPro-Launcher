@@ -7,7 +7,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const assert = require('assert');
-const { analyze, collectCandidates, readHead, readTail } = require('../core/crash');
+const { analyze, collectCandidates, crashDirs, readHead, readTail } = require('../core/crash');
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'spl-crash-test-'));
 let pass = 0;
@@ -66,6 +66,18 @@ try {
   writeAt(path.join(emptyGame, 'logs', 'latest.log'), 'short\n', 2300);
   const none = analyze({ gameDir: emptyGame, versionId: '', isolation: true });
   ok('过短日志被忽略并返回可读提示', none.ok === false && /没有找到/.test(none.error) && collectCandidates(emptyGame, '', true).length === 0);
+
+  // 6. 崩溃目录白名单：版本隔离目录优先，关闭隔离/无版本时只保留全局并去重
+  const isoDirs = crashDirs(gameDir, '1.17.1', true);
+  ok('crashDirs 按版本目录优先列出崩溃与日志目录',
+    isoDirs.length === 4
+      && isoDirs[0] === path.join(vdir, 'crash-reports') && isoDirs[1] === path.join(vdir, 'logs')
+      && isoDirs[2] === path.join(gameDir, 'crash-reports') && isoDirs[3] === path.join(gameDir, 'logs'));
+  ok('crashDirs 关闭隔离或无版本时不重复列出全局目录',
+    crashDirs(gameDir, '1.17.1', false).length === 2
+      && crashDirs(gameDir, '', true).length === 2
+      && crashDirs(gameDir, '1.17.1', false)[0] === path.join(gameDir, 'crash-reports')
+      && crashDirs('', '1.17.1', true).length === 0);
 
   console.log(`\n崩溃分析测试：${pass}/${pass} 通过`);
 } finally {

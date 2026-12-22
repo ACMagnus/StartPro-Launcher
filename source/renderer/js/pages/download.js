@@ -203,7 +203,7 @@
   }
 
   function mountHelper(root, state) {
-    PCL.$('#btnStarMoonSite', root)?.addEventListener('click', () => API.openExternal(STAR_MOON_SITE));
+    PCL.$('#btnStarMoonSite', root)?.addEventListener('click', () => PCL.openExternal(STAR_MOON_SITE, '打开 Star Moon 官网'));
     PCL.$$('[data-sm-download]', root).forEach((btn) =>
       btn.addEventListener('click', async () => {
         if (btn.disabled) return;

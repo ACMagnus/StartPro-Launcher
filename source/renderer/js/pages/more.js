@@ -238,7 +238,7 @@
       PCL.$$('[data-open-url]', root).forEach((el) =>
         el.addEventListener('click', (e) => {
           e.preventDefault();
-          API.openExternal(el.dataset.openUrl);
+          PCL.openExternal(el.dataset.openUrl, '打开链接');
         })
       );
 
@@ -1404,7 +1404,7 @@
 
   async function handleFeedbackAction(act, btn) {
     if (act === 'issues') {
-      API.openExternal('https://github.com/ACMagnus/StartPro-Launcher/issues');
+      PCL.openExternal('https://github.com/ACMagnus/StartPro-Launcher/issues', '打开反馈页');
       return;
     }
     if (act === 'diagnose') {
@@ -1517,7 +1517,7 @@
       footer: `<button class="btn primary" data-close>关闭</button>`,
       onMount: (wrap) => {
         PCL.$$('[data-url]', wrap).forEach((r) =>
-          r.addEventListener('click', () => API.openExternal(r.dataset.url))
+          r.addEventListener('click', () => PCL.openExternal(r.dataset.url, '打开链接'))
         );
       },
     });

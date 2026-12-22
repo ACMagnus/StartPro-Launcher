@@ -43,28 +43,44 @@ function readTail(file, limit = 2 * 1024 * 1024) {
   return text;
 }
 
-function collectCandidates(gameDir, versionId, isolation) {
+/** 当前版本可能使用的崩溃报告/日志目录：版本隔离目录（如启用）优先，其次游戏根目录 */
+function crashDirs(gameDir, versionId, isolation = true) {
+  if (!gameDir) return [];
   const bases = [];
-  if (versionId) bases.push(versionGameDir(gameDir, versionId, isolation));
+  if (versionId) {
+    try {
+      bases.push(versionGameDir(gameDir, versionId, isolation));
+    } catch {}
+  }
   bases.push(gameDir);
   const seen = new Set();
   const out = [];
   for (const base of bases) {
-    if (!base || seen.has(base)) continue;
-    seen.add(base);
+    if (!base) continue;
     for (const sub of ['crash-reports', 'logs']) {
-      const dir = path.join(base, sub);
-      if (!fs.existsSync(dir)) continue;
-      for (const name of fs.readdirSync(dir)) {
-        if (!/\.(txt|log)$/i.test(name)) continue;
-        if (sub === 'logs' && !/^latest\.log$/i.test(name) && !/crash/i.test(name)) continue;
-        const file = path.join(dir, name);
-        try {
-          const st = fs.statSync(file);
-          if (!st.isFile() || st.size < 200) continue;
-          out.push({ file, name, dir, mtime: st.mtimeMs, size: st.size, kind: sub === 'logs' ? 'log' : 'crash' });
-        } catch {}
-      }
+      const dir = path.resolve(base, sub);
+      if (seen.has(dir)) continue;
+      seen.add(dir);
+      out.push(dir);
+    }
+  }
+  return out;
+}
+
+function collectCandidates(gameDir, versionId, isolation) {
+  const out = [];
+  for (const dir of crashDirs(gameDir, versionId, isolation)) {
+    if (!fs.existsSync(dir)) continue;
+    const sub = path.basename(dir);
+    for (const name of fs.readdirSync(dir)) {
+      if (!/\.(txt|log)$/i.test(name)) continue;
+      if (sub === 'logs' && !/^latest\.log$/i.test(name) && !/crash/i.test(name)) continue;
+      const file = path.join(dir, name);
+      try {
+        const st = fs.statSync(file);
+        if (!st.isFile() || st.size < 200) continue;
+        out.push({ file, name, dir, mtime: st.mtimeMs, size: st.size, kind: sub === 'logs' ? 'log' : 'crash' });
+      } catch {}
     }
   }
   return out.sort((a, b) => b.mtime - a.mtime);
@@ -126,4 +142,4 @@ function analyze({ gameDir, versionId, isolation = true } = {}) {
   };
 }
 
-module.exports = { analyze, collectCandidates, readHead, readTail };
+module.exports = { analyze, collectCandidates, crashDirs, readHead, readTail };

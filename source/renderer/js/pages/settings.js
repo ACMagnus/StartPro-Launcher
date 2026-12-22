@@ -1157,7 +1157,7 @@
       if (await saveSettingsSafely({ curseForgeApiKey: e.target.value.trim() })) PCL.toast('CurseForge 官方 Key 已保存', 'success', 1600);
     });
     PCL.$('#btnCfKey', root)?.addEventListener('click', () =>
-      API.openExternal('https://console.curseforge.com/?#api-keys')
+      PCL.openExternal('https://console.curseforge.com/?#api-keys', '打开 CurseForge 控制台')
     );
     PCL.$('#setMsClientId', root)?.addEventListener('change', async (e) => {
       if (await saveSettingsSafely({ msClientId: e.target.value.trim() })) PCL.toast('微软登录 Client ID 已保存', 'success', 1600);

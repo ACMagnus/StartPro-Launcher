@@ -311,7 +311,7 @@
       footer: '<button class="btn" data-close>取消</button>',
       onClose: () => stopPolling(true),
       onMount: (wrap, close) => {
-        PCL.$('#msOpen', wrap)?.addEventListener('click', () => API.openExternal(flow.verification_uri));
+        PCL.$('#msOpen', wrap)?.addEventListener('click', () => PCL.openExternal(flow.verification_uri, '打开微软登录页'));
         const status = PCL.$('#msStatus', wrap);
         const tick = async () => {
           if (stopped || !document.body.contains(wrap)) {

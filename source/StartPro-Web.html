@@ -3323,7 +3323,7 @@ body:has(.launch-power) .web-note{display:none}
       <div class="brand">
         <span class="brand-mark">SPL</span>
         <span class="brand-logo">StartPro</span>
-        <span class="brand-ver" id="brandVer">1.5.58</span><span class="web-tag">WEB</span>
+        <span class="brand-ver" id="brandVer">1.5.59</span><span class="web-tag">WEB</span>
       </div>
       <div class="vdtb" id="vdBar" hidden>
         <button class="vd-back" id="vdBack" title="返回">
@@ -3659,7 +3659,7 @@ window.Icons = (() => {
   ]);
 
   const MOCK_LAUNCHER_LOGS = [
-    '2026-12-21T07:30:00.000Z [INFO] [app] 启动器已启动 | {"version":"1.5.58","platform":"linux","logLevel":"info"}',
+    '2026-12-21T07:30:00.000Z [INFO] [app] 启动器已启动 | {"version":"1.5.59","platform":"linux","logLevel":"info"}',
     '2026-12-21T07:30:00.120Z [INFO] [window] 创建主窗口 | {"width":1024,"height":640}',
     '2026-12-21T07:30:01.200Z [INFO] [settings] 保存设置 | {"keys":["logLevel"],"logLevel":"debug"}',
     '2026-12-21T07:30:01.250Z [INFO] [settings] 日志级别已切换 | {"level":"debug","file":"浏览器预览不写入本地日志"}',
@@ -3669,7 +3669,7 @@ window.Icons = (() => {
     '2026-12-21T07:30:15.000Z [INFO] [settings] 保存设置 | {"keys":["aiApiKey"],"aiApiKey":"***"}',
   ];
   const MOCK_LAUNCHER_HISTORY = [
-    '2026-12-21T07:20:00.000Z [INFO] [app] 历史轮转日志：启动器上次运行记录 | {"version":"1.5.58","note":"rotated"}',
+    '2026-12-21T07:20:00.000Z [INFO] [app] 历史轮转日志：启动器上次运行记录 | {"version":"1.5.59","note":"rotated"}',
     '2026-12-21T07:20:02.000Z [INFO] [update] 更新检查完成 | {"hasUpdate":false}',
   ];
   const mockLogSummary = (lines) => {
@@ -3731,7 +3731,7 @@ window.Icons = (() => {
     const conclusion = counts.fail ? `发现 ${counts.fail} 个必须处理的问题` : counts.warn ? `发现 ${counts.warn} 个建议优化项` : '全部通过，可以放心启动';
     const text = [
       'StartPro Launcher 诊断与日志报告',
-      '启动器版本: 1.5.58',
+      '启动器版本: 1.5.59',
       '运行平台: 浏览器预览 · 网页版',
       `生成时间: ${new Date().toLocaleString('zh-CN', { hour12: false })}`,
       `诊断时间: ${new Date(result.generatedAt || Date.now()).toLocaleString('zh-CN', { hour12: false })}`,
@@ -4395,7 +4395,19 @@ window.Icons = (() => {
       electron: '-', node: '-', chrome: navigator.userAgent.match(/Chrome\/(\S+)/) ? navigator.userAgent.match(/Chrome\/(\S+)/)[1] : '-',
       home: '/home/user', userData: '/home/user/.pcl2', totalMem: 8192
     }),
-    openExternal: async (url) => window.open(url, '_blank'),
+    openExternal: async (url) => {
+      let u;
+      try {
+        u = new URL(String(url || '').trim());
+      } catch {
+        return { ok: false, error: '链接地址无效' };
+      }
+      if (!['http:', 'https:', 'mailto:'].includes(u.protocol)) {
+        return { ok: false, error: '只支持打开 http、https 或 mailto 链接' };
+      }
+      window.open(u.href, '_blank', 'noopener');
+      return { ok: true };
+    },
     on: (channel, cb) => {
       (listeners[channel] = listeners[channel] || []).push(cb);
       return () => {
@@ -4603,6 +4615,17 @@ window.Icons = (() => {
     try {
       const r = await opener();
       if (r && r.ok === false) throw new Error(r.error || '打开失败');
+      return r;
+    } catch (e) {
+      PCL.reportActionError(title, e);
+      return null;
+    }
+  };
+  // 打开外部链接：统一处理主进程校验失败、系统无可用浏览器等错误，提示具体失败原因
+  PCL.openExternal = async (url, title = '打开链接') => {
+    try {
+      const r = await API.openExternal(url);
+      if (r && r.ok === false) throw new Error(r.error || '未能打开链接');
       return r;
     } catch (e) {
       PCL.reportActionError(title, e);
@@ -5908,7 +5931,7 @@ window.Icons = (() => {
       footer: '<button class="btn" data-close>取消</button>',
       onClose: () => stopPolling(true),
       onMount: (wrap, close) => {
-        PCL.$('#msOpen', wrap)?.addEventListener('click', () => API.openExternal(flow.verification_uri));
+        PCL.$('#msOpen', wrap)?.addEventListener('click', () => PCL.openExternal(flow.verification_uri, '打开微软登录页'));
         const status = PCL.$('#msStatus', wrap);
         const tick = async () => {
           if (stopped || !document.body.contains(wrap)) {
@@ -7954,7 +7977,7 @@ window.Icons = (() => {
   }
 
   function mountHelper(root, state) {
-    PCL.$('#btnStarMoonSite', root)?.addEventListener('click', () => API.openExternal(STAR_MOON_SITE));
+    PCL.$('#btnStarMoonSite', root)?.addEventListener('click', () => PCL.openExternal(STAR_MOON_SITE, '打开 Star Moon 官网'));
     PCL.$$('[data-sm-download]', root).forEach((btn) =>
       btn.addEventListener('click', async () => {
         if (btn.disabled) return;
@@ -10699,7 +10722,7 @@ window.Icons = (() => {
       if (await saveSettingsSafely({ curseForgeApiKey: e.target.value.trim() })) PCL.toast('CurseForge 官方 Key 已保存', 'success', 1600);
     });
     PCL.$('#btnCfKey', root)?.addEventListener('click', () =>
-      API.openExternal('https://console.curseforge.com/?#api-keys')
+      PCL.openExternal('https://console.curseforge.com/?#api-keys', '打开 CurseForge 控制台')
     );
     PCL.$('#setMsClientId', root)?.addEventListener('change', async (e) => {
       if (await saveSettingsSafely({ msClientId: e.target.value.trim() })) PCL.toast('微软登录 Client ID 已保存', 'success', 1600);
@@ -10984,7 +11007,7 @@ window.Icons = (() => {
       PCL.$$('[data-open-url]', root).forEach((el) =>
         el.addEventListener('click', (e) => {
           e.preventDefault();
-          API.openExternal(el.dataset.openUrl);
+          PCL.openExternal(el.dataset.openUrl, '打开链接');
         })
       );
 
@@ -12150,7 +12173,7 @@ window.Icons = (() => {
 
   async function handleFeedbackAction(act, btn) {
     if (act === 'issues') {
-      API.openExternal('https://github.com/ACMagnus/StartPro-Launcher/issues');
+      PCL.openExternal('https://github.com/ACMagnus/StartPro-Launcher/issues', '打开反馈页');
       return;
     }
     if (act === 'diagnose') {
@@ -12263,7 +12286,7 @@ window.Icons = (() => {
       footer: `<button class="btn primary" data-close>关闭</button>`,
       onMount: (wrap) => {
         PCL.$$('[data-url]', wrap).forEach((r) =>
-          r.addEventListener('click', () => API.openExternal(r.dataset.url))
+          r.addEventListener('click', () => PCL.openExternal(r.dataset.url, '打开链接'))
         );
       },
     });
