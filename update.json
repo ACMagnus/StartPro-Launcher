@@ -1,8 +1,8 @@
 {
-  "version": "1.5.40",
-  "notes": "局域网与模组安装更可靠：联机监听端口绑定失败与组播告警不再被静默吞掉，界面明确显示“监听失败”及中文原因并在运行中断时复位状态；CurseForge 必需前置元数据查询失败会明确报错并回滚主文件，不再把缺前置的 Mod 当成功安装；CurseForge 与 Modrinth 主文件和前置改为按大小与 SHA-1 校验复用，损坏文件重新下载修复。27 组离线回归、57 步界面冒烟、源码与 asar 真实自检及发行完整性校验 14/14 通过。",
-  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.40/StartPro-Launcher-1.5.40.zip",
-  "sha256": "803a015c6b8294d71fe651f49fc8a1f502c4f27853bd8237e6d9714e4e8f8cb6",
-  "size": 105468723,
+  "version": "1.5.41",
+  "notes": "Modrinth 整合包兼容性与覆盖更准确：热门、搜索与安装都会按当前游戏版本和加载器筛选，没有兼容文件时明确报错，不再默认下载最新但不兼容的整合包；client-overrides 始终优先于同名 overrides；index 与覆盖文件都不能改写版本 JSON/JAR 与安装元数据。27 组离线回归、58 步界面冒烟、源码与 asar 真实自检及发行完整性校验 14/14 通过。",
+  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.41/StartPro-Launcher-1.5.41.zip",
+  "sha256": "559ef67883aae910e1113e2093908063dce8727b502ea20a1d57164fc908f074",
+  "size": 105469870,
   "publishedAt": "2026-12-22"
 }
