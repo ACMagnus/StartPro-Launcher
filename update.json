@@ -1,8 +1,8 @@
 {
-  "version": "1.5.58",
-  "notes": "百宝箱存档、截图与崩溃目录打开失败提示修复：主进程统一校验目标存在且为文件夹并等待 shell.openPath 结果，versions:open 区分目录不存在与路径不是文件夹，saves:backupOpenDir / screenshots:openDir 不再忽略打开失败，crash:openDir 校验目录状态；存档打开、备份目录与位置、截图目录与文件位置（含预览弹窗）、崩溃目录入口统一走 PCL.openDir 并提示具体操作。main-launch-test 123 项、ui-smoke 102 步；28 组离线回归三环境、六环境界面冒烟、1.21.4 真实网络自检与发行完整性校验 14/14 全部通过。",
-  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.58/StartPro-Launcher-1.5.58.zip",
-  "sha256": "6863f06730dfaf48c6732f81712322a02a0b23fa96ddedbd8f1dd12556fe9dc1",
-  "size": 105500830,
+  "version": "1.5.59",
+  "notes": "外部链接协议校验与崩溃目录范围收紧：主进程只允许打开 http/https/mailto 外链并等待 shell.openExternal 结果，失败提示「系统无法打开该链接：…」；渲染层统一走 PCL.openExternal 并提示具体操作，浏览器预览同步校验。core/crash.js 新增 crashDirs，crash:openDir 仅允许当前游戏目录或当前隔离版本的崩溃报告/日志目录，越界返回「崩溃目录不在当前游戏目录内」。crash-test 9 项、main-launch-test 128 项、ui-smoke 103 步；28 组离线回归三环境、六环境界面冒烟、1.21.4 真实网络自检与发行完整性校验 12/12、14/14 全部通过。",
+  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.59/StartPro-Launcher-1.5.59.zip",
+  "sha256": "7d8e9c2b02a04508a8c1dfeb7ae5a45ec7c9f8ee4bb95a00e0f2548a5970bbd4",
+  "size": 105145342,
   "publishedAt": "2026-12-23"
 }
