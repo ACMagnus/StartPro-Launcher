@@ -457,7 +457,7 @@
         if (act === 'refresh') {
           loadSaves(state);
         } else if (act === 'openBackup') {
-          API.saves.openBackupDir().catch((e) => PCL.toast(safeErr(e, '无法打开备份目录'), 'error'));
+          PCL.openDir('打开备份目录', () => API.saves.openBackupDir());
         } else if (act === 'import') {
           const old = btn.innerHTML;
           btn.disabled = true;
@@ -498,9 +498,7 @@
             btn.innerHTML = old;
           }
         } else if (act === 'open') {
-          API.saves.open(dir).then((r) => {
-            if (r && r.ok === false) PCL.toast(r.error || '打开失败', 'error', 4200);
-          }).catch((e) => PCL.toast(safeErr(e, '打开失败'), 'error', 4200));
+          PCL.openDir('打开存档', () => API.saves.open(dir));
         } else if (act === 'del') {
           PCL.confirm('删除存档', '删除后存档会被移到系统回收站，可以从回收站还原。确定删除吗？', async () => {
             try {
@@ -523,7 +521,7 @@
             }
           }, '还原');
         } else if (act === 'bkopen') {
-          API.saves.openBackup(file).catch((e) => PCL.toast(safeErr(e, '打开失败'), 'error', 4200));
+          PCL.openDir('在文件夹中显示备份', () => API.saves.openBackup(file));
         } else if (act === 'bkdel') {
           PCL.confirm('删除备份', '备份文件会被移到系统回收站。确定删除吗？', async () => {
             try {
@@ -685,7 +683,7 @@
       footer: `<button class="btn" data-shot-locate>${Icons.folder}在文件夹中显示</button><button class="btn primary" data-close>关闭</button>`,
       onMount: (wrap) => {
         wrap.querySelector('[data-shot-locate]')?.addEventListener('click', () =>
-          API.screenshots.open(file).catch((e) => PCL.toast(safeErr(e, '打开失败'), 'error'))
+          PCL.openDir('在文件夹中显示截图', () => API.screenshots.open(file))
         );
         const box = wrap.querySelector('.shot-view');
         API.screenshots.view(file)
@@ -724,7 +722,7 @@
           }
           loadShots(state, true);
         } else if (act === 'openDir') {
-          API.screenshots.openDir().catch((e) => PCL.toast(safeErr(e, '无法打开截图目录'), 'error'));
+          PCL.openDir('打开截图目录', () => API.screenshots.openDir());
         }
       })
     );
@@ -735,7 +733,7 @@
 
     PCL.$$('[data-shot-open]', root).forEach((btn) =>
       btn.addEventListener('click', () => {
-        API.screenshots.open(btn.dataset.shotOpen).catch((e) => PCL.toast(safeErr(e, '打开失败'), 'error'));
+        PCL.openDir('在文件夹中显示截图', () => API.screenshots.open(btn.dataset.shotOpen));
       })
     );
 
@@ -1128,7 +1126,9 @@
         <div class="tiny muted mt-8">只读取本地日志，不会上传。</div>`,
       footer: `<button class="btn" data-open-dir>${Icons.folder}打开崩溃目录</button><button class="btn primary" data-close>关闭</button>`,
       onMount: (wrap) => {
-        wrap.querySelector('[data-open-dir]')?.addEventListener('click', () => API.crash.openDir(r.dir));
+        wrap.querySelector('[data-open-dir]')?.addEventListener('click', () =>
+          PCL.openDir('打开崩溃目录', () => API.crash.openDir(r.dir))
+        );
       },
     });
   }

@@ -575,6 +575,16 @@ function registerIpc() {
   // 每次 IPC 调用建立独立取消作用域：取消旧任务后立即开始的新任务不会受旧已中止控制器影响，
   // 旧任务自身的异步收尾仍能在其作用域内识别取消并完成清理。
   const handle = (channel, fn) => ipcMain.handle(channel, (event, ...args) => net.runInCancelScope(() => fn(event, ...args)));
+  // 打开系统目录的统一校验：先确认目标存在且确实是文件夹，再等待 shell.openPath 返回结果，
+  // 避免路径被文件占用或系统打开失败时被当成“打开成功”。
+  const openDirectoryChecked = async (dir, opts = {}) => {
+    const st = await fsp.stat(dir).catch(() => null);
+    if (!st) throw new Error(opts.missing || '目录不存在');
+    if (!st.isDirectory()) throw new Error(opts.notDirectory || '目标路径不是文件夹');
+    const err = await shell.openPath(dir);
+    if (err) throw new Error(err);
+    return dir;
+  };
   // —— 窗口控制 ——
   handle('win:minimize', () => win && win.minimize());
   handle('win:toggleMaximize', () => {
@@ -655,8 +665,7 @@ function registerIpc() {
     const dir = launcherLog ? launcherLog.dir : path.join(config.root, 'logs');
     await fsp.mkdir(dir, { recursive: true });
     logInfo('logs', '打开启动器日志目录', { dir });
-    const err = await shell.openPath(dir);
-    if (err) throw new Error(err);
+    await openDirectoryChecked(dir, { missing: '日志目录不存在' });
     return { ok: true, dir };
   });
   handle('logs:read', (e, opts = {}) => {
@@ -1068,10 +1077,10 @@ function registerIpc() {
   handle('versions:open', async (e, id) => {
     const gameDir = config.get('gameDir');
     const dir = id ? versionMod.versionDir(gameDir, id) : gameDir;
-    if (!fs.existsSync(dir)) throw new Error(id ? '版本目录不存在' : '游戏目录不存在');
-    const err = await shell.openPath(dir);
-    if (err) throw new Error(err);
-    return dir;
+    return openDirectoryChecked(dir, {
+      missing: id ? '版本目录不存在' : '游戏目录不存在',
+      notDirectory: id ? '版本目录不是文件夹' : '游戏目录不是文件夹',
+    });
   });
   handle('versions:copy', async (e, id, newName) => {
     const gameDir = config.get('gameDir');
@@ -1195,8 +1204,7 @@ function registerIpc() {
   handle('personal:openDir', async (e, sub) => {
     const dir = path.join(config.root, sub === 'music' ? 'music' : sub === 'skin' ? 'skin' : 'background');
     await fsp.mkdir(dir, { recursive: true });
-    const err = await shell.openPath(dir);
-    if (err) throw new Error(err);
+    await openDirectoryChecked(dir, { missing: '个性化素材目录不存在' });
     return { ok: true };
   });
   handle('personal:pickBackground', async () => {
@@ -1291,7 +1299,7 @@ function registerIpc() {
     if (!acc || acc.type !== 'msa' || !acc.accessToken) return { ok: false };
     try {
       const res = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.57' },
+        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.58' },
         signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) return { ok: false };
@@ -1343,9 +1351,11 @@ function registerIpc() {
   });
 
   handle('crash:openDir', async (e, dir) => {
-    if (!dir || typeof dir !== 'string') throw new Error('目录不存在');
-    const err = await shell.openPath(dir);
-    if (err) throw new Error(err);
+    if (!dir || typeof dir !== 'string') throw new Error('崩溃目录不存在');
+    await openDirectoryChecked(dir, {
+      missing: '崩溃目录不存在或已被移动',
+      notDirectory: '崩溃目录不是文件夹',
+    });
     return { ok: true };
   });
 
@@ -1359,8 +1369,7 @@ function registerIpc() {
   handle('content:open', async (e, { id, kind }) => {
     const dir = content.contentDir(contentGameDir(id), kind || 'mods');
     await fsp.mkdir(dir, { recursive: true });
-    const err = await shell.openPath(dir);
-    if (err) throw new Error(err);
+    await openDirectoryChecked(dir, { missing: '内容目录不存在' });
     return { ok: true, dir };
   });
 
@@ -1385,8 +1394,7 @@ function registerIpc() {
   handle('mods:open', async (e, id) => {
     const dir = content.contentDir(contentGameDir(id), 'mods');
     await fsp.mkdir(dir, { recursive: true });
-    const err = await shell.openPath(dir);
-    if (err) throw new Error(err);
+    await openDirectoryChecked(dir, { missing: 'Mod目录不存在' });
     return { ok: true, dir };
   });
 
@@ -2268,8 +2276,7 @@ function registerIpc() {
   handle('update:openDir', async () => {
     const dir = path.join(config.root, 'updates');
     await fsp.mkdir(dir, { recursive: true });
-    const err = await shell.openPath(dir);
-    if (err) throw new Error(err);
+    await openDirectoryChecked(dir, { missing: '更新目录不存在' });
     return { ok: true };
   });
 
@@ -2658,8 +2665,8 @@ function registerIpc() {
   handle('saves:backupOpenDir', async () => {
     const dir = await saves.listBackupDir(saveGameDir());
     await fsp.mkdir(dir, { recursive: true });
-    await shell.openPath(dir);
-    return { ok: true };
+    await openDirectoryChecked(dir, { missing: '备份目录不存在' });
+    return { ok: true, dir };
   });
   handle('saves:backupOpen', async (e, file) => {
     const f = await saves.resolveBackupFile(saveGameDir(), file);
@@ -2705,7 +2712,7 @@ function registerIpc() {
     }
     const dir = screenshotsCore.screenshotsDir(base, versionId, isolated);
     await fsp.mkdir(dir, { recursive: true });
-    await shell.openPath(dir);
+    await openDirectoryChecked(dir, { missing: '截图目录不存在' });
     return { ok: true, dir };
   });
 

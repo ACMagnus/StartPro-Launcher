@@ -893,7 +893,7 @@ async function main() {
     checks: [
       {
         group: 'runtime', id: 'runtime', title: '运行环境', status: 'pass',
-        detail: `StartPro 1.5.57 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
+        detail: `StartPro 1.5.58 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
       },
       {
         group: 'java', id: 'match', title: 'Java 版本匹配', status: 'warn', detail: '当前版本需要 Java 21',
@@ -908,7 +908,7 @@ async function main() {
     'diagnostics:copyReport 重算评分并把脱敏诊断与全部启动器日志写入剪贴板',
     diagCopy && diagCopy.ok === true && diagCopy.score === 92 && diagCopy.lines >= 3 && diagCopy.selectedFile === 'all'
       && diagCopy.scopeLabel === '全部日志（含轮转历史）' && diagCopy.bytes === Buffer.byteLength(diagClip, 'utf8')
-      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.57')
+      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.58')
       && diagClip.includes('综合评分: 92 / 100（通过 1 · 警告 1 · 失败 0 · 提示 0）')
       && diagClip.includes('检查结论: 发现 1 个建议优化项')
       && diagClip.includes('日志范围: 全部日志（含轮转历史）') && diagClip.includes('附带日志行数: ')
@@ -1264,6 +1264,26 @@ async function main() {
       && openNoVersionShots.ok === true && openNoVersionShots.dir === globalShotsDir
       && scenario.openedPaths.slice(-2).every((p) => p === globalShotsDir)
   );
+  scenario.openPathError = '系统拒绝打开截图目录';
+  const failedShotsDir = await settle(call('screenshots:openDir'));
+  scenario.openPathError = '';
+  ok(
+    '截图目录打开失败会返回明确错误而不是静默成功',
+    !!(failedShotsDir.error && /系统拒绝打开截图目录/.test(failedShotsDir.error.message || ''))
+  );
+  const backupDir = path.join(gameDir, 'backups', 'saves');
+  scenario.openPathError = '系统拒绝打开备份目录';
+  const failedBackupDir = await settle(call('saves:backupOpenDir'));
+  scenario.openPathError = '';
+  scenario.openedPaths.length = 0;
+  const openBackupDir = await call('saves:backupOpenDir');
+  ok(
+    '备份目录打开失败会返回明确错误，成功时返回实际目录并等待系统打开',
+    !!(failedBackupDir.error && /系统拒绝打开备份目录/.test(failedBackupDir.error.message || ''))
+      && openBackupDir && openBackupDir.ok === true && openBackupDir.dir === backupDir
+      && fs.existsSync(backupDir) && fs.statSync(backupDir).isDirectory()
+      && scenario.openedPaths.includes(backupDir)
+  );
   await call('settings:set', { version: '1.0', versionIsolation: true });
 
   // 10. 主窗口位置与尺寸持久化：主屏居中、防抖保存、最小尺寸、最大化忽略、关闭冲刷、恢复与离屏回退
@@ -1538,6 +1558,38 @@ async function main() {
   const missingOpenDir = await settle(call('versions:open', '不存在-打开测试'));
   ok('版本目录不存在时拒绝打开并说明目录不存在',
     !!(missingOpenDir.error && /版本目录不存在/.test(missingOpenDir.error.message || '')));
+  const versionPathFile = path.join(gameDir, 'versions', '路径是文件');
+  fs.mkdirSync(path.dirname(versionPathFile), { recursive: true });
+  fs.writeFileSync(versionPathFile, 'not a directory');
+  scenario.openedPaths.length = 0;
+  const versionNotDir = await settle(call('versions:open', '路径是文件'));
+  ok('版本路径存在但不是文件夹时拒绝打开并说明原因',
+    !!(versionNotDir.error && /版本目录不是文件夹/.test(versionNotDir.error.message || ''))
+      && scenario.openedPaths.length === 0);
+  const gameDirBeforeBadOpen = (await call('settings:get')).gameDir;
+  const gamePathFile = path.join(tmp, '游戏路径是文件');
+  fs.writeFileSync(gamePathFile, 'not a directory');
+  await call('settings:set', { gameDir: gamePathFile });
+  scenario.openedPaths.length = 0;
+  const gameNotDir = await settle(call('versions:open', ''));
+  const restoredGameSettings = await call('settings:set', { gameDir: gameDirBeforeBadOpen });
+  ok('游戏路径存在但不是文件夹时拒绝打开并说明原因',
+    !!(gameNotDir.error && /游戏目录不是文件夹/.test(gameNotDir.error.message || ''))
+      && scenario.openedPaths.length === 0 && restoredGameSettings.gameDir === gameDirBeforeBadOpen);
+
+  const crashMissingDir = path.join(tmp, '不存在-崩溃目录');
+  const crashPathFile = path.join(tmp, '崩溃路径是文件');
+  fs.writeFileSync(crashPathFile, 'not a directory');
+  const crashDir = path.join(tmp, '崩溃目录');
+  fs.mkdirSync(crashDir);
+  const missingCrash = await settle(call('crash:openDir', crashMissingDir));
+  const fileCrash = await settle(call('crash:openDir', crashPathFile));
+  scenario.openedPaths.length = 0;
+  const openedCrash = await call('crash:openDir', crashDir);
+  ok('崩溃目录不存在或不是文件夹时明确报错，合法目录等待系统打开成功',
+    !!(missingCrash.error && /崩溃目录不存在或已被移动/.test(missingCrash.error.message || ''))
+      && !!(fileCrash.error && /崩溃目录不是文件夹/.test(fileCrash.error.message || ''))
+      && openedCrash && openedCrash.ok === true && scenario.openedPaths.includes(crashDir));
 
   console.log(`\n主进程启动 IPC 集成回归：${pass}/${pass} 通过`);
 }
