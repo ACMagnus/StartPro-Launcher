@@ -83,10 +83,17 @@
           e.stopPropagation();
           const act = btn.dataset.act;
           if (act === 'use') {
-            PCL.saveSettings({ version: id }).then(() => {
+            (async () => {
+              try {
+                await PCL.saveSettings({ version: id });
+              } catch (e) {
+                PCL.reportActionError('选用版本', e);
+                PCL.render();
+                return;
+              }
               PCL.toast(`已选用 ${id}`, 'success', 1600);
               PCL.render();
-            });
+            })();
           } else if (act === 'folder') {
             API.versions.open(id);
           } else if (act === 'copy') {
@@ -106,16 +113,34 @@
               try {
                 const r = await API.versions.del(id);
                 if (r && r.ok === false) throw new Error(r.error || '版本不存在');
-                state.versions = await API.versions.list();
-                if (state.settings.version === id) {
-                  // 不预先改写本地版本号，交给 PCL.saveSettings 检测变化并清理旧版本缓存
-                  await PCL.saveSettings({ version: state.versions[0] ? state.versions[0].id : '' });
-                }
-                PCL.toast('已删除', 'success', 3000);
-                PCL.render();
               } catch (e) {
-                PCL.toast('删除失败：' + String(e.message || e).replace(/^Error invoking remote method .*?: /, ''), 'error');
+                PCL.toast('删除失败：' + PCL.errorText(e), 'error', 4200);
+                return;
               }
+              const warnings = [];
+              let nextVersions = null;
+              try {
+                const list = await API.versions.list();
+                if (!Array.isArray(list)) throw new Error('版本列表返回格式异常');
+                nextVersions = list;
+                state.versions = list;
+              } catch (e) {
+                nextVersions = (state.versions || []).filter((v) => v.id !== id);
+                state.versions = nextVersions;
+                warnings.push('刷新版本列表失败：' + PCL.errorText(e));
+              }
+              if (state.settings.version === id) {
+                const nextId = nextVersions && nextVersions.length ? nextVersions[0].id : '';
+                try {
+                  // 不预先改写本地版本号，交给 PCL.saveSettings 检测变化并清理旧版本缓存
+                  await PCL.saveSettings({ version: nextId });
+                } catch (e) {
+                  warnings.push('切换默认版本失败：' + PCL.errorText(e));
+                }
+              }
+              if (warnings.length) PCL.toast(`已删除 ${id}，但${warnings.join('；')}`, 'error', 5200);
+              else PCL.toast('已删除', 'success', 3000);
+              PCL.render();
             }, '删除');
           } else if (act === 'detail') {
             PCL.state.pageData.vTab = 'launch';
@@ -390,16 +415,26 @@
           };
           try {
             await API.versions.setSettings(id, patch);
-            PCL.state.versions = await API.versions.list();
-            const notes = [];
-            if (adjusted) notes.push(`窗口宽高需为 1–16384，已调整为 ${width} × ${height}`);
-            if (memAdjusted) notes.push(`最大内存需为 0（自动）或 512–${PCL.MEMORY_MAX} MB，已调整为 ${memValue}`);
-            PCL.toast(notes.length ? notes.join('；') : '版本设置已保存', notes.length ? 'info' : 'success', notes.length ? 3600 : 2600);
-            close();
-            PCL.render();
           } catch (e) {
-            PCL.toast('保存版本设置失败：' + (e.message || e), 'error');
+            PCL.toast('保存版本设置失败：' + PCL.errorText(e), 'error', 4200);
+            return;
           }
+          const notes = [];
+          if (adjusted) notes.push(`窗口宽高需为 1–16384，已调整为 ${width} × ${height}`);
+          if (memAdjusted) notes.push(`最大内存需为 0（自动）或 512–${PCL.MEMORY_MAX} MB，已调整为 ${memValue}`);
+          let refreshWarning = '';
+          try {
+            const list = await API.versions.list();
+            if (!Array.isArray(list)) throw new Error('版本列表返回格式异常');
+            PCL.state.versions = list;
+          } catch (e) {
+            // 设置已经落盘，列表刷新失败只能作为警告提示，不能把保存误报为失败并让用户重复提交
+            refreshWarning = '刷新版本列表失败：' + PCL.errorText(e);
+          }
+          const summary = [`版本设置已保存${notes.length ? '；' + notes.join('；') : ''}`, refreshWarning].filter(Boolean).join('；');
+          PCL.toast(summary, refreshWarning ? 'error' : notes.length ? 'info' : 'success', refreshWarning ? 5200 : notes.length ? 3600 : 2600);
+          close();
+          PCL.render();
         });
       },
     });

@@ -952,17 +952,54 @@
   };
 
   /* ------------------------------ 初始化 ------------------------------ */
+  // 首屏校正当前版本：读取设置/版本列表失败时不能把失败当成“没有版本”去清空或改写配置；
+  // 自动保存失败只提示警告并保留可操作的旧状态，避免悄悄写入假版本或丢失用户选择。
+  PCL.reconcileInitialVersion = async (vs, opts = {}) => {
+    const warnings = [];
+    if (opts.settingsError) {
+      warnings.push('读取启动器设置失败：' + PCL.errorText(opts.settingsError) + '，本次将使用默认设置');
+    }
+    if (opts.versionsError) {
+      warnings.push('读取版本列表失败：' + PCL.errorText(opts.versionsError));
+    }
+    if (warnings.length) return warnings;
+    const list = Array.isArray(vs) ? vs : [];
+    const st = PCL.state.settings || {};
+    if (list.length && !list.some((v) => v.id === st.version)) {
+      const next = list[0].id;
+      try {
+        await PCL.saveSettings({ version: next });
+      } catch (e) {
+        warnings.push(`保存默认版本失败：${PCL.errorText(e)}，本次将临时使用 ${next}`);
+      }
+    } else if (!list.length && st.version) {
+      try {
+        await PCL.saveSettings({ version: '' });
+      } catch (e) {
+        warnings.push('清空失效版本记录失败：' + PCL.errorText(e));
+      }
+    }
+    return warnings;
+  };
+
   PCL.init = async () => {
     const API = window.API;
+    let settingsError = null;
+    let versionsError = null;
     const [settings, accounts, versions, news, appInfo, folders] = await Promise.all([
-      API.settings.get().catch(() => ({})),
+      API.settings.get().catch((e) => { settingsError = e; return null; }),
       API.accounts.list().catch(() => []),
-      API.versions.list().catch(() => []),
+      API.versions.list()
+        .then((list) => {
+          if (!Array.isArray(list)) throw new Error('版本列表返回格式异常');
+          return list;
+        })
+        .catch((e) => { versionsError = e; return []; }),
       API.news().catch(() => []),
       API.appInfo().catch(() => ({})),
       API.folders && API.folders.list ? API.folders.list().catch(() => []) : Promise.resolve([]),
     ]);
-    const st = settings || {};
+    const st = settings && typeof settings === 'object' ? settings : {};
     const vs = Array.isArray(versions) ? versions : [];
     PCL.state.settings = st;
     PCL.state.accounts = accounts || [];
@@ -976,16 +1013,10 @@
     PCL.state.pageData.appInfo = appInfo || {};
     // 首屏不要等背景图/音乐解码：主题色已经同步应用，媒体在后台继续加载
     PCL.applyPersonal().catch(() => {});
-    // 配置里记录的版本可能已被删除/改名；自动落到第一个可用版本并写回配置
-    if (vs.length && !vs.some((v) => v.id === st.version)) {
-      PCL.state.settings.version = vs[0].id;
-      await API.settings.set({ version: vs[0].id }).catch(() => {});
-    } else if (!vs.length && st.version) {
-      PCL.state.settings.version = '';
-      await API.settings.set({ version: '' }).catch(() => {});
-    }
+    const initWarnings = await PCL.reconcileInitialVersion(vs, { settingsError, versionsError });
 
     buildNav();
+    initWarnings.forEach((w) => PCL.toast(w, 'error', 5200));
 
     // 窗口控制
     const btnMin = PCL.$('#btnMin');

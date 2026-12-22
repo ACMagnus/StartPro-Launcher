@@ -29,15 +29,37 @@
   // 更改游戏目录后主进程会清空旧目录的版本选择；若新目录已有版本，自动选中最新的第一个，
   // 避免主页显示着版本但「版本设置」因 settings.version 为空而无反应、下载页一直显示未选择版本。
   async function applyGameDirChange(state, dir) {
-    await PCL.saveSettings({ gameDir: dir });
-    state.settings = await API.settings.get();
-    state.folders = await API.folders.list().catch(() => state.folders || []);
-    state.versions = await API.versions.list();
-    const hasCurrent = state.versions.some((v) => v.id === state.settings.version);
-    if (state.versions.length && !hasCurrent) {
-      await PCL.saveSettings({ version: state.versions[0].id });
-      state.settings = await API.settings.get();
+    // 主操作只有保存 gameDir 本身；后续列表刷新失败应提示警告而不是回滚已成功切换的目录
+    const saved = await PCL.saveSettings({ gameDir: dir });
+    if (saved && typeof saved === 'object') state.settings = saved;
+    const warnings = [];
+    try {
+      const folders = await API.folders.list();
+      if (Array.isArray(folders) && folders.length) state.folders = folders;
+    } catch (e) {
+      warnings.push('刷新文件夹列表失败：' + PCL.errorText(e));
     }
+    let versions = null;
+    try {
+      const list = await API.versions.list();
+      if (!Array.isArray(list)) throw new Error('版本列表返回格式异常');
+      versions = list;
+      state.versions = list;
+    } catch (e) {
+      warnings.push('刷新版本列表失败：' + PCL.errorText(e));
+    }
+    if (versions && versions.length) {
+      const hasCurrent = versions.some((v) => v.id === state.settings.version);
+      if (!hasCurrent) {
+        try {
+          const next = await PCL.saveSettings({ version: versions[0].id });
+          if (next && typeof next === 'object') state.settings = next;
+        } catch (e) {
+          warnings.push('自动选择版本失败：' + PCL.errorText(e));
+        }
+      }
+    }
+    return warnings;
   }
 
   P.settings = {
@@ -258,7 +280,8 @@
           await applyPickedSkin(r);
           return;
         }
-        await PCL.saveSettings({ skinModel: el.dataset.skin });
+        const saved = await saveSettingsSafely({ skinModel: el.dataset.skin });
+        if (!saved) return;
         PCL.render();
       })
     );
@@ -271,7 +294,8 @@
       await applyPickedSkin(r);
     });
     PCL.$('#setSkinClear', root)?.addEventListener('click', async () => {
-      await PCL.saveSettings({ skinFile: '', skinModel: 'steve' });
+      const saved = await saveSettingsSafely({ skinFile: '', skinModel: 'steve' });
+      if (!saved) return;
       PCL.toast('已恢复默认皮肤', 'success');
       PCL.render();
     });
@@ -280,7 +304,8 @@
     PCL.$('#setCustomInfo', root)?.addEventListener('change', (e) => { void saveSettingsSafely({ customInfo: e.target.value.trim() }); });
     PCL.$('#setIsolation', root)?.addEventListener('change', async (e) => {
       const enabled = e.target.value === '1';
-      await PCL.saveSettings({ versionIsolation: enabled });
+      const saved = await saveSettingsSafely({ versionIsolation: enabled });
+      if (!saved) return;
       PCL.$$('[data-switch="versionIsolation"]', root).forEach((x) => x.classList.toggle('on', enabled));
     });
     PCL.$('#setVisibility', root)?.addEventListener('change', (e) => { void saveSettingsSafely({ launcherVisibility: e.target.value }); });
@@ -295,7 +320,8 @@
     PCL.$('#setGlobalJvmArgs', root)?.addEventListener('change', (e) => { void saveSettingsSafely({ jvmArgs: e.target.value.trim() }); });
     PCL.$('#setGlobalGameArgs', root)?.addEventListener('change', (e) => { void saveSettingsSafely({ gameArgs: e.target.value.trim() }); });
     PCL.$('#setWindowMode', root)?.addEventListener('change', async (e) => {
-      await PCL.saveSettings({ windowMode: e.target.value });
+      const saved = await saveSettingsSafely({ windowMode: e.target.value });
+      if (!saved) return;
       PCL.render();
     });
     const saveGameDimension = async (input, key, label, fallback) => {
@@ -321,11 +347,13 @@
     if (memAutoBox)
       memAutoBox.addEventListener('change', async () => {
         if (memAutoBox.checked) {
-          await PCL.saveSettings({ maxMemory: 0 });
+          const saved = await saveSettingsSafely({ maxMemory: 0 });
+          if (!saved) return;
           PCL.toast('已恢复自动分配内存', 'success', 1600);
         } else {
           const cur = Math.max(512, Number(range && range.value) || Number(state.settings.defaultMemory) || 8192);
-          await PCL.saveSettings({ maxMemory: cur });
+          const saved = await saveSettingsSafely({ maxMemory: cur });
+          if (!saved) return;
           PCL.toast(`已切换为手动分配 ${cur} MB`, 'success', 1600);
         }
         PCL.render();
@@ -338,11 +366,12 @@
         if (label) label.textContent = `${mb} MB`;
         if (hint && !memAutoBox?.checked) hint.textContent = `当前手动分配 ${mb} MB；重新勾选“自动分配”可恢复自动模式。`;
       });
-      range.addEventListener('change', () => PCL.saveSettings({ maxMemory: Number(range.value) || 0 }));
+      range.addEventListener('change', () => { void saveSettingsSafely({ maxMemory: Number(range.value) || 0 }); });
     }
 
     PCL.$('#setJavaSelect', root)?.addEventListener('change', async (e) => {
-      await PCL.saveSettings({ javaPath: e.target.value });
+      const saved = await saveSettingsSafely({ javaPath: e.target.value });
+      if (!saved) return;
       PCL.toast('已切换 Java', 'success', 1600);
       PCL.render();
     });
@@ -384,7 +413,8 @@
       onMount: (wrap, close) => {
         PCL.$$('[data-pick-java]', wrap).forEach((el) =>
           el.addEventListener('click', async () => {
-            await PCL.saveSettings({ javaPath: el.dataset.pickJava });
+            const saved = await saveSettingsSafely({ javaPath: el.dataset.pickJava });
+            if (!saved) return;
             close();
             PCL.toast('已切换 Java', 'success', 1600);
             PCL.render();
@@ -396,18 +426,31 @@
             const label = btn.textContent;
             btn.disabled = true;
             btn.textContent = `下载 Java ${major} 中…`;
+            let r;
             try {
-              const r = await API.java.download(major);
+              r = await API.java.download(major);
               if (r && r.ok === false) throw new Error(r.error || '下载失败');
-              state.pageData.javaList = await API.java.detect();
-              await PCL.saveSettings({ javaPath: r.path });
-              close();
-              PCL.toast(`Java ${major} 安装完成，已设为默认`, 'success', 2600);
             } catch (err) {
-              PCL.toast(String(err.message || err).replace(/^Error invoking remote method .*?: /, ''), 'error', 5000);
+              PCL.toast('安装 Java 失败：' + PCL.errorText(err), 'error', 5000);
               btn.disabled = false;
               btn.textContent = label;
+              return;
             }
+            const warnings = [];
+            try {
+              const list = await API.java.detect();
+              state.pageData.javaList = Array.isArray(list) ? list : [];
+            } catch (err) {
+              warnings.push('刷新 Java 列表失败：' + PCL.errorText(err));
+            }
+            try {
+              await PCL.saveSettings({ javaPath: r.path });
+            } catch (err) {
+              warnings.push('设为默认失败：' + PCL.errorText(err));
+            }
+            close();
+            if (warnings.length) PCL.toast(`Java ${major} 已安装，但${warnings.join('；')}`, 'error', 5200);
+            else PCL.toast(`Java ${major} 安装完成，已设为默认`, 'success', 2600);
             PCL.render();
           })
         );
@@ -469,7 +512,8 @@
       }
       state.pageData.lanError = '';
       state.pageData.lanWarning = '';
-      await PCL.saveSettings({ lanPort: port });
+      const saved = await saveSettingsSafely({ lanPort: port });
+      if (!saved) return;
       PCL.toast(wasScanning ? '监听端口已更新，请重新开始扫描' : '监听端口已保存', 'success', 2000);
       PCL.render();
     });
@@ -573,12 +617,11 @@
   }
 
   function mountPersonal(root, state) {
-    const persistence = async (patch) => {
-      await PCL.saveSettings(patch);
-    };
+    const persistence = (patch) => saveSettingsSafely(patch);
     PCL.$$('[data-theme]', root).forEach((el) =>
       el.addEventListener('click', async () => {
-        await persistence({ themeColor: el.dataset.theme, themeName: el.dataset.themeName });
+        const saved = await persistence({ themeColor: el.dataset.theme, themeName: el.dataset.themeName });
+        if (!saved) return;
         document.documentElement.style.setProperty('--accent', el.dataset.theme);
         PCL.render();
       })
@@ -603,11 +646,12 @@
       });
     }
     PCL.$$('[data-pers]', root).forEach((el) =>
-      el.addEventListener('change', () => persistence({ [el.dataset.pers]: el.checked }))
+      el.addEventListener('change', () => { void persistence({ [el.dataset.pers]: el.checked }); })
     );
     PCL.$$('[data-titlebar]', root).forEach((el) =>
       el.addEventListener('click', async () => {
-        await persistence({ titleBar: el.dataset.titlebar });
+        const saved = await persistence({ titleBar: el.dataset.titlebar });
+        if (!saved) return;
         PCL.render();
       })
     );
@@ -663,14 +707,22 @@
         return;
       }
       PCL.state.settings.backgroundMusic = r.path;
-      await PCL.saveSettings({ playMusic: true });
+      const saved = await saveSettingsSafely({ playMusic: true });
+      if (!saved) return;
       PCL.toast('背景音乐已更新', 'success');
       PCL.render();
     });
     PCL.$('#persMusicClear', root)?.addEventListener('click', async () => {
-      await API.personal.clearMusic();
+      try {
+        const r = await API.personal.clearMusic();
+        if (r && r.ok === false) throw new Error(r.error || '清除失败');
+      } catch (e) {
+        PCL.toast('清除背景音乐失败：' + PCL.errorText(e), 'error', 4200);
+        return;
+      }
       PCL.state.settings.backgroundMusic = '';
-      await PCL.saveSettings({ playMusic: false });
+      const saved = await saveSettingsSafely({ playMusic: false });
+      if (!saved) return;
       PCL.toast('已清除背景音乐', 'success');
       PCL.render();
     });
@@ -879,7 +931,7 @@
     });
     const saveAiFields = async () => {
       if (!aiField('setAiBase')) return PCL.state.settings;
-      return PCL.saveSettings({
+      return saveSettingsSafely({
         aiProvider: aiField('setAiProvider')?.value || 'custom',
         aiBaseUrl: aiField('setAiBase')?.value.trim() || '',
         aiApiKey: aiField('setAiKey')?.value.trim() || '',
@@ -893,17 +945,17 @@
         aiField('setAiBase').value = preset.base;
         aiField('setAiModel').value = preset.model;
       }
-      await saveAiFields();
+      if (!(await saveAiFields())) return;
       PCL.toast('AI 接口预设已切换', 'success', 1600);
     });
     ['setAiBase', 'setAiKey', 'setAiModel'].forEach((id) =>
-      aiField(id)?.addEventListener('change', () => saveAiFields())
+      aiField(id)?.addEventListener('change', () => { void saveAiFields(); })
     );
     PCL.$('#btnAiModels', root)?.addEventListener('click', async (e) => {
       const btn = e.currentTarget;
       btn.disabled = true;
       btn.textContent = '读取中…';
-      await saveAiFields();
+      if (!(await saveAiFields())) return;
       const r = await API.ai.models();
       btn.disabled = false;
       btn.textContent = '刷新模型';
@@ -923,7 +975,7 @@
       const btn = e.currentTarget;
       btn.disabled = true;
       btn.textContent = '测试中…';
-      await saveAiFields();
+      if (!(await saveAiFields())) return;
       const r = await API.ai.test();
       btn.disabled = false;
       btn.textContent = '测试连接';
@@ -940,8 +992,9 @@
         const dir = await API.dir.choose();
         if (!dir) return;
         btn.disabled = true;
-        await applyGameDirChange(state, dir);
-        PCL.toast('游戏目录已更新', 'success', 1600);
+        const warnings = await applyGameDirChange(state, dir);
+        if (warnings.length) PCL.toast('游戏目录已更新，但' + warnings.join('；'), 'error', 5200);
+        else PCL.toast('游戏目录已更新', 'success', 1600);
         PCL.render();
       } catch (err) {
         PCL.toast('切换游戏目录失败：' + PCL.errorText(err), 'error', 4200);
@@ -959,8 +1012,9 @@
       }
       try {
         input.disabled = true;
-        await applyGameDirChange(state, dir);
-        PCL.toast('游戏目录已更新', 'success', 1600);
+        const warnings = await applyGameDirChange(state, dir);
+        if (warnings.length) PCL.toast('游戏目录已更新，但' + warnings.join('；'), 'error', 5200);
+        else PCL.toast('游戏目录已更新', 'success', 1600);
         PCL.render();
       } catch (err) {
         input.disabled = false;
@@ -970,7 +1024,8 @@
     });
     PCL.$$('input[name="mirror"]', root).forEach((r) =>
       r.addEventListener('change', async () => {
-        await PCL.saveSettings({ mirror: r.value });
+        const saved = await saveSettingsSafely({ mirror: r.value });
+        if (!saved) return;
         PCL.toast('下载源已切换', 'success', 1600);
       })
     );
@@ -990,7 +1045,8 @@
           PCL.toast('测速失败：两个下载源都连不上', 'error', 4000);
           return;
         }
-        await PCL.saveSettings({ mirror: r.fastest });
+        const saved = await saveSettingsSafely({ mirror: r.fastest });
+        if (!saved) return;
         PCL.$$('input[name="mirror"]', root).forEach((inp) => { inp.checked = inp.value === r.fastest; });
         const fastestName = r.fastest === 'bmclapi' ? 'BMCLAPI 镜像' : '官方源（Mojang）';
         if (out) out.textContent = `${summary} → 已自动切换到 ${fastestName}`;
@@ -1008,7 +1064,8 @@
     });
     PCL.$('#setLogLevel', root)?.addEventListener('change', async (e) => {
       const level = e.target.value === 'debug' ? 'debug' : 'info';
-      await PCL.saveSettings({ logLevel: level });
+      const saved = await saveSettingsSafely({ logLevel: level });
+      if (!saved) return;
       const hint = PCL.$('#logLevelHint', root);
       if (hint) hint.textContent = level === 'debug'
         ? '详细模式：额外记录窗口尺寸、启动参数摘要等调试信息'
@@ -1046,7 +1103,8 @@
       el.addEventListener('click', async () => {
         el.classList.toggle('on');
         const on = el.classList.contains('on');
-        await PCL.saveSettings({ [key]: on });
+        const saved = await saveSettingsSafely({ [key]: on });
+        if (!saved) return;
         if (key === 'autoCheckUpdates' && PCL.updateAuto) {
           clearTimeout(PCL.updateAuto.timer);
           if (!on) {

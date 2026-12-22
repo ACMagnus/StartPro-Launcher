@@ -208,30 +208,44 @@
     mount(root, state) {
       const pd = state.pageData;
       const refreshData = async () => {
+        let foldersError = null;
+        let versionsError = null;
+        let settingsError = null;
         const [folders, versions, settings] = await Promise.all([
-          API.folders.list().catch(() => state.folders || []),
-          API.versions.list().catch(() => []),
-          API.settings.get().catch(() => state.settings),
+          API.folders.list().catch((e) => { foldersError = e; return null; }),
+          API.versions.list()
+            .then((list) => {
+              if (!Array.isArray(list)) throw new Error('版本列表返回格式异常');
+              return list;
+            })
+            .catch((e) => { versionsError = e; return null; }),
+          API.settings.get().catch((e) => { settingsError = e; return null; }),
         ]);
         const prevSettings = state.settings || {};
-        state.folders = Array.isArray(folders) && folders.length ? folders : state.folders;
-        state.versions = Array.isArray(versions) ? versions : [];
-        state.settings = { ...prevSettings, ...(settings || {}) };
+        if (Array.isArray(folders) && folders.length) state.folders = folders;
+        // 版本列表读取失败时保留原有列表和当前版本选择，不能把失败当成“没有版本”而清空配置
+        if (Array.isArray(versions)) state.versions = versions;
+        if (settings && typeof settings === 'object') state.settings = { ...prevSettings, ...settings };
         if (PCL.syncGameDataCaches) PCL.syncGameDataCaches(prevSettings, state.settings);
-        const hasCurrent = state.versions.some((v) => v.id === state.settings.version);
-        const nextVersion = state.versions.length ? (hasCurrent ? state.settings.version : state.versions[0].id) : '';
-        if (nextVersion !== state.settings.version) {
-          const prevVersion = state.settings.version;
-          try {
-            // 走统一的保存入口，确保自动补选/清空版本时同步清理旧版本的服务器等缓存
-            await PCL.saveSettings({ version: nextVersion });
-          } catch (e) {
-            // 保存失败时主进程与渲染层都保留旧版本，不能把本地状态改成未落盘的 nextVersion
-            state.settings.version = prevVersion;
-            if (PCL.syncGameDataCaches) PCL.syncGameDataCaches(prevSettings, state.settings);
-            PCL.toast('自动切换版本失败：' + PCL.errorText(e), 'error', 4200);
+        const warnings = [];
+        if (versionsError) warnings.push('刷新版本列表失败：' + PCL.errorText(versionsError));
+        if (foldersError) warnings.push('刷新文件夹列表失败：' + PCL.errorText(foldersError));
+        if (settingsError) warnings.push('读取启动器设置失败：' + PCL.errorText(settingsError));
+        if (!versionsError && !settingsError) {
+          const hasCurrent = state.versions.some((v) => v.id === state.settings.version);
+          const nextVersion = state.versions.length ? (hasCurrent ? state.settings.version : state.versions[0].id) : '';
+          if (nextVersion !== state.settings.version) {
+            try {
+              // 走统一的保存入口，确保自动补选/清空版本时同步清理旧版本的服务器等缓存
+              await PCL.saveSettings({ version: nextVersion });
+            } catch (e) {
+              // 保存失败时主进程与渲染层都保留旧版本，不能把本地状态改成未落盘的 nextVersion
+              if (PCL.syncGameDataCaches) PCL.syncGameDataCaches(prevSettings, state.settings);
+              warnings.push('自动切换版本失败：' + PCL.errorText(e));
+            }
           }
         }
+        if (warnings.length) PCL.toast(warnings.join('；'), 'error', 4600);
         PCL.render();
       };
 
@@ -252,7 +266,7 @@
           PCL.toast(`已切换到 ${folderName(path)}`, 'success', 1400);
           if (open) API.versions.open('');
         } catch (e) {
-          PCL.toast('切换文件夹失败：' + String(e.message || e), 'error');
+          PCL.toast('切换文件夹失败：' + PCL.errorText(e), 'error');
         }
       };
 
@@ -379,7 +393,13 @@
 
       const choose = async (id) => {
         if (id === state.settings.version) return PCL.go('home');
-        await PCL.saveSettings({ version: id });
+        try {
+          await PCL.saveSettings({ version: id });
+        } catch (e) {
+          PCL.reportActionError('选用版本', e);
+          PCL.render();
+          return;
+        }
         PCL.toast(`已选用 ${id}`, 'success', 1600);
         PCL.go('home');
       };
@@ -392,16 +412,35 @@
             try {
               const r = await API.versions.del(id);
               if (r && r.ok === false) throw new Error(r.error || '版本不存在');
-              state.versions = await API.versions.list();
-              if (state.settings.version === id) {
-                // 先保存再让统一入口更新本地状态，避免旧值快照漏检版本变化而残留服务器缓存
-                await PCL.saveSettings({ version: state.versions[0] ? state.versions[0].id : '' });
-              }
-              PCL.toast('已删除', 'success', 3000);
-              PCL.render();
             } catch (e) {
-              PCL.toast('删除失败：' + String(e.message || e).replace(/^Error invoking remote method .*?: /, ''), 'error');
+              PCL.toast('删除失败：' + PCL.errorText(e), 'error', 4200);
+              return;
             }
+            const warnings = [];
+            let nextVersions = null;
+            try {
+              const list = await API.versions.list();
+              if (!Array.isArray(list)) throw new Error('版本列表返回格式异常');
+              nextVersions = list;
+              state.versions = list;
+            } catch (e) {
+              // 删除已完成，列表读不到时至少从当前缓存里去掉已删除项，供后续默认版本补选使用
+              nextVersions = (state.versions || []).filter((v) => v.id !== id);
+              state.versions = nextVersions;
+              warnings.push('刷新版本列表失败：' + PCL.errorText(e));
+            }
+            if (state.settings.version === id) {
+              const nextId = nextVersions && nextVersions.length ? nextVersions[0].id : '';
+              try {
+                // 先保存再让统一入口更新本地状态，避免旧值快照漏检版本变化而残留服务器缓存
+                await PCL.saveSettings({ version: nextId });
+              } catch (e) {
+                warnings.push('切换默认版本失败：' + PCL.errorText(e));
+              }
+            }
+            if (warnings.length) PCL.toast(`已删除 ${id}，但${warnings.join('；')}`, 'error', 5200);
+            else PCL.toast('已删除', 'success', 3000);
+            PCL.render();
           },
           '删除'
         );
@@ -478,7 +517,11 @@
               );
               if (set.has(id)) set.delete(id);
               else set.add(id);
-              await PCL.saveSettings({ starredVersions: [...set] });
+              try {
+                await PCL.saveSettings({ starredVersions: [...set] });
+              } catch (e) {
+                PCL.reportActionError('更新版本收藏', e);
+              }
               PCL.render();
             } else if (act.dataset.act === 'settings') {
               pd.vTab = 'launch';
