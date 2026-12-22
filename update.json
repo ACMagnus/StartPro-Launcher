@@ -1,8 +1,8 @@
 {
-  "version": "1.5.41",
-  "notes": "Modrinth 整合包兼容性与覆盖更准确：热门、搜索与安装都会按当前游戏版本和加载器筛选，没有兼容文件时明确报错，不再默认下载最新但不兼容的整合包；client-overrides 始终优先于同名 overrides；index 与覆盖文件都不能改写版本 JSON/JAR 与安装元数据。27 组离线回归、58 步界面冒烟、源码与 asar 真实自检及发行完整性校验 14/14 通过。",
-  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.41/StartPro-Launcher-1.5.41.zip",
-  "sha256": "559ef67883aae910e1113e2093908063dce8727b502ea20a1d57164fc908f074",
-  "size": 105469870,
+  "version": "1.5.42",
+  "notes": "整合包安装更安全：修复 CurseForge 覆盖路径绕过版本元数据保护；Modrinth 与 CurseForge 整合包在安装原版与加载器前完成路径、冲突与清单预检；失败时清理未完成版本及本轮新建底座并保留已有版本。27 组离线回归、58 步界面冒烟、源码与 asar 真实自检及发行完整性校验 14/14 通过。",
+  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.42/StartPro-Launcher-1.5.42.zip",
+  "sha256": "face7ddf1336bd81be965141dc6a4afda16667dc8725b36749b0042f6e8493b1",
+  "size": 105472411,
   "publishedAt": "2026-12-22"
 }
