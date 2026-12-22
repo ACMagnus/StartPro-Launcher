@@ -1667,4 +1667,4 @@
   - 主进程 `personal:pickSkin/pickBackground/clearBackground/pickIcon/clearIcon/pickMusic` 等 IPC 若直接 reject，目前仍主要由全局 `unhandledrejection` 提示「操作失败」，本轮未全部单独回滚与命名提示；下轮可继续逐个梳理。
   - Windows 实机 Electron、真实更新替换脚本与真实点击安装仍未在 Windows 实机验证；真实磁盘只读/占满与 Windows 文件占用场景仍需实机确认。
   - 历史遗留同前：ZIP64/分卷/特殊 ZIP、分段 `.tmp` 跨进程恢复、NeoForge/Forge 实机安装、Quilt 镜像回退（BMCLAPI 404）；下载站移动端 390px 布局不在迭代优化范围；外部网络 503/超时仍偶发（本轮源码 `StartPro-Web.html` 界面冒烟首跑遇一次 503，重跑通过）。
-- 本轮结束：2026-12-23 01:58（自 2026-12-23 01:03:59 起实际迭代约 54 分钟）。
+- 本轮结束：2026-12-23 01:57（自 2026-12-23 01:03:59 起实际迭代约 53 分钟）。
