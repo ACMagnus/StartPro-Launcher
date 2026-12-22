@@ -48,6 +48,8 @@ const scenario = {
   lanWarnings: [],
   lanStatusHandler: null,
   starmoonCalls: [],
+  modrinthPackCalls: [],
+  modrinthPackResult: { id: 'PackStub' },
   opacityCalls: [],
   iconCalls: [],
   emptyIcons: [],
@@ -292,11 +294,18 @@ const starmoonStub = {
     };
   },
 };
+const modrinthStub = {
+  installPackProject: async (opts = {}) => {
+    scenario.modrinthPackCalls.push({ ...opts });
+    return { ok: true, ...(scenario.modrinthPackResult || {}) };
+  },
+};
 const stubFiles = {
   [path.resolve(__dirname, '../core/launch.js')]: launchStub,
   [path.resolve(__dirname, '../core/java.js')]: javaStub,
   [path.resolve(__dirname, '../core/lanscan.js')]: lanscanStub,
   [path.resolve(__dirname, '../core/starmoon.js')]: starmoonStub,
+  [path.resolve(__dirname, '../core/modrinth.js')]: modrinthStub,
 };
 Module._load = function (request, parent, isMain) {
   if (request === 'electron') return electronStub;
@@ -883,7 +892,7 @@ async function main() {
     checks: [
       {
         group: 'runtime', id: 'runtime', title: '运行环境', status: 'pass',
-        detail: `StartPro 1.5.53 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
+        detail: `StartPro 1.5.54 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
       },
       {
         group: 'java', id: 'match', title: 'Java 版本匹配', status: 'warn', detail: '当前版本需要 Java 21',
@@ -898,7 +907,7 @@ async function main() {
     'diagnostics:copyReport 重算评分并把脱敏诊断与全部启动器日志写入剪贴板',
     diagCopy && diagCopy.ok === true && diagCopy.score === 92 && diagCopy.lines >= 3 && diagCopy.selectedFile === 'all'
       && diagCopy.scopeLabel === '全部日志（含轮转历史）' && diagCopy.bytes === Buffer.byteLength(diagClip, 'utf8')
-      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.53')
+      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.54')
       && diagClip.includes('综合评分: 92 / 100（通过 1 · 警告 1 · 失败 0 · 提示 0）')
       && diagClip.includes('检查结论: 发现 1 个建议优化项')
       && diagClip.includes('日志范围: 全部日志（含轮转历史）') && diagClip.includes('附带日志行数: ')
@@ -1380,6 +1389,47 @@ async function main() {
   const defaultIconWin = scenario.windows[scenario.windows.length - 1];
   ok('清除自定义图标后新窗口回退内置图标',
     !!defaultIconWin && defaultIconWin.opts.icon === defaultIconFile);
+
+  // 整合包安装完成后强制版本隔离：保存设置失败只警告，不应把已经解压完成的安装整体报成失败
+  scenario.modrinthPackResult = { id: 'PackIsoOk', assetFailures: 1, assetTotal: 4 };
+  const packOk = await call('modrinth:installPackProject', { idOrSlug: 'pack-ok', title: '正常整合包' });
+  const packOkSettings = await call('settings:get');
+  ok('整合包安装成功时保存版本隔离并同时返回资源警告',
+    packOk.ok === true && packOk.id === 'PackIsoOk'
+      && !packOk.isolationWarning
+      && /1\/4 个资源文件未下载成功/.test(packOk.warning || '')
+      && packOkSettings.versionSettings && packOkSettings.versionSettings.PackIsoOk
+      && packOkSettings.versionSettings.PackIsoOk.isolation === 'on');
+
+  const packCfgFile = path.join(paths.userData, 'config.json');
+  const packCfgMoved = packCfgFile + '.iso-probe';
+  fs.renameSync(packCfgFile, packCfgMoved);
+  fs.mkdirSync(packCfgFile);
+  let packWarn;
+  let packWarnSettings;
+  try {
+    scenario.modrinthPackResult = { id: 'PackIsoBroken' };
+    packWarn = await call('modrinth:installPackProject', { idOrSlug: 'pack-broken', title: '隔离失败整合包' });
+    packWarnSettings = await call('settings:get');
+  } finally {
+    fs.rmdirSync(packCfgFile);
+    fs.renameSync(packCfgMoved, packCfgFile);
+  }
+  ok('版本隔离保存失败时不把已完成的整合包安装报为失败，而是返回警告并回滚隔离设置',
+    packWarn.ok === true && packWarn.id === 'PackIsoBroken'
+      && /版本隔离设置保存失败/.test(packWarn.isolationWarning || '')
+      && /版本隔离/.test(packWarn.warning || '')
+      && !(packWarnSettings.versionSettings && packWarnSettings.versionSettings.PackIsoBroken));
+  const isoDone = [...sent].reverse().find((x) => x.channel === 'task:done' && x.payload && x.payload.id === 'PackIsoBroken');
+  ok('隔离保存失败时任务完成事件仍报告成功并携带版本隔离警告',
+    !!isoDone && isoDone.payload.success === true && /版本隔离设置保存失败/.test(isoDone.payload.warning || ''));
+  scenario.modrinthPackResult = { id: 'PackIsoRestored' };
+  const packRestored = await call('modrinth:installPackProject', { idOrSlug: 'pack-restored', title: '恢复后整合包' });
+  const packRestoredSettings = await call('settings:get');
+  ok('配置目录恢复可写后可正常安装整合包并保存版本隔离',
+    packRestored.ok === true && !packRestored.warning
+      && packRestoredSettings.versionSettings && packRestoredSettings.versionSettings.PackIsoRestored
+      && packRestoredSettings.versionSettings.PackIsoRestored.isolation === 'on');
 
   console.log(`\n主进程启动 IPC 集成回归：${pass}/${pass} 通过`);
 }

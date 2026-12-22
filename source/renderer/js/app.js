@@ -779,7 +779,30 @@
 
   /* ------------------------------ 任务浮窗 ------------------------------ */
   const panel = () => PCL.$('#taskPanel');
-  let tpLast = { taskId: '', at: 0, current: 0, speed: 0 };
+  // 任务浮窗按 taskId 维护各自的最新进度与取消状态：多个任务并存时，
+  // 只有新启动的任务会抢占显示，旧任务的后台进度/完成不会覆盖或隐藏当前任务。
+  const taskEntries = new Map();
+  let activeTaskId = '';
+  let taskHideTimer = null;
+  const taskKeyOf = (p) => String((p && p.taskId) || '');
+  const clearTaskHide = () => {
+    if (taskHideTimer) {
+      clearTimeout(taskHideTimer);
+      taskHideTimer = null;
+    }
+  };
+  const setTaskCancelState = (entry) => {
+    const btn = PCL.$('#tpCancel');
+    if (!btn) return;
+    btn.style.display = '';
+    if (entry && entry.cancelling) {
+      btn.disabled = true;
+      btn.textContent = '取消中…';
+    } else {
+      btn.disabled = false;
+      btn.textContent = '取消';
+    }
+  };
   const fmtBytes = (n) => {
     const v = Math.max(0, Number(n) || 0);
     if (v >= 1073741824) return `${(v / 1073741824).toFixed(2)} GB`;
@@ -793,9 +816,10 @@
     if (x >= 60) return `${Math.floor(x / 60)} 分 ${x % 60} 秒`;
     return `${x} 秒`;
   };
-  PCL.showTask = (p) => {
+  const paintTask = (entry) => {
     const el = panel();
-    el.classList.add('on');
+    if (!el || !entry) return;
+    const p = entry.data || {};
     const bytesMode = p.unit === 'bytes';
     const total = Math.max(0, Number(p.total) || 0);
     const current = Math.max(0, Number(p.current) || 0);
@@ -804,21 +828,15 @@
     let speedText = '';
     let etaText = '';
     if (bytesMode) {
-      const same = tpLast.taskId === (p.taskId || '');
-      const dt = (now - tpLast.at) / 1000;
-      if (same && dt >= 0.15 && current >= tpLast.current) {
-        const inst = (current - tpLast.current) / dt;
-        tpLast.speed = tpLast.speed ? tpLast.speed * 0.5 + inst * 0.5 : inst;
-        tpLast.at = now;
-        tpLast.current = current;
-      } else if (!same) {
-        tpLast = { taskId: p.taskId || '', at: now, current, speed: 0 };
+      const dt = (now - entry.speedAt) / 1000;
+      if (dt >= 0.15 && current >= entry.speedCurrent) {
+        const inst = (current - entry.speedCurrent) / dt;
+        entry.speed = entry.speed ? entry.speed * 0.5 + inst * 0.5 : inst;
+        entry.speedAt = now;
+        entry.speedCurrent = current;
       }
-      if (tpLast.taskId !== (p.taskId || '')) tpLast = { taskId: p.taskId || '', at: now, current, speed: 0 };
-      if (tpLast.speed > 0 && !/MB\/s/i.test(String(p.detail || ''))) speedText = ` · ${(tpLast.speed / 1048576).toFixed(1)} MB/s`;
-      if (tpLast.speed > 0 && total > current) etaText = ` · 剩余 ${fmtEta((total - current) / tpLast.speed)}`;
-    } else {
-      tpLast = { taskId: p.taskId || '', at: now, current: 0, speed: 0 };
+      if (entry.speed > 0 && !/MB\/s/i.test(String(p.detail || ''))) speedText = ` · ${(entry.speed / 1048576).toFixed(1)} MB/s`;
+      if (entry.speed > 0 && total > current) etaText = ` · 剩余 ${fmtEta((total - current) / entry.speed)}`;
     }
     PCL.$('#tpTitle').textContent = p.title || '正在处理';
     PCL.$('#tpDetail').textContent = `${p.detail || ''}${speedText}${etaText}`;
@@ -830,26 +848,93 @@
     const bar = PCL.$('#tpBar');
     bar.classList.toggle('indeterminate', !total);
     bar.firstElementChild.style.width = `${pct}%`;
-    el.dataset.taskId = p.taskId || '';
-    const cancelBtn = PCL.$('#tpCancel');
-    if (cancelBtn) {
-      cancelBtn.disabled = false;
-      cancelBtn.textContent = '取消';
-      cancelBtn.style.display = '';
+    el.dataset.taskId = entry.id;
+    setTaskCancelState(entry);
+  };
+  PCL.showTask = (p) => {
+    if (!p || typeof p !== 'object') return;
+    const el = panel();
+    if (!el) return;
+    clearTaskHide();
+    const id = taskKeyOf(p);
+    let entry = taskEntries.get(id);
+    if (!entry) {
+      // 新任务优先显示；同一任务的后续进度只刷新自己，不抢占正在显示的其他任务
+      entry = { id, data: null, speedAt: Date.now(), speedCurrent: Math.max(0, Number(p.current) || 0), speed: 0, cancelling: false };
+      taskEntries.set(id, entry);
+      activeTaskId = id;
+    } else if (!activeTaskId) {
+      activeTaskId = id;
+    }
+    entry.data = { ...p, taskId: id };
+    if (activeTaskId === id) {
+      el.classList.add('on');
+      paintTask(entry);
     }
   };
-  PCL.hideTask = () => panel().classList.remove('on');
+  PCL.finishTask = (p) => {
+    if (!p || typeof p !== 'object') return false;
+    const id = taskKeyOf(p) || activeTaskId;
+    if (!id) return false;
+    const wasShown = activeTaskId === id;
+    taskEntries.delete(id);
+    if (!wasShown) return false;
+    const remaining = [...taskEntries.keys()];
+    if (remaining.length) {
+      // 当前任务结束但还有后台任务在跑：立即切回最近启动的剩余任务，不显示“完成”也不隐藏浮窗
+      clearTaskHide();
+      activeTaskId = remaining[remaining.length - 1];
+      const el = panel();
+      if (el) el.classList.add('on');
+      paintTask(taskEntries.get(activeTaskId));
+      return true;
+    }
+    activeTaskId = '';
+    const wasCancel = !!p.cancelled || /已取消/.test(String(p.error || ''));
+    const el = panel();
+    if (!el) return true;
+    el.classList.add('on');
+    PCL.$('#tpPercent').textContent = wasCancel ? '已取消' : '完成';
+    PCL.$('#tpBar').classList.remove('indeterminate');
+    PCL.$('#tpBar').firstElementChild.style.width = wasCancel ? '0%' : '100%';
+    const cb = PCL.$('#tpCancel');
+    if (cb) cb.style.display = 'none';
+    clearTaskHide();
+    taskHideTimer = setTimeout(() => {
+      taskHideTimer = null;
+      PCL.hideTask();
+    }, wasCancel ? 900 : 1400);
+    return true;
+  };
+  PCL.hideTask = () => {
+    clearTaskHide();
+    const el = panel();
+    if (el) el.classList.remove('on');
+    if (activeTaskId) {
+      taskEntries.delete(activeTaskId);
+      activeTaskId = '';
+    }
+  };
   const tpCancel = PCL.$('#tpCancel');
   if (tpCancel) {
     tpCancel.addEventListener('click', async () => {
       if (tpCancel.disabled) return;
-      tpCancel.disabled = true;
-      tpCancel.textContent = '取消中…';
+      const id = activeTaskId || (panel() && panel().dataset.taskId) || '';
+      const entry = taskEntries.get(id);
+      if (!entry) return;
+      entry.cancelling = true;
+      setTaskCancelState(entry);
       try {
-        await API.task.cancel();
+        const r = await API.task.cancel();
+        if (r && r.ok === false) throw new Error(r.error || '取消失败');
+        if (r && r.cancelled === false) {
+          entry.cancelling = false;
+          if (activeTaskId === id) setTaskCancelState(entry);
+        }
       } catch (e) {
-        tpCancel.disabled = false;
-        tpCancel.textContent = '取消';
+        entry.cancelling = false;
+        if (activeTaskId === id) setTaskCancelState(entry);
+        PCL.toast('取消失败：' + PCL.errorText(e), 'error', 4200);
       }
     });
   }
@@ -911,15 +996,16 @@
     btnClose.addEventListener('click', () => API.win.close());
 
     // 任务进度
+    const refreshVersionsAfterTask = () => API.versions.list().then((vs) => {
+      PCL.state.versions = vs;
+      if (PCL.state.page === 'versions' || PCL.state.page === 'home') PCL.render();
+    }).catch((e) => {
+      PCL.toast('刷新版本列表失败：' + PCL.errorText(e), 'error', 4200);
+    });
     API.on('task:progress', (p) => PCL.showTask(p));
     API.on('task:done', (p) => {
+      PCL.finishTask(p);
       const wasCancel = !!p.cancelled || /已取消/.test(String(p.error || ''));
-      PCL.$('#tpPercent').textContent = wasCancel ? '已取消' : '完成';
-      PCL.$('#tpBar').classList.remove('indeterminate');
-      PCL.$('#tpBar').firstElementChild.style.width = wasCancel ? '0%' : '100%';
-      const cb = PCL.$('#tpCancel');
-      if (cb) cb.style.display = 'none';
-      setTimeout(() => PCL.hideTask(), wasCancel ? 900 : 1400);
       if (wasCancel) {
         PCL.toast(`${p.title} 已取消`, 'info', 2600);
         API.versions.list().then((vs) => {
@@ -930,10 +1016,7 @@
         // 版本安装可能部分资源文件失败：明确提示警告，而不是只显示「完成」
         if (p.warning) PCL.toast(`${p.title} 完成，但${p.warning}`, 'error', 6500);
         else PCL.toast(`${p.title} 完成`, 'success');
-        API.versions.list().then((vs) => {
-          PCL.state.versions = vs;
-          if (PCL.state.page === 'versions' || PCL.state.page === 'home') PCL.render();
-        });
+        refreshVersionsAfterTask();
       } else {
         PCL.toast(`${p.title} 失败：${p.error || '未知错误'}`, 'error', 5000);
       }

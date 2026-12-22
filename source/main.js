@@ -1236,7 +1236,7 @@ function registerIpc() {
     if (!acc || acc.type !== 'msa' || !acc.accessToken) return { ok: false };
     try {
       const res = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.53' },
+        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.54' },
         signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) return { ok: false };
@@ -2132,10 +2132,16 @@ function registerIpc() {
         onProgress: task.onProgress,
         onLog: task.log,
       });
-      markPackIsolated(r.id);
-      const warning = r.assetFailures ? `${r.assetFailures}/${r.assetTotal || r.assetFailures} 个资源文件未下载成功，可在版本菜单执行「修复」补全` : '';
+      const isolationWarning = markPackIsolated(r.id);
+      const warning = packInstallWarning(r, isolationWarning);
       task.done({ success: true, id: r.id, ...(warning ? { warning } : {}) });
-      return { ok: true, id: r.id, ...(r.assetFailures ? { assetFailures: r.assetFailures, warning } : {}) };
+      return {
+        ok: true,
+        id: r.id,
+        ...(r.assetFailures ? { assetFailures: r.assetFailures } : {}),
+        ...(isolationWarning ? { isolationWarning } : {}),
+        ...(warning ? { warning } : {}),
+      };
     } catch (err) {
       task.done({ success: false, error: String(err.message || err) });
       return { ok: false, error: String(err.message || err) };
@@ -2375,10 +2381,16 @@ function registerIpc() {
         onProgress: task.onProgress,
         onLog: task.log,
       });
-      markPackIsolated(r.id);
-      const warning = r.assetFailures ? `${r.assetFailures}/${r.assetTotal || r.assetFailures} 个资源文件未下载成功，可在版本菜单执行「修复」补全` : '';
+      const isolationWarning = markPackIsolated(r.id);
+      const warning = packInstallWarning(r, isolationWarning);
       task.done({ success: true, id: r.id, ...(warning ? { warning } : {}) });
-      return { ok: true, id: r.id, ...(r.assetFailures ? { assetFailures: r.assetFailures, warning } : {}) };
+      return {
+        ok: true,
+        id: r.id,
+        ...(r.assetFailures ? { assetFailures: r.assetFailures } : {}),
+        ...(isolationWarning ? { isolationWarning } : {}),
+        ...(warning ? { warning } : {}),
+      };
     } catch (err) {
       task.done({ success: false, error: String(err.message || err) });
       return { ok: false, error: String(err.message || err) };
@@ -2398,10 +2410,16 @@ function registerIpc() {
         onProgress: task.onProgress,
         onLog: task.log,
       });
-      markPackIsolated(r.id);
-      const warning = r.assetFailures ? `${r.assetFailures}/${r.assetTotal || r.assetFailures} 个资源文件未下载成功，可在版本菜单执行「修复」补全` : '';
+      const isolationWarning = markPackIsolated(r.id);
+      const warning = packInstallWarning(r, isolationWarning);
       task.done({ success: true, id: r.id, ...(warning ? { warning } : {}) });
-      return { ok: true, id: r.id, ...(r.assetFailures ? { assetFailures: r.assetFailures, warning } : {}) };
+      return {
+        ok: true,
+        id: r.id,
+        ...(r.assetFailures ? { assetFailures: r.assetFailures } : {}),
+        ...(isolationWarning ? { isolationWarning } : {}),
+        ...(warning ? { warning } : {}),
+      };
     } catch (err) {
       task.done({ success: false, error: String(err.message || err) });
       return { ok: false, error: String(err.message || err) };
@@ -2427,9 +2445,17 @@ function registerIpc() {
       const r = isCurse
         ? await curseforge.installPack({ ...common, key: config.get('curseForgeApiKey') })
         : await modrinth.installModpack(common);
-      markPackIsolated(r.id);
-      task.done({ success: true, id: r.id });
-      return { ok: true, id: r.id, source: isCurse ? 'curseforge' : 'modrinth' };
+      const isolationWarning = markPackIsolated(r.id);
+      const warning = packInstallWarning(r, isolationWarning);
+      task.done({ success: true, id: r.id, ...(warning ? { warning } : {}) });
+      return {
+        ok: true,
+        id: r.id,
+        source: isCurse ? 'curseforge' : 'modrinth',
+        ...(r.assetFailures ? { assetFailures: r.assetFailures } : {}),
+        ...(isolationWarning ? { isolationWarning } : {}),
+        ...(warning ? { warning } : {}),
+      };
     } catch (err) {
       task.done({ success: false, error: String(err.message || err) });
       return { ok: false, error: String(err.message || err) };
@@ -2700,11 +2726,30 @@ async function pickJava() {
   return 'java';
 }
 
-/** 整合包强制版本隔离，否则下载到版本目录的 Mod 不会被加载 */
+/** 整合包强制版本隔离，否则下载到版本目录的 Mod 不会被加载。
+ *  整合包本体此时已经解压完成，保存隔离设置失败只返回可展示的警告，不再让安装整体报失败。 */
 function markPackIsolated(id) {
-  const map = config.get('versionSettings') || {};
+  // 必须先深拷贝：直接改 config.get 返回的对象会提前污染内存配置，导致 Config.set 失败回滚也保留未落盘的隔离标记
+  const map = JSON.parse(JSON.stringify(config.get('versionSettings') || {}));
   map[id] = { ...(map[id] || {}), isolation: 'on' };
-  saveConfigPatch({ versionSettings: map });
+  try {
+    saveConfigPatch({ versionSettings: map });
+    return '';
+  } catch (e) {
+    const reason = String((e && e.message) || e || '未知错误');
+    logEvent('warn', 'install', '整合包版本隔离设置保存失败', { id, error: reason });
+    return `版本隔离设置保存失败（${reason}），请到版本设置中手动开启版本隔离，否则 Mod 可能不会加载`;
+  }
+}
+
+/** 整合包安装成功后的非致命提示：隔离设置保存失败优先说明，其次列出资源文件下载失败数量 */
+function packInstallWarning(r, isolationWarning) {
+  const parts = [];
+  if (isolationWarning) parts.push(isolationWarning);
+  if (r && r.assetFailures) {
+    parts.push(`${r.assetFailures}/${r.assetTotal || r.assetFailures} 个资源文件未下载成功，可在版本菜单执行「修复」补全`);
+  }
+  return parts.join('；');
 }
 
 async function ensureAccountToken(acc, opts = {}) {

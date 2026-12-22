@@ -160,9 +160,22 @@
       const sel = PCL.$('#accSelect', root);
       if (sel)
         sel.addEventListener('change', async () => {
-          await API.accounts.select(sel.value);
-          state.settings.account = sel.value;
-          PCL.render();
+          const prevId = (acc && acc.id) || state.settings.account || '';
+          const nextId = sel.value;
+          sel.disabled = true;
+          try {
+            await API.accounts.select(nextId);
+            state.settings.account = nextId;
+            PCL.render();
+          } catch (e) {
+            // 保存失败时下拉框已经显示新选项，必须恢复为实际生效的账号，避免界面与配置不一致
+            state.settings.account = prevId;
+            sel.value = prevId;
+            PCL.reportActionError('切换账号', e);
+            if (sel.isConnected) PCL.render();
+          } finally {
+            if (sel.isConnected) sel.disabled = false;
+          }
         });
       PCL.$('#btnAccountManage', root)?.addEventListener('click', () => manageAccountsModal());
 

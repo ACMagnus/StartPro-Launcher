@@ -931,7 +931,7 @@
   }
 
   // 整合包已经解压安装成功后：保存当前版本/刷新版本列表属于收尾步骤，失败要独立提示，不能报成“安装失败”
-  async function finishPackInstalled(state, id) {
+  async function finishPackInstalled(state, id, warning = '') {
     let switched = true;
     try {
       await PCL.saveSettings({ version: id });
@@ -944,7 +944,13 @@
     } catch (e) {
       PCL.toast('刷新版本列表失败：' + PCL.errorText(e), 'error', 5000);
     }
-    PCL.toast(switched ? `整合包已安装：${id}` : `整合包已安装：${id}（当前版本未切换）`, switched ? 'success' : 'info', 4500);
+    const notes = [];
+    if (!switched) notes.push('当前版本未切换');
+    if (warning) notes.push(warning);
+    const base = `整合包已安装：${id}`;
+    if (warning) PCL.toast(switched ? `${base}，但${warning}` : `${base}（${notes.join('；')}）`, 'error', 7000);
+    else if (!switched) PCL.toast(`${base}（当前版本未切换）`, 'info', 4500);
+    else PCL.toast(base, 'success', 4500);
   }
 
 
@@ -1469,7 +1475,7 @@
         PCL.toast('安装整合包失败：' + PCL.errorText(e), 'error', 5000);
         return;
       }
-      if (r && r.id) await finishPackInstalled(state, r.id);
+      if (r && r.id) await finishPackInstalled(state, r.id, r.warning || '');
       PCL.render();
     });
 
@@ -1504,7 +1510,7 @@
           btn.textContent = '安装';
         }
         if (r && r.id) {
-          await finishPackInstalled(state, r.id);
+          await finishPackInstalled(state, r.id, r.warning || '');
           PCL.render();
         }
       })
