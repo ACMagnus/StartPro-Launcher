@@ -1,8 +1,8 @@
 {
-  "version": "1.5.51",
-  "notes": "更新窗口按钮状态修复：仅下载成功后显示已下载，下载/安装失败或 IPC 异常时恢复按钮并提示原因。背景音乐加载增加调用序号与状态复核，快速关闭或连续切换曲目时旧请求不会误播或覆盖新曲目。ui-smoke 77 步；28 组离线回归、六环境界面冒烟、1.21.4 真实网络自检与发行完整性校验 14/14 全部通过。",
-  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.51/StartPro-Launcher-1.5.51.zip",
-  "sha256": "08a8d1f8d044564451fe84173664954e5d9757d25040730648fd389cc84a2f04",
-  "size": 105125048,
+  "version": "1.5.52",
+  "notes": "版本设置保存失败回滚与弹窗/安装异常兜底：版本详情保存失败会提示并回滚界面；确认/输入弹窗异步回调失败统一提示且不产生未处理异常；自动安装成功后立即关闭向导，保存当前版本或刷新列表失败单独提示，不再误报安装失败。ui-smoke 80 步；28 组离线回归、六环境界面冒烟、1.21.4 真实网络自检与发行完整性校验 14/14 全部通过。",
+  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.52/StartPro-Launcher-1.5.52.zip",
+  "sha256": "e71d19044c5787e71b763a028e14aa2545101f732785117e3bd9b580bd61318b",
+  "size": 105127219,
   "publishedAt": "2026-12-22"
 }
