@@ -12,6 +12,7 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const assert = require('assert');
+const AdmZip = require('adm-zip');
 
 const modPayload = Buffer.from('offline-curseforge-fabric-mod');
 const modSha1 = crypto.createHash('sha1').update(modPayload).digest('hex');
@@ -26,6 +27,13 @@ const goodDepPayload = Buffer.from('offline-curseforge-good-dep');
 const goodDepSha1 = crypto.createHash('sha1').update(goodDepPayload).digest('hex');
 const metaFailPayload = Buffer.from('offline-curseforge-meta-fail-main');
 const metaFailSha1 = crypto.createHash('sha1').update(metaFailPayload).digest('hex');
+const clientPayload = Buffer.from('offline-cf-client-jar');
+const clientSha1 = crypto.createHash('sha1').update(clientPayload).digest('hex');
+const packModPayload = Buffer.from('offline-cf-pack-mod');
+const packModSha1 = crypto.createHash('sha1').update(packModPayload).digest('hex');
+const fakeManifest = { versions: [{ id: '1.21.4', url: 'https://meta.example/1.21.4.json' }] };
+let baseMetaHits = 0;
+let baseJarHits = 0;
 
 const mods = {
   9001: {
@@ -126,6 +134,14 @@ const files = {
     gameVersions: ['1.21.4', 'Fabric'], hashes: [{ algo: 1, value: metaFailSha1 }], downloadUrl: 'https://cdn.example/meta-fail-main.jar',
     dependencies: [{ modId: 9299, fileId: 9999, relationType: 3 }],
   },
+  '9300:2001': {
+    id: 2001, modId: 9300, fileName: 'broken-pack-mod.jar', fileDate: '2026-06-01T00:00:00Z', fileLength: 7,
+    gameVersions: ['1.21.4'], hashes: [{ algo: 1, value: 'a'.repeat(40) }], downloadUrl: 'https://cdn.example/broken-pack-mod.jar',
+  },
+  '9301:2002': {
+    id: 2002, modId: 9301, fileName: 'pack-mod.jar', fileDate: '2026-06-01T00:00:00Z', fileLength: packModPayload.length,
+    gameVersions: ['1.21.4'], hashes: [{ algo: 1, value: packModSha1 }], downloadUrl: 'https://cdn.example/pack-mod.jar',
+  },
 };
 const downloads = [];
 function jsonResponse(obj) {
@@ -133,6 +149,14 @@ function jsonResponse(obj) {
 }
 global.fetch = async (url) => {
   const u = new URL(String(url));
+  if (u.hostname === 'meta.example' && u.pathname === '/1.21.4.json') {
+    baseMetaHits++;
+    return jsonResponse({
+      id: '1.21.4', type: 'release', mainClass: 'Main',
+      downloads: { client: { url: 'https://cdn.example/client.jar', sha1: clientSha1, size: clientPayload.length } },
+      libraries: [],
+    });
+  }
   if (u.hostname === 'mod.mcimirror.top') {
     if (u.pathname === '/curseforge/v1/mods/search') {
       const list = Object.values(mods);
@@ -153,6 +177,14 @@ global.fetch = async (url) => {
   }
   if (u.hostname === 'cdn.example') {
     downloads.push(u.pathname);
+    if (u.pathname === '/client.jar') {
+      baseJarHits++;
+      return new Response(clientPayload, { status: 200, headers: { 'Content-Length': String(clientPayload.length) } });
+    }
+    if (u.pathname === '/pack-mod.jar') {
+      return new Response(packModPayload, { status: 200, headers: { 'Content-Length': String(packModPayload.length) } });
+    }
+    if (u.pathname === '/broken-pack-mod.jar') return new Response('missing', { status: 404 });
     if (u.pathname === '/compat-fabric.jar') {
       return new Response(modPayload, { status: 200, headers: { 'Content-Length': String(modPayload.length) } });
     }
@@ -176,6 +208,35 @@ global.fetch = async (url) => {
   }
   throw new Error(`unexpected fetch: ${u}`);
 };
+
+function writeCfPack(file, manifest, entries = [], patches = []) {
+  const z = new AdmZip();
+  z.addFile('manifest.json', Buffer.from(JSON.stringify(manifest)));
+  for (const [name, data] of entries) z.addFile(name, Buffer.from(data));
+  const buf = z.toBuffer();
+  for (const [from, to] of patches) {
+    const a = Buffer.from(from);
+    const b = Buffer.from(to);
+    assert.strictEqual(a.length, b.length, `zip name patch length: ${from}`);
+    let idx = 0;
+    let count = 0;
+    while ((idx = buf.indexOf(a, idx)) !== -1) {
+      b.copy(buf, idx);
+      idx += a.length;
+      count++;
+    }
+    assert(count > 0, `zip entry name not found: ${from}`);
+  }
+  fs.writeFileSync(file, buf);
+}
+
+function seedBase(gameDir, version = '1.21.4') {
+  const base = path.join(gameDir, 'versions', version);
+  fs.mkdirSync(base, { recursive: true });
+  fs.writeFileSync(path.join(base, `${version}.json`), JSON.stringify({ id: version, type: 'release' }));
+  fs.writeFileSync(path.join(base, `${version}.jar`), 'seed-base-jar');
+  return base;
+}
 
 const curseforge = require('../core/curseforge');
 
@@ -305,6 +366,118 @@ function ok(name, cond) {
     } catch (e) { err = String(e.message || e); }
     ok('必需前置元数据查询失败时明确报错并回滚主文件，不把缺前置的安装当成功',
       /获取前置失败：9299:9999/.test(err) && !fs.existsSync(path.join(metaFailMods, 'meta-fail-main.jar')) && leftovers(metaFailMods).length === 0);
+
+    // 整合包预检、覆盖路径保护与失败回滚
+    const metaManifest = { name: 'Meta Pack', minecraft: { version: '1.21.4' }, files: [], overrides: 'overrides' };
+    const metaGame = path.join(root, 'pack-meta-game');
+    const metaBase = seedBase(metaGame);
+    const attackResults = [];
+    for (let i = 0; i < 2; i++) {
+      const placeholder = i === 0 ? 'overrides/aa/xx/Meta Pack.json' : 'overrides/aa/xx/META PACK.JSON';
+      const attack = i === 0 ? 'overrides/aa/../Meta Pack.json' : 'overrides/aa/../META PACK.JSON';
+      const packPath = path.join(root, `meta-attack-${i}.zip`);
+      writeCfPack(packPath, metaManifest, [[placeholder, '{"hacked":true}']], [[placeholder, attack]]);
+      let packErr = '';
+      try {
+        await curseforge.installPack({ key: 'k', filePath: packPath, name: 'Meta Pack', gameDir: metaGame, manifest: fakeManifest });
+      } catch (e) { packErr = String(e.message || e); }
+      const vdir = path.join(metaGame, 'versions', 'Meta Pack');
+      attackResults.push({ packErr, exists: fs.existsSync(vdir) });
+    }
+    ok('CurseForge 覆盖路径经规范化或大小写变体都不能改写版本元数据，失败后清理整合包目录',
+      attackResults.every((x) => /非法覆盖路径/.test(x.packErr) && !x.exists)
+        && fs.readFileSync(path.join(metaBase, '1.21.4.json'), 'utf8').includes('release'));
+
+    const preflightGame = path.join(root, 'pack-preflight-game');
+    const preflightPack = path.join(root, 'preflight-attack.zip');
+    writeCfPack(preflightPack, { ...metaManifest, name: 'Preflight Pack' }, [['overrides/aa/xx/Preflight Pack.json', 'bad']], [['overrides/aa/xx/Preflight Pack.json', 'overrides/aa/../Preflight Pack.json']]);
+    const metaHitsBeforePreflight = baseMetaHits;
+    let preflightErr = '';
+    try {
+      await curseforge.installPack({ key: 'k', filePath: preflightPack, name: 'Preflight Pack', gameDir: preflightGame, manifest: fakeManifest });
+    } catch (e) { preflightErr = String(e.message || e); }
+    ok('CurseForge 非法覆盖路径在安装基础版本前拦截，不请求版本清单也不创建任何版本目录',
+      /非法覆盖路径/.test(preflightErr)
+        && baseMetaHits === metaHitsBeforePreflight
+        && !fs.existsSync(path.join(preflightGame, 'versions', '1.21.4'))
+        && !fs.existsSync(path.join(preflightGame, 'versions', 'Preflight Pack')));
+
+    const badMetaGame = path.join(root, 'pack-badmeta-game');
+    const badMetaPack = path.join(root, 'badmeta-pack.zip');
+    writeCfPack(badMetaPack, { name: 'Missing Mod Pack', minecraft: { version: '1.21.4' }, files: [{ projectID: 9399, fileID: 9998 }], overrides: 'overrides' });
+    const metaHitsBeforeBadMeta = baseMetaHits;
+    let badMetaErr = '';
+    try {
+      await curseforge.installPack({ key: 'k', filePath: badMetaPack, name: 'Missing Mod Pack', gameDir: badMetaGame, manifest: fakeManifest });
+    } catch (e) { badMetaErr = String(e.message || e); }
+    ok('整合包清单中的 Mod 元数据无效时在安装基础版本前失败，不下载底座',
+      /404|不存在|请求失败/.test(badMetaErr)
+        && baseMetaHits === metaHitsBeforeBadMeta
+        && !fs.existsSync(path.join(badMetaGame, 'versions', '1.21.4'))
+        && !fs.existsSync(path.join(badMetaGame, 'versions', 'Missing Mod Pack')));
+
+    const conflictGame = path.join(root, 'pack-conflict-game');
+    const conflictDir = path.join(conflictGame, 'versions', 'Conflict Pack');
+    fs.mkdirSync(conflictDir, { recursive: true });
+    fs.writeFileSync(path.join(conflictDir, 'Conflict Pack.json'), '{"id":"Conflict Pack"}');
+    const conflictPack = path.join(root, 'conflict-pack.zip');
+    writeCfPack(conflictPack, { name: 'Conflict Pack', minecraft: { version: '1.21.4' }, files: [], overrides: 'overrides' });
+    const metaHitsBeforeConflict = baseMetaHits;
+    let conflictErr = '';
+    try {
+      await curseforge.installPack({ key: 'k', filePath: conflictPack, name: 'Conflict Pack', gameDir: conflictGame, manifest: fakeManifest });
+    } catch (e) { conflictErr = String(e.message || e); }
+    ok('CurseForge 同名整合包已存在时在安装基础版本前拒绝，不改动已有版本也不下载底座',
+      /整合包版本已存在/.test(conflictErr)
+        && baseMetaHits === metaHitsBeforeConflict
+        && !fs.existsSync(path.join(conflictGame, 'versions', '1.21.4'))
+        && fs.readFileSync(path.join(conflictDir, 'Conflict Pack.json'), 'utf8') === '{"id":"Conflict Pack"}');
+
+    const cleanupGame = path.join(root, 'pack-cleanup-game');
+    const cleanupPack = path.join(root, 'cleanup-pack.zip');
+    writeCfPack(cleanupPack, { name: 'Rollback Pack', minecraft: { version: '1.21.4' }, files: [{ projectID: 9300, fileID: 2001 }], overrides: 'overrides' });
+    const metaHitsBeforeCleanup = baseMetaHits;
+    let cleanupErr = '';
+    try {
+      await curseforge.installPack({ key: 'k', filePath: cleanupPack, name: 'Rollback Pack', gameDir: cleanupGame, manifest: fakeManifest });
+    } catch (e) { cleanupErr = String(e.message || e); }
+    ok('CurseForge 整合包 Mod 下载失败时清理本轮新建的基础版本与整合包目录，不留下半成品',
+      /404|下载失败|请求失败/.test(cleanupErr)
+        && baseMetaHits > metaHitsBeforeCleanup
+        && !fs.existsSync(path.join(cleanupGame, 'versions', '1.21.4'))
+        && !fs.existsSync(path.join(cleanupGame, 'versions', 'Rollback Pack')));
+
+    const keepGame = path.join(root, 'pack-keep-game');
+    const keepBase = seedBase(keepGame);
+    let keepErr = '';
+    try {
+      await curseforge.installPack({ key: 'k', filePath: cleanupPack, name: 'Rollback Keep Base', gameDir: keepGame, manifest: fakeManifest });
+    } catch (e) { keepErr = String(e.message || e); }
+    ok('CurseForge 整合包下载失败时保留安装前已存在的基础版本，仅清理未完成的整合包目录',
+      /404|下载失败|请求失败/.test(keepErr)
+        && fs.existsSync(path.join(keepBase, '1.21.4.json'))
+        && fs.existsSync(path.join(keepBase, '1.21.4.jar'))
+        && !fs.existsSync(path.join(keepGame, 'versions', 'Rollback Keep Base')));
+
+    const goodPackGame = path.join(root, 'pack-good-game');
+    const goodPackBase = seedBase(goodPackGame);
+    const goodPack = path.join(root, 'good-pack.zip');
+    writeCfPack(goodPack, {
+      name: 'Good Pack', minecraft: { version: '1.21.4' },
+      files: [{ projectID: 9301, fileID: 2002 }], overrides: 'overrides',
+    }, [['overrides/config/a.txt', 'config-a'], ['overrides/config/sub/../b.txt', 'config-b']]);
+    const packRes = await curseforge.installPack({ key: 'k', filePath: goodPack, name: 'Good Pack', gameDir: goodPackGame, manifest: fakeManifest });
+    const goodDir = path.join(goodPackGame, 'versions', 'Good Pack');
+    const goodJson = JSON.parse(fs.readFileSync(path.join(goodDir, 'Good Pack.json'), 'utf8'));
+    const goodMeta = JSON.parse(fs.readFileSync(path.join(goodDir, '.pcl2_install.json'), 'utf8'));
+    ok('CurseForge 整合包正常安装写入版本继承、Mod 与规范化覆盖文件',
+      packRes.id === 'Good Pack'
+        && goodJson.inheritsFrom === '1.21.4'
+        && goodMeta.source === 'curseforge-pack'
+        && fs.existsSync(path.join(goodPackBase, '1.21.4.json'))
+        && fs.readFileSync(path.join(goodDir, 'mods', 'pack-mod.jar')).equals(packModPayload)
+        && fs.readFileSync(path.join(goodDir, 'config', 'a.txt'), 'utf8') === 'config-a'
+        && fs.readFileSync(path.join(goodDir, 'config', 'b.txt'), 'utf8') === 'config-b');
 
     console.log(`\nCurseForge 离线回归：${passed}/${passed} 通过`);
   } finally {

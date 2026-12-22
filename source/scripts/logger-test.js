@@ -23,7 +23,7 @@ try {
   const dir = path.join(root, 'logs');
   const fixedTime = new Date('2026-12-21T07:30:00.000Z');
   const logger = createLogger({ dir, level: 'info', now: () => fixedTime, maxBytes: 1024 * 1024 });
-  ok('日志目录不存在时自动创建', !fs.existsSync(dir) && logger.info('app', '启动器已启动', { version: '1.5.41' }) === true && fs.existsSync(logger.file));
+  ok('日志目录不存在时自动创建', !fs.existsSync(dir) && logger.info('app', '启动器已启动', { version: '1.5.42' }) === true && fs.existsSync(logger.file));
   ok('默认 info 级别写入 info，debug 被过滤', logger.debug('window', '不应出现') === false && logger.info('settings', '保存设置', { keys: ['mirror'] }) === true);
   const first = fs.readFileSync(logger.file, 'utf8');
   const firstLines = first.trim().split('\n');

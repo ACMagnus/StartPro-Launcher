@@ -16,13 +16,14 @@ const { installFabric } = require('./fabric');
 const { installForge, installNeoForge } = require('./forge');
 const { installQuilt } = require('./quilt');
 const { versionDir, sanitizeVersionName } = require('./version');
+const { safeJoin, packTarget, snapshotVersionIds, cleanupNewVersionDirs } = require('./packutil');
 
 const OFFICIAL_API = 'https://api.curseforge.com/v1';
 const MIRROR_API = 'https://mod.mcimirror.top/curseforge/v1';
 const GAME_ID = 432;
 const CLASS_ID = { mod: 6, modpack: 4471, resourcepack: 12 };
 const LOADER_ID = { forge: 1, fabric: 4, quilt: 5, neoforge: 6 };
-const UA = 'StartPro/1.5.41';
+const UA = 'StartPro/1.5.42';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function normalizeKey(key) {
@@ -262,13 +263,6 @@ async function getFileSmart(projectId, fileId, key, gameVersion = '', loader = '
   return latestFile(projectId, key, gameVersion, loader, kind);
 }
 
-function safeJoin(root, rel) {
-  const dest = path.resolve(root, rel);
-  const base = path.resolve(root) + path.sep;
-  if (dest !== path.resolve(root) && !dest.startsWith(base)) throw new Error(`整合包包含非法路径：${rel}`);
-  return dest;
-}
-
 async function downloadCfFileTo(file, dest, onProgress = null) {
   await fs.promises.mkdir(path.dirname(dest), { recursive: true });
   const primary = fileUrl(file);
@@ -471,77 +465,106 @@ async function installPack(opts) {
   if (!gameVersion) throw new Error('整合包没有声明 Minecraft 版本');
   const loader = loaderSpec(packManifest);
 
-  let parentId = gameVersion;
-  if (loader && loader.type === 'fabric') {
-    const r = await installFabric({ gameVersion, loaderVersion: loader.version, gameDir, mirror, manifest, installBase: true, onProgress });
-    parentId = r.id;
-  } else if (loader && loader.type === 'forge') {
-    const r = await installForge({ mcVersion: gameVersion, forgeVersion: loader.version, gameDir, mirror, javaPath, manifest, installBase: true, onProgress, onLog });
-    parentId = r.id;
-  } else if (loader && (loader.type === 'neoforge' || loader.type === 'neo')) {
-    const r = await installNeoForge({ mcVersion: gameVersion, neoVersion: loader.version, gameDir, mirror, javaPath, manifest, installBase: true, onProgress, onLog });
-    parentId = r.id;
-  } else if (loader && loader.type === 'quilt') {
-    const r = await installQuilt({ gameVersion, loaderVersion: loader.version, gameDir, mirror, manifest, installBase: true, onProgress });
-    parentId = r.id;
-  } else {
-    await installVersion(gameVersion, { gameDir, mirror, manifest, onProgress });
-  }
-
   const packName = String(name || packManifest.name || 'CurseForge 整合包').trim() || 'CurseForge 整合包';
   let packId = sanitizeVersionName(packName, 'CurseForge Pack') || 'CurseForge Pack';
   if (!packId) packId = 'CurseForge 整合包';
-  if (packId === gameVersion || packId === parentId) packId = `${packId} (整合包)`;
+  // 与各加载器自动命名规则一致，用于在安装基础版本前完成整合包名称冲突与路径预检
+  let loaderLabel = '';
+  if (loader) {
+    if (loader.type === 'fabric') loaderLabel = 'Fabric';
+    else if (loader.type === 'forge') loaderLabel = 'Forge';
+    else if (loader.type === 'neoforge' || loader.type === 'neo') loaderLabel = 'NeoForge';
+    else if (loader.type === 'quilt') loaderLabel = 'Quilt';
+  }
+  const expectedParentId = loaderLabel ? `${gameVersion}-${loaderLabel} ${loader.version}` : gameVersion;
+  if (packId === gameVersion || packId === expectedParentId) packId = `${packId} (整合包)`;
   const vdir = versionDir(gameDir, packId);
   if (fs.existsSync(vdir)) throw new Error(`整合包版本已存在：${packId}，请先改名或删除旧版本`);
-  await fs.promises.mkdir(vdir, { recursive: true });
-  try {
-  const parentJson = path.join(versionDir(gameDir, parentId), `${parentId}.json`);
-  if (!fs.existsSync(parentJson)) throw new Error(`加载器版本信息缺失：${parentId}`);
-  await fs.promises.writeFile(
-    path.join(vdir, `${packId}.json`),
-    JSON.stringify({ id: packId, inheritsFrom: parentId, type: 'modpack' }, null, 4),
-    'utf8'
-  );
-  for (const jar of [path.join(versionDir(gameDir, parentId), `${parentId}.jar`), path.join(versionDir(gameDir, gameVersion), `${gameVersion}.jar`)]) {
-    if (fs.existsSync(jar)) {
-      await fs.promises.copyFile(jar, path.join(vdir, `${packId}.jar`));
-      break;
-    }
+
+  // 覆盖路径（含反斜杠、.. 与大小写变体）在安装基础版本/加载器之前统一预检并通过 packTarget 保护元数据
+  const overridePrefix = packOverridesPrefix(packManifest);
+  const overrides = [];
+  for (const e of zip.getEntries()) {
+    if (!e || e.isDirectory) continue;
+    const entryName = String(e.entryName || '').replace(/\\/g, '/');
+    if (!entryName.startsWith(overridePrefix)) continue;
+    const rel = entryName.slice(overridePrefix.length);
+    if (!rel) continue;
+    overrides.push({ entry: e, dest: packTarget(vdir, rel, packId) });
   }
 
+  // 先解析清单里的所有 Mod 文件元数据：无效项目/文件在安装原版与加载器之前失败，且不会开始写版本目录
   const files = (packManifest.files || []).filter((f) => f.required !== false);
-  onProgress({ phase: 'mods', title: '下载整合包内容', detail: `0/${files.length}`, current: 0, total: files.length });
+  const resolvedFiles = new Array(files.length);
   await pool(
     files,
     8,
-    async (f) => {
-      const file = await getFile(f.projectID, f.fileID, key);
-      await downloadCfFile(file, path.join(vdir, 'mods'));
-    },
-    (done, total) => onProgress({ phase: 'mods', title: '下载整合包内容', detail: `${done}/${total}`, current: done, total })
+    async (f, i) => {
+      resolvedFiles[i] = await getFile(f.projectID, f.fileID, key);
+    }
   );
 
-  const overridePrefix = packOverridesPrefix(packManifest);
-  const overrides = zip.getEntries().filter((e) => !e.isDirectory && e.entryName.startsWith(overridePrefix));
-  onProgress({ phase: 'overrides', title: '写入整合包配置', detail: `${overrides.length} 个文件`, current: 0, total: overrides.length });
-  for (const e of overrides) {
-    const rel = e.entryName.slice(overridePrefix.length);
-    if (!rel) continue;
-    if (rel === `${packId}.json` || rel === `${packId}.jar` || rel === '.pcl2_install.json') throw new Error(`整合包包含非法覆盖路径：${rel}`);
-    const dest = safeJoin(vdir, rel);
-    await fs.promises.mkdir(path.dirname(dest), { recursive: true });
-    await fs.promises.writeFile(dest, e.getData());
-  }
+  const versionsBefore = snapshotVersionIds(gameDir);
+  try {
+    let parentId = gameVersion;
+    if (loader && loader.type === 'fabric') {
+      const r = await installFabric({ gameVersion, loaderVersion: loader.version, gameDir, mirror, manifest, installBase: true, onProgress });
+      parentId = r.id;
+    } else if (loader && loader.type === 'forge') {
+      const r = await installForge({ mcVersion: gameVersion, forgeVersion: loader.version, gameDir, mirror, javaPath, manifest, installBase: true, onProgress, onLog });
+      parentId = r.id;
+    } else if (loader && (loader.type === 'neoforge' || loader.type === 'neo')) {
+      const r = await installNeoForge({ mcVersion: gameVersion, neoVersion: loader.version, gameDir, mirror, javaPath, manifest, installBase: true, onProgress, onLog });
+      parentId = r.id;
+    } else if (loader && loader.type === 'quilt') {
+      const r = await installQuilt({ gameVersion, loaderVersion: loader.version, gameDir, mirror, manifest, installBase: true, onProgress });
+      parentId = r.id;
+    } else {
+      await installVersion(gameVersion, { gameDir, mirror, manifest, onProgress });
+    }
 
-  await fs.promises.writeFile(
-    path.join(vdir, '.pcl2_install.json'),
-    JSON.stringify({ installedAt: new Date().toISOString(), source: 'curseforge-pack', baseVersion: gameVersion, parentId, loader: loader ? loader.raw : '' }, null, 2)
-  );
-  onProgress({ phase: 'finish', title: '整合包安装完成', detail: packId, current: 1, total: 1 });
-  return { id: packId, name: packName, baseVersion: gameVersion, parentId };
+    if (fs.existsSync(vdir)) throw new Error(`整合包版本已存在：${packId}，请先改名或删除旧版本`);
+    await fs.promises.mkdir(vdir, { recursive: true });
+    const parentJson = path.join(versionDir(gameDir, parentId), `${parentId}.json`);
+    if (!fs.existsSync(parentJson)) throw new Error(`加载器版本信息缺失：${parentId}`);
+    await fs.promises.writeFile(
+      path.join(vdir, `${packId}.json`),
+      JSON.stringify({ id: packId, inheritsFrom: parentId, type: 'modpack' }, null, 4),
+      'utf8'
+    );
+    for (const jar of [path.join(versionDir(gameDir, parentId), `${parentId}.jar`), path.join(versionDir(gameDir, gameVersion), `${gameVersion}.jar`)]) {
+      if (fs.existsSync(jar)) {
+        await fs.promises.copyFile(jar, path.join(vdir, `${packId}.jar`));
+        break;
+      }
+    }
+
+    onProgress({ phase: 'mods', title: '下载整合包内容', detail: `0/${resolvedFiles.length}`, current: 0, total: resolvedFiles.length });
+    await pool(
+      resolvedFiles,
+      8,
+      async (file) => {
+        await downloadCfFile(file, path.join(vdir, 'mods'));
+      },
+      (done, total) => onProgress({ phase: 'mods', title: '下载整合包内容', detail: `${done}/${total}`, current: done, total })
+    );
+
+    onProgress({ phase: 'overrides', title: '写入整合包配置', detail: `${overrides.length} 个文件`, current: 0, total: overrides.length });
+    for (const e of overrides) {
+      await fs.promises.mkdir(path.dirname(e.dest), { recursive: true });
+      await fs.promises.writeFile(e.dest, e.entry.getData());
+    }
+
+    await fs.promises.writeFile(
+      path.join(vdir, '.pcl2_install.json'),
+      JSON.stringify({ installedAt: new Date().toISOString(), source: 'curseforge-pack', baseVersion: gameVersion, parentId, loader: loader ? loader.raw : '' }, null, 2)
+    );
+    onProgress({ phase: 'finish', title: '整合包安装完成', detail: packId, current: 1, total: 1 });
+    return { id: packId, name: packName, baseVersion: gameVersion, parentId };
   } catch (e) {
+    // 删除未完成的整合包版本，并清理本轮新建的基础版本/加载器目录；预先存在的版本与共享缓存不动
     await fs.promises.rm(vdir, { recursive: true, force: true }).catch(() => {});
+    await cleanupNewVersionDirs(gameDir, versionsBefore);
     throw e;
   }
 }

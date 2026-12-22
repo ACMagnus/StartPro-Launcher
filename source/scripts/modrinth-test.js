@@ -13,6 +13,9 @@ const AdmZip = require('adm-zip');
 
 const payload = Buffer.from('offline-modrinth-resourcepack');
 const sha1 = crypto.createHash('sha1').update(payload).digest('hex');
+const clientPayload = Buffer.from('offline-client-jar');
+const clientSha1 = crypto.createHash('sha1').update(clientPayload).digest('hex');
+const fakeManifest = { versions: [{ id: '1.21.4', url: 'https://cdn.example/meta-1.21.4.json' }] };
 
 function makePackZip(index, files = []) {
   const z = new AdmZip();
@@ -162,6 +165,17 @@ global.fetch = async (url) => {
   if (verMatch) {
     const v = versionById[decodeURIComponent(verMatch[1])];
     if (v) return jsonResponse(v);
+    return { ok: false, status: 404, url: '', headers: { get: () => null }, json: async () => ({}), text: async () => 'not found', arrayBuffer: async () => Buffer.alloc(0) };
+  }
+  if (u === 'https://cdn.example/meta-1.21.4.json') {
+    return jsonResponse({
+      id: '1.21.4', type: 'release', mainClass: 'Main',
+      downloads: { client: { url: 'https://cdn.example/client.jar', sha1: clientSha1, size: clientPayload.length } },
+      libraries: [],
+    });
+  }
+  if (u === 'https://cdn.example/client.jar') return bufResponse(clientPayload);
+  if (u === 'https://cdn.example/missing-pack-mod.jar') {
     return { ok: false, status: 404, url: '', headers: { get: () => null }, json: async () => ({}), text: async () => 'not found', arrayBuffer: async () => Buffer.alloc(0) };
   }
   if (cdnBundles[u]) return bufResponse(cdnBundles[u]);
@@ -331,6 +345,90 @@ function ok(name, cond) {
     ok('index 文件不能覆盖版本 JSON/JAR 或安装元数据，失败后清理版本目录且不下载',
       protectedResults.every((x) => /非法覆盖路径/.test(x.packErr) && !x.exists)
         && !seen.slice(seenBeforeProtected).some((u) => u.includes('should-not-download.bin')));
+
+    // 整合包预检与失败清理：不合法/冲突的整合包不能先下载原版或加载器，下载失败也不能留下本轮新建的底座
+    const makeInvalidPack = (fileName, index) => {
+      const z = new AdmZip();
+      z.addFile('modrinth.index.json', Buffer.from(JSON.stringify(index)));
+      const p = path.join(root, fileName);
+      fs.writeFileSync(p, z.toBuffer());
+      return p;
+    };
+    const preflightGame = path.join(root, 'preflight-game');
+    const seenBeforePreflight = seen.length;
+    let preflightErr = '';
+    try {
+      await modrinth.installModpack({
+        filePath: makeInvalidPack('invalid-index.mrpack', {
+          formatVersion: 1, game: 'minecraft', versionId: '1', name: 'Invalid Index Pack',
+          files: [{ path: 'mods/no-url.jar', downloads: [], hashes: {} }],
+          dependencies: { minecraft: '1.21.4' },
+        }),
+        gameDir: preflightGame, manifest: fakeManifest,
+      });
+    } catch (e) { preflightErr = String(e.message || e); }
+    ok('index 缺少下载地址时在安装基础版本前失败，不请求版本清单也不创建任何版本目录',
+      /整合包文件没有下载地址/.test(preflightErr)
+        && !seen.slice(seenBeforePreflight).some((u) => u.includes('meta-1.21.4.json') || u.includes('client.jar'))
+        && !fs.existsSync(path.join(preflightGame, 'versions', '1.21.4'))
+        && !fs.existsSync(path.join(preflightGame, 'versions', 'Invalid Index Pack')));
+
+    const conflictGame = path.join(root, 'conflict-game');
+    const conflictDir = path.join(conflictGame, 'versions', 'Conflict Pack');
+    fs.mkdirSync(conflictDir, { recursive: true });
+    fs.writeFileSync(path.join(conflictDir, 'Conflict Pack.json'), '{"id":"Conflict Pack"}');
+    const seenBeforeConflict = seen.length;
+    let conflictErr = '';
+    try {
+      await modrinth.installModpack({
+        filePath: makeInvalidPack('conflict-pack.mrpack', {
+          formatVersion: 1, game: 'minecraft', versionId: '1', name: 'Conflict Pack',
+          files: [], dependencies: { minecraft: '1.21.4' },
+        }),
+        gameDir: conflictGame, manifest: fakeManifest,
+      });
+    } catch (e) { conflictErr = String(e.message || e); }
+    ok('同名整合包已存在时在安装基础版本前拒绝，不改动已有版本也不下载底座',
+      /整合包版本已存在/.test(conflictErr)
+        && !seen.slice(seenBeforeConflict).some((u) => u.includes('meta-1.21.4.json') || u.includes('client.jar'))
+        && !fs.existsSync(path.join(conflictGame, 'versions', '1.21.4'))
+        && fs.readFileSync(path.join(conflictDir, 'Conflict Pack.json'), 'utf8') === '{"id":"Conflict Pack"}');
+
+    const cleanupGame = path.join(root, 'cleanup-game');
+    const seenBeforeCleanup = seen.length;
+    let cleanupErr = '';
+    try {
+      await modrinth.installModpack({
+        filePath: makeInvalidPack('rollback-pack.mrpack', {
+          formatVersion: 1, game: 'minecraft', versionId: '1', name: 'Rollback Pack',
+          files: [{ path: 'mods/broken.jar', downloads: ['https://cdn.example/missing-pack-mod.jar'], hashes: {} }],
+          dependencies: { minecraft: '1.21.4' },
+        }),
+        gameDir: cleanupGame, manifest: fakeManifest,
+      });
+    } catch (e) { cleanupErr = String(e.message || e); }
+    ok('整合包文件下载失败时清理本轮新建的基础版本与整合包目录，不留下半成品',
+      /404|下载失败|请求失败/.test(cleanupErr)
+        && seen.slice(seenBeforeCleanup).some((u) => u.includes('meta-1.21.4.json'))
+        && !fs.existsSync(path.join(cleanupGame, 'versions', '1.21.4'))
+        && !fs.existsSync(path.join(cleanupGame, 'versions', 'Rollback Pack')));
+
+    let keepErr = '';
+    try {
+      await modrinth.installModpack({
+        filePath: makeInvalidPack('rollback-keep-base.mrpack', {
+          formatVersion: 1, game: 'minecraft', versionId: '1', name: 'Rollback Keep Base',
+          files: [{ path: 'mods/broken.jar', downloads: ['https://cdn.example/missing-pack-mod.jar'], hashes: {} }],
+          dependencies: { minecraft: '1.21.4' },
+        }),
+        gameDir, manifest: fakeManifest,
+      });
+    } catch (e) { keepErr = String(e.message || e); }
+    ok('整合包下载失败时保留安装前已存在的基础版本，仅清理未完成的整合包目录',
+      /404|下载失败|请求失败/.test(keepErr)
+        && fs.existsSync(path.join(baseDir, '1.21.4.json'))
+        && fs.existsSync(path.join(baseDir, '1.21.4.jar'))
+        && !fs.existsSync(path.join(gameDir, 'versions', 'Rollback Keep Base')));
 
     console.log(`\nModrinth 安装离线回归：${passed}/${passed} 通过`);
   } finally {
