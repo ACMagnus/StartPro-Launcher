@@ -1,8 +1,8 @@
 {
-  "version": "1.5.43",
-  "notes": "加载器安装更可靠：Fabric / Quilt / Forge / NeoForge 在安装原版或下载安装器前先做名称冲突与配置预检；配置、依赖、安装器下载或运行失败时清理本轮新建的基础版本与未完成加载器目录，保留已有版本与共享缓存。自定义名称的 Quilt 版本也能在版本列表正确识别。28 组离线回归、58 步界面冒烟、真实网络自检与发行完整性校验 14/14 通过。",
-  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.43/StartPro-Launcher-1.5.43.zip",
-  "sha256": "b2373f70c298cdf418dcaa6b8db19eddacfe378d0fa1e24097b7ef09f55a80a7",
-  "size": 105474051,
+  "version": "1.5.44",
+  "notes": "整合包与加载器识别更准确：版本列表沿 inheritsFrom 链解析自定义名称父版本的加载器，整合包展示名不再误判；导出 .mrpack 会写入父加载器的正确依赖版本；Quilt 版本新增专属淡紫羊毛方块图标。28 组离线回归（源码/发行 asar/源码包解压）、59 步界面冒烟、1.21.4 真实网络自检、Fabric/Quilt 继承链真实导出与发行完整性校验 14/14 通过。",
+  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.44/StartPro-Launcher-1.5.44.zip",
+  "sha256": "1078711112ef94a68a80262426fe58a0f71b081ecff2cb4c6b5f311e8774b5ac",
+  "size": 105476229,
   "publishedAt": "2026-12-22"
 }
