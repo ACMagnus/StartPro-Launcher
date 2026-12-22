@@ -979,7 +979,7 @@
   }
 
   function mountManual(root) {
-    PCL.$('#btnOpenVersions', root)?.addEventListener('click', () => API.versions.open(''));
+    PCL.$('#btnOpenVersions', root)?.addEventListener('click', () => PCL.openDir('打开 versions 目录', () => API.versions.open('')));
   }
 
   /* ---------------------- Mod / 资源包搜索 ---------------------- */

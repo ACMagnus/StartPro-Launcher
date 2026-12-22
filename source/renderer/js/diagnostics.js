@@ -356,7 +356,7 @@
       return;
     }
     if (fix.act === 'openDir') {
-      API.versions.open('');
+      await PCL.openDir('打开游戏目录', () => API.versions.open(''));
       return;
     }
     if (fix.act === 'showLog') {

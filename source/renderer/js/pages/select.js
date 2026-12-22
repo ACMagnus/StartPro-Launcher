@@ -255,8 +255,9 @@
 
       const activateFolder = async (path, open = false) => {
         if (!path) return;
+        const openCurrentDir = () => PCL.openDir('打开游戏目录', () => API.versions.open(''));
         if (path === state.settings.gameDir) {
-          if (open) API.versions.open('');
+          if (open) await openCurrentDir();
           return;
         }
         try {
@@ -264,10 +265,11 @@
           if (r && r.ok === false) throw new Error(r.error || '切换失败');
           await refreshData();
           PCL.toast(`已切换到 ${folderName(path)}`, 'success', 1400);
-          if (open) API.versions.open('');
         } catch (e) {
           PCL.toast('切换文件夹失败：' + PCL.errorText(e), 'error');
+          return;
         }
+        if (open) await openCurrentDir();
       };
 
       // PCL2 的文件夹操作是右键菜单，不是常驻按钮
@@ -482,7 +484,7 @@
             const action = btn.dataset.menu;
             closeMenu();
             if (action === 'use') return choose(id);
-            if (action === 'folder') return API.versions.open(id);
+            if (action === 'folder') return PCL.openDir('打开版本文件夹', () => API.versions.open(id));
             if (action === 'settings') {
               pd.vTab = 'launch';
               return PCL.go('version', { id });

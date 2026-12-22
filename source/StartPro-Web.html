@@ -3323,7 +3323,7 @@ body:has(.launch-power) .web-note{display:none}
       <div class="brand">
         <span class="brand-mark">SPL</span>
         <span class="brand-logo">StartPro</span>
-        <span class="brand-ver" id="brandVer">1.5.56</span><span class="web-tag">WEB</span>
+        <span class="brand-ver" id="brandVer">1.5.57</span><span class="web-tag">WEB</span>
       </div>
       <div class="vdtb" id="vdBar" hidden>
         <button class="vd-back" id="vdBack" title="返回">
@@ -3659,7 +3659,7 @@ window.Icons = (() => {
   ]);
 
   const MOCK_LAUNCHER_LOGS = [
-    '2026-12-21T07:30:00.000Z [INFO] [app] 启动器已启动 | {"version":"1.5.56","platform":"linux","logLevel":"info"}',
+    '2026-12-21T07:30:00.000Z [INFO] [app] 启动器已启动 | {"version":"1.5.57","platform":"linux","logLevel":"info"}',
     '2026-12-21T07:30:00.120Z [INFO] [window] 创建主窗口 | {"width":1024,"height":640}',
     '2026-12-21T07:30:01.200Z [INFO] [settings] 保存设置 | {"keys":["logLevel"],"logLevel":"debug"}',
     '2026-12-21T07:30:01.250Z [INFO] [settings] 日志级别已切换 | {"level":"debug","file":"浏览器预览不写入本地日志"}',
@@ -3669,7 +3669,7 @@ window.Icons = (() => {
     '2026-12-21T07:30:15.000Z [INFO] [settings] 保存设置 | {"keys":["aiApiKey"],"aiApiKey":"***"}',
   ];
   const MOCK_LAUNCHER_HISTORY = [
-    '2026-12-21T07:20:00.000Z [INFO] [app] 历史轮转日志：启动器上次运行记录 | {"version":"1.5.56","note":"rotated"}',
+    '2026-12-21T07:20:00.000Z [INFO] [app] 历史轮转日志：启动器上次运行记录 | {"version":"1.5.57","note":"rotated"}',
     '2026-12-21T07:20:02.000Z [INFO] [update] 更新检查完成 | {"hasUpdate":false}',
   ];
   const mockLogSummary = (lines) => {
@@ -3731,7 +3731,7 @@ window.Icons = (() => {
     const conclusion = counts.fail ? `发现 ${counts.fail} 个必须处理的问题` : counts.warn ? `发现 ${counts.warn} 个建议优化项` : '全部通过，可以放心启动';
     const text = [
       'StartPro Launcher 诊断与日志报告',
-      '启动器版本: 1.5.56',
+      '启动器版本: 1.5.57',
       '运行平台: 浏览器预览 · 网页版',
       `生成时间: ${new Date().toLocaleString('zh-CN', { hour12: false })}`,
       `诊断时间: ${new Date(result.generatedAt || Date.now()).toLocaleString('zh-CN', { hour12: false })}`,
@@ -4597,6 +4597,17 @@ window.Icons = (() => {
   };
   PCL.reportActionError = (title, e) => {
     PCL.toast(`${title ? title + '失败' : '操作失败'}：${PCL.errorText(e)}`, 'error', 5000);
+  };
+  // 打开目录等系统操作统一入口：失败时提示具体操作与清理后的原因，避免落到笼统「操作失败」
+  PCL.openDir = async (title, opener) => {
+    try {
+      const r = await opener();
+      if (r && r.ok === false) throw new Error(r.error || '打开失败');
+      return r;
+    } catch (e) {
+      PCL.reportActionError(title, e);
+      return null;
+    }
   };
 
   // 事件回调里没有显式 catch 的异步失败统一提示，避免 Promise 拒绝变成无反馈的未处理异常；
@@ -6339,8 +6350,9 @@ window.Icons = (() => {
 
       const activateFolder = async (path, open = false) => {
         if (!path) return;
+        const openCurrentDir = () => PCL.openDir('打开游戏目录', () => API.versions.open(''));
         if (path === state.settings.gameDir) {
-          if (open) API.versions.open('');
+          if (open) await openCurrentDir();
           return;
         }
         try {
@@ -6348,10 +6360,11 @@ window.Icons = (() => {
           if (r && r.ok === false) throw new Error(r.error || '切换失败');
           await refreshData();
           PCL.toast(`已切换到 ${folderName(path)}`, 'success', 1400);
-          if (open) API.versions.open('');
         } catch (e) {
           PCL.toast('切换文件夹失败：' + PCL.errorText(e), 'error');
+          return;
         }
+        if (open) await openCurrentDir();
       };
 
       // PCL2 的文件夹操作是右键菜单，不是常驻按钮
@@ -6566,7 +6579,7 @@ window.Icons = (() => {
             const action = btn.dataset.menu;
             closeMenu();
             if (action === 'use') return choose(id);
-            if (action === 'folder') return API.versions.open(id);
+            if (action === 'folder') return PCL.openDir('打开版本文件夹', () => API.versions.open(id));
             if (action === 'settings') {
               pd.vTab = 'launch';
               return PCL.go('version', { id });
@@ -6714,7 +6727,7 @@ window.Icons = (() => {
         state.versions = await API.versions.list();
         PCL.render();
       });
-      PCL.$('#btnOpenDir', root)?.addEventListener('click', () => API.versions.open(''));
+      PCL.$('#btnOpenDir', root)?.addEventListener('click', () => PCL.openDir('打开游戏目录', () => API.versions.open('')));
       PCL.$('#btnGoDownload', root)?.addEventListener('click', () => PCL.go('download'));
 
       PCL.$$('.version-row', root).forEach((row) => {
@@ -6737,7 +6750,7 @@ window.Icons = (() => {
               PCL.render();
             })();
           } else if (act === 'folder') {
-            API.versions.open(id);
+            PCL.openDir('打开版本目录', () => API.versions.open(id));
           } else if (act === 'copy') {
             PCL.prompt('复制版本', '新版本名称', `${id}-副本`, async (name) => {
               if (!name) return;
@@ -7395,7 +7408,7 @@ window.Icons = (() => {
         const b = PCL.$('#vdBanner', root);
         if (b) b.remove();
       });
-      PCL.$('#vdOpenDir2', root)?.addEventListener('click', () => API.versions.open(id));
+      PCL.$('#vdOpenDir2', root)?.addEventListener('click', () => PCL.openDir('打开版本目录', () => API.versions.open(id)));
       PCL.$('#vdRename', root)?.addEventListener('click', () => {
         const body = `<div class="set-row"><label>新版本名称</label><input class="input" id="vdRenameInput" value="${PCL.esc(id)}" maxlength="80" /></div>
           <div class="tiny muted mt-8">只修改版本文件夹、JSON 与 jar 的名称，Mod、存档和独立设置都会保留。</div>
@@ -7480,26 +7493,48 @@ window.Icons = (() => {
           }
         }
       });
-      PCL.$('#vdOpenMods', root)?.addEventListener('click', () => API.mods.open(id));
+      PCL.$('#vdOpenMods', root)?.addEventListener('click', () => PCL.openDir('打开Mod文件夹', () => API.mods.open(id)));
       PCL.$('#vdInstallLoader', root)?.addEventListener('click', () => {
         const v = (state.versions || []).find((x) => x.id === id) || { id };
         openLoaderInstall(id, v);
       });
 
+      const contentLabel = (kind) => (kind === 'mods' ? 'Mod' : kind === 'resourcepacks' ? '资源包' : '光影包');
       const ensureContent = () => {
         if (!state.pageData.content || state.pageData.content.id !== id) {
           state.pageData.content = { id, data: {} };
         }
         const data = state.pageData.content.data;
-        for (const k of ['mods', 'resourcepacks', 'shaderpacks']) if (!data[k]) data[k] = { items: [], duplicates: [], dir: '' };
+        for (const k of ['mods', 'resourcepacks', 'shaderpacks']) {
+          if (!data[k] || !Array.isArray(data[k].items)) data[k] = { items: [], duplicates: [], dir: '' };
+        }
         return data;
       };
-      const reloadContent = async (kind) => {
-        const data = ensureContent();
-        const k = kind || state.pageData.contentKind || 'mods';
-        data[k] = await API.content.list(id, k);
+      const applyContentResult = (kind, result) => {
+        if (!result || !Array.isArray(result.items)) return false;
+        ensureContent()[kind] = result;
         state.pageData.versionDetail = null;
+        return true;
+      };
+      const reloadContent = async (kind) => {
+        const k = kind || state.pageData.contentKind || 'mods';
+        const r = await API.content.list(id, k);
+        if (!r || !Array.isArray(r.items)) throw new Error('内容列表返回格式异常');
+        applyContentResult(k, r);
         await PCL.render();
+      };
+      const dropCachedContent = (kind, name) => {
+        const data = ensureContent();
+        const payload = data[kind];
+        if (!payload || !Array.isArray(payload.items)) return;
+        const base = String(name || '').replace(/\.disabled$/i, '');
+        payload.items = payload.items.filter((x) => x && x.name !== name && x.base !== base);
+        if (Array.isArray(payload.duplicates)) {
+          payload.duplicates = payload.duplicates
+            .map((g) => ({ ...g, names: (g.names || []).filter((n) => n !== name) }))
+            .filter((g) => (g.names || []).length > 1);
+        }
+        state.pageData.versionDetail = null;
       };
       PCL.$$('[data-ckey]', root).forEach((btn) =>
         btn.addEventListener('click', () => {
@@ -7510,38 +7545,116 @@ window.Icons = (() => {
       PCL.$$('[data-content-toggle]', root).forEach((btn) =>
         btn.addEventListener('click', async () => {
           const kind = state.pageData.contentKind || 'mods';
+          const label = contentLabel(kind);
+          const name = btn.dataset.contentToggle;
           const enabled = btn.dataset.enabled === '1';
+          const action = `${enabled ? '启用' : '禁用'}「${label}」`;
+          const shownName = () => {
+            const data = (state.pageData.content && state.pageData.content.data) || {};
+            const items = (data[kind] && data[kind].items) || [];
+            const base = name.replace(/\.disabled$/i, '');
+            const hit = items.find((x) => x && (x.name === name || x.base === base));
+            return hit && hit.name ? hit.name : name;
+          };
           btn.disabled = true;
+          let r;
           try {
-            await API.content.toggle(id, kind, btn.dataset.contentToggle, enabled);
-            await reloadContent(kind);
+            r = await API.content.toggle(id, kind, name, enabled);
           } catch (e) {
-            PCL.toast('状态切换失败：' + String(e.message || e), 'error');
-            btn.disabled = false;
+            PCL.reportActionError(action, e);
+            if (btn.isConnected) btn.disabled = false;
+            return;
+          }
+          // 切换接口本身返回最新列表：直接应用，避免列表刷新失败倒灌成“切换失败”
+          if (applyContentResult(kind, r)) {
+            await PCL.render();
+            PCL.toast(`已${enabled ? '启用' : '禁用'}「${shownName()}」`, 'success', 1500);
+            return;
+          }
+          try {
+            await reloadContent(kind);
+            PCL.toast(`已${enabled ? '启用' : '禁用'}「${shownName()}」`, 'success', 1500);
+          } catch (e) {
+            PCL.toast(`已${enabled ? '启用' : '禁用'}「${name}」，但刷新内容列表失败：${PCL.errorText(e)}`, 'error', 5600);
+            if (btn.isConnected) btn.disabled = false;
           }
         })
       );
       PCL.$$('[data-content-del]', root).forEach((btn) =>
         btn.addEventListener('click', () => {
           const kind = state.pageData.contentKind || 'mods';
-          const label = kind === 'mods' ? 'Mod' : kind === 'resourcepacks' ? '资源包' : '光影包';
-          PCL.confirm('删除' + label, `确定删除「${btn.dataset.contentDel}」？此操作不可撤销。`, async () => {
-            await API.content.remove(id, kind, btn.dataset.contentDel);
-            await reloadContent(kind);
+          const label = contentLabel(kind);
+          const name = btn.dataset.contentDel;
+          PCL.confirm('删除' + label, `确定删除「${name}」？此操作不可撤销。`, async () => {
+            try {
+              const r = await API.content.remove(id, kind, name);
+              if (r && r.ok === false) throw new Error(r.error || '删除失败');
+            } catch (e) {
+              PCL.reportActionError('删除「' + label + '」', e);
+              return;
+            }
+            // 删除已经生效：列表刷新失败只能提示警告，并在缓存中先移除已删除条目
+            try {
+              await reloadContent(kind);
+            } catch (e) {
+              dropCachedContent(kind, name);
+              await PCL.render();
+              PCL.toast(`已删除「${name}」，但刷新内容列表失败：${PCL.errorText(e)}`, 'error', 6000);
+              return;
+            }
+            PCL.toast(`已删除「${name}」`, 'success', 1800);
           }, '删除');
         })
       );
-      PCL.$('#vdContentEnableAll', root)?.addEventListener('click', async () => {
+      const toggleAll = async (btn, enabled) => {
+        if (!btn || btn.disabled) return;
         const kind = state.pageData.contentKind || 'mods';
-        await API.content.toggleAll(id, kind, true);
-        await reloadContent(kind);
-      });
-      PCL.$('#vdContentDisableAll', root)?.addEventListener('click', async () => {
+        const label = contentLabel(kind);
+        const action = `${enabled ? '全部启用' : '全部禁用'}「${label}」`;
+        const oldText = btn.textContent;
+        btn.disabled = true;
+        btn.textContent = enabled ? '启用中…' : '禁用中…';
+        let r;
+        try {
+          r = await API.content.toggleAll(id, kind, enabled);
+        } catch (e) {
+          PCL.reportActionError(action, e);
+          if (btn.isConnected) {
+            btn.disabled = false;
+            btn.textContent = oldText;
+          }
+          return;
+        }
+        const failed = Array.isArray(r && r.failed) ? r.failed : [];
+        if (applyContentResult(kind, r)) {
+          await PCL.render();
+        } else {
+          try {
+            await reloadContent(kind);
+          } catch (e) {
+            PCL.toast(`已请求${enabled ? '启用' : '禁用'}全部${label}，但刷新内容列表失败：${PCL.errorText(e)}`, 'error', 6000);
+            if (btn.isConnected) {
+              btn.disabled = false;
+              btn.textContent = oldText;
+            }
+            return;
+          }
+        }
+        if (failed.length) {
+          const names = failed.map((f) => (f && f.name ? f.name : String(f))).slice(0, 3).join('、');
+          const extra = failed.length > 3 ? ` 等 ${failed.length} 项` : '';
+          const reason = failed[0] && failed[0].error ? `（${PCL.errorText(failed[0].error)}）` : '';
+          PCL.toast(`已${enabled ? '启用' : '禁用'}部分${label}，但有 ${failed.length} 项失败${reason}：${names}${extra}`, 'error', 6500);
+        } else {
+          PCL.toast(`已${enabled ? '全部启用' : '全部禁用'}${label}`, 'success', 1800);
+        }
+      };
+      PCL.$('#vdContentEnableAll', root)?.addEventListener('click', (e) => toggleAll(e.currentTarget, true));
+      PCL.$('#vdContentDisableAll', root)?.addEventListener('click', (e) => toggleAll(e.currentTarget, false));
+      PCL.$('#vdContentOpen', root)?.addEventListener('click', () => {
         const kind = state.pageData.contentKind || 'mods';
-        await API.content.toggleAll(id, kind, false);
-        await reloadContent(kind);
+        PCL.openDir('打开' + contentLabel(kind) + '文件夹', () => API.content.open(id, kind));
       });
-      PCL.$('#vdContentOpen', root)?.addEventListener('click', () => API.content.open(id, state.pageData.contentKind || 'mods'));
 
       if (!state.pageData.javaList) {
         API.java.detect()
@@ -8617,7 +8730,7 @@ window.Icons = (() => {
   }
 
   function mountManual(root) {
-    PCL.$('#btnOpenVersions', root)?.addEventListener('click', () => API.versions.open(''));
+    PCL.$('#btnOpenVersions', root)?.addEventListener('click', () => PCL.openDir('打开 versions 目录', () => API.versions.open('')));
   }
 
   /* ---------------------- Mod / 资源包搜索 ---------------------- */
@@ -10907,7 +11020,7 @@ window.Icons = (() => {
           else if (act === 'update') checkUpdate();
           else if (act === 'crash') analyzeCrash();
           else if (act === 'cleaner') openCleaner();
-          else if (act === 'openDir' || act === 'openVersions') API.versions.open('');
+          else if (act === 'openDir' || act === 'openVersions') PCL.openDir(act === 'openDir' ? '打开游戏目录' : '打开 versions 目录', () => API.versions.open(''));
           else if (act === 'preview') preview();
           else if (act === 'launcherLog') showLauncherLog();
           else if (act === 'log') showLog(state);
@@ -11663,7 +11776,7 @@ window.Icons = (() => {
         body: `<div style="font-size:13px;line-height:1.9">${PCL.esc(r.error || '检查更新失败')}</div>
           <div class="tiny muted mt-8">默认使用官方 update.json；也可以在「设置 → 启动器 → 更新清单」填写自定义 JSON 地址。</div>`,
         footer: `<button class="btn" data-open-update>打开更新目录</button><button class="btn primary" data-close>知道了</button>`,
-        onMount: (wrap) => wrap.querySelector('[data-open-update]')?.addEventListener('click', () => API.update.openDir()),
+        onMount: (wrap) => wrap.querySelector('[data-open-update]')?.addEventListener('click', () => PCL.openDir('打开更新目录', () => API.update.openDir())),
       });
       return r;
     }
@@ -11683,7 +11796,7 @@ window.Icons = (() => {
         <div class="tiny muted mt-12">更新包会校验 SHA-256；安装时启动器会退出，替换完成后自动重新打开，配置和存档不受影响。</div>`,
       footer: `<button class="btn" data-open-update>打开更新目录</button><button class="btn" data-dl-update>仅下载</button><button class="btn primary" data-install-update>立即更新并重启</button>`,
       onMount: (wrap, close) => {
-        wrap.querySelector('[data-open-update]')?.addEventListener('click', () => API.update.openDir());
+        wrap.querySelector('[data-open-update]')?.addEventListener('click', () => PCL.openDir('打开更新目录', () => API.update.openDir()));
         const updateErr = (e, fallback) => {
           const msg = String((e && e.message) || e || fallback).replace(/^Error invoking remote method .*?: /, '').replace(/^Error:\s*/, '').trim();
           return msg || fallback;
@@ -12515,7 +12628,7 @@ window.Icons = (() => {
       return;
     }
     if (fix.act === 'openDir') {
-      API.versions.open('');
+      await PCL.openDir('打开游戏目录', () => API.versions.open(''));
       return;
     }
     if (fix.act === 'showLog') {
@@ -13055,7 +13168,7 @@ window.Icons = (() => {
     }
     if (action.act === 'openDir') {
       close();
-      API.versions.open('');
+      await PCL.openDir('打开游戏目录', () => API.versions.open(''));
       return;
     }
   }

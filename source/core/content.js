@@ -368,18 +368,24 @@ function remove(gameDir, kind = 'mods', name) {
 
 function toggleAll(gameDir, kind = 'mods', enabled) {
   const dir = contentDir(gameDir, kind);
-  if (!fs.existsSync(dir)) return list(gameDir, kind);
+  if (!fs.existsSync(dir)) return { ...list(gameDir, kind), failed: [] };
+  const failed = [];
   for (const name of scanNames(dir, kind)) {
     const disabled = isDisabledName(name);
     if (!!enabled === !disabled) continue;
     const base = stripDisabled(name);
     const destName = enabled ? base : base + '.disabled';
-    if (existsPayload(dir, destName)) continue;
+    if (existsPayload(dir, destName)) {
+      failed.push({ name, error: '目标文件已存在' });
+      continue;
+    }
     try {
       fs.renameSync(path.join(dir, name), path.join(dir, destName));
-    } catch {}
+    } catch (e) {
+      failed.push({ name, error: String((e && e.message) || e || '重命名失败') });
+    }
   }
-  return list(gameDir, kind);
+  return { ...list(gameDir, kind), failed };
 }
 
 /** 扫描整个游戏目录（非隔离版本用）的内容概览，供概览卡片显示 */

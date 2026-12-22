@@ -1065,10 +1065,12 @@ function registerIpc() {
     saveConfigPatch(patch);
     return { ok: true };
   });
-  handle('versions:open', (e, id) => {
+  handle('versions:open', async (e, id) => {
     const gameDir = config.get('gameDir');
     const dir = id ? versionMod.versionDir(gameDir, id) : gameDir;
-    if (fs.existsSync(dir)) shell.openPath(dir);
+    if (!fs.existsSync(dir)) throw new Error(id ? '版本目录不存在' : '游戏目录不存在');
+    const err = await shell.openPath(dir);
+    if (err) throw new Error(err);
     return dir;
   });
   handle('versions:copy', async (e, id, newName) => {
@@ -1289,7 +1291,7 @@ function registerIpc() {
     if (!acc || acc.type !== 'msa' || !acc.accessToken) return { ok: false };
     try {
       const res = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.56' },
+        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.57' },
         signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) return { ok: false };

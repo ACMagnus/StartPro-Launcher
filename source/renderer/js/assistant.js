@@ -480,7 +480,7 @@
     }
     if (action.act === 'openDir') {
       close();
-      API.versions.open('');
+      await PCL.openDir('打开游戏目录', () => API.versions.open(''));
       return;
     }
   }

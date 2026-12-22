@@ -72,7 +72,7 @@
         state.versions = await API.versions.list();
         PCL.render();
       });
-      PCL.$('#btnOpenDir', root)?.addEventListener('click', () => API.versions.open(''));
+      PCL.$('#btnOpenDir', root)?.addEventListener('click', () => PCL.openDir('打开游戏目录', () => API.versions.open('')));
       PCL.$('#btnGoDownload', root)?.addEventListener('click', () => PCL.go('download'));
 
       PCL.$$('.version-row', root).forEach((row) => {
@@ -95,7 +95,7 @@
               PCL.render();
             })();
           } else if (act === 'folder') {
-            API.versions.open(id);
+            PCL.openDir('打开版本目录', () => API.versions.open(id));
           } else if (act === 'copy') {
             PCL.prompt('复制版本', '新版本名称', `${id}-副本`, async (name) => {
               if (!name) return;
@@ -753,7 +753,7 @@
         const b = PCL.$('#vdBanner', root);
         if (b) b.remove();
       });
-      PCL.$('#vdOpenDir2', root)?.addEventListener('click', () => API.versions.open(id));
+      PCL.$('#vdOpenDir2', root)?.addEventListener('click', () => PCL.openDir('打开版本目录', () => API.versions.open(id)));
       PCL.$('#vdRename', root)?.addEventListener('click', () => {
         const body = `<div class="set-row"><label>新版本名称</label><input class="input" id="vdRenameInput" value="${PCL.esc(id)}" maxlength="80" /></div>
           <div class="tiny muted mt-8">只修改版本文件夹、JSON 与 jar 的名称，Mod、存档和独立设置都会保留。</div>
@@ -838,26 +838,48 @@
           }
         }
       });
-      PCL.$('#vdOpenMods', root)?.addEventListener('click', () => API.mods.open(id));
+      PCL.$('#vdOpenMods', root)?.addEventListener('click', () => PCL.openDir('打开Mod文件夹', () => API.mods.open(id)));
       PCL.$('#vdInstallLoader', root)?.addEventListener('click', () => {
         const v = (state.versions || []).find((x) => x.id === id) || { id };
         openLoaderInstall(id, v);
       });
 
+      const contentLabel = (kind) => (kind === 'mods' ? 'Mod' : kind === 'resourcepacks' ? '资源包' : '光影包');
       const ensureContent = () => {
         if (!state.pageData.content || state.pageData.content.id !== id) {
           state.pageData.content = { id, data: {} };
         }
         const data = state.pageData.content.data;
-        for (const k of ['mods', 'resourcepacks', 'shaderpacks']) if (!data[k]) data[k] = { items: [], duplicates: [], dir: '' };
+        for (const k of ['mods', 'resourcepacks', 'shaderpacks']) {
+          if (!data[k] || !Array.isArray(data[k].items)) data[k] = { items: [], duplicates: [], dir: '' };
+        }
         return data;
       };
-      const reloadContent = async (kind) => {
-        const data = ensureContent();
-        const k = kind || state.pageData.contentKind || 'mods';
-        data[k] = await API.content.list(id, k);
+      const applyContentResult = (kind, result) => {
+        if (!result || !Array.isArray(result.items)) return false;
+        ensureContent()[kind] = result;
         state.pageData.versionDetail = null;
+        return true;
+      };
+      const reloadContent = async (kind) => {
+        const k = kind || state.pageData.contentKind || 'mods';
+        const r = await API.content.list(id, k);
+        if (!r || !Array.isArray(r.items)) throw new Error('内容列表返回格式异常');
+        applyContentResult(k, r);
         await PCL.render();
+      };
+      const dropCachedContent = (kind, name) => {
+        const data = ensureContent();
+        const payload = data[kind];
+        if (!payload || !Array.isArray(payload.items)) return;
+        const base = String(name || '').replace(/\.disabled$/i, '');
+        payload.items = payload.items.filter((x) => x && x.name !== name && x.base !== base);
+        if (Array.isArray(payload.duplicates)) {
+          payload.duplicates = payload.duplicates
+            .map((g) => ({ ...g, names: (g.names || []).filter((n) => n !== name) }))
+            .filter((g) => (g.names || []).length > 1);
+        }
+        state.pageData.versionDetail = null;
       };
       PCL.$$('[data-ckey]', root).forEach((btn) =>
         btn.addEventListener('click', () => {
@@ -868,38 +890,116 @@
       PCL.$$('[data-content-toggle]', root).forEach((btn) =>
         btn.addEventListener('click', async () => {
           const kind = state.pageData.contentKind || 'mods';
+          const label = contentLabel(kind);
+          const name = btn.dataset.contentToggle;
           const enabled = btn.dataset.enabled === '1';
+          const action = `${enabled ? '启用' : '禁用'}「${label}」`;
+          const shownName = () => {
+            const data = (state.pageData.content && state.pageData.content.data) || {};
+            const items = (data[kind] && data[kind].items) || [];
+            const base = name.replace(/\.disabled$/i, '');
+            const hit = items.find((x) => x && (x.name === name || x.base === base));
+            return hit && hit.name ? hit.name : name;
+          };
           btn.disabled = true;
+          let r;
           try {
-            await API.content.toggle(id, kind, btn.dataset.contentToggle, enabled);
-            await reloadContent(kind);
+            r = await API.content.toggle(id, kind, name, enabled);
           } catch (e) {
-            PCL.toast('状态切换失败：' + String(e.message || e), 'error');
-            btn.disabled = false;
+            PCL.reportActionError(action, e);
+            if (btn.isConnected) btn.disabled = false;
+            return;
+          }
+          // 切换接口本身返回最新列表：直接应用，避免列表刷新失败倒灌成“切换失败”
+          if (applyContentResult(kind, r)) {
+            await PCL.render();
+            PCL.toast(`已${enabled ? '启用' : '禁用'}「${shownName()}」`, 'success', 1500);
+            return;
+          }
+          try {
+            await reloadContent(kind);
+            PCL.toast(`已${enabled ? '启用' : '禁用'}「${shownName()}」`, 'success', 1500);
+          } catch (e) {
+            PCL.toast(`已${enabled ? '启用' : '禁用'}「${name}」，但刷新内容列表失败：${PCL.errorText(e)}`, 'error', 5600);
+            if (btn.isConnected) btn.disabled = false;
           }
         })
       );
       PCL.$$('[data-content-del]', root).forEach((btn) =>
         btn.addEventListener('click', () => {
           const kind = state.pageData.contentKind || 'mods';
-          const label = kind === 'mods' ? 'Mod' : kind === 'resourcepacks' ? '资源包' : '光影包';
-          PCL.confirm('删除' + label, `确定删除「${btn.dataset.contentDel}」？此操作不可撤销。`, async () => {
-            await API.content.remove(id, kind, btn.dataset.contentDel);
-            await reloadContent(kind);
+          const label = contentLabel(kind);
+          const name = btn.dataset.contentDel;
+          PCL.confirm('删除' + label, `确定删除「${name}」？此操作不可撤销。`, async () => {
+            try {
+              const r = await API.content.remove(id, kind, name);
+              if (r && r.ok === false) throw new Error(r.error || '删除失败');
+            } catch (e) {
+              PCL.reportActionError('删除「' + label + '」', e);
+              return;
+            }
+            // 删除已经生效：列表刷新失败只能提示警告，并在缓存中先移除已删除条目
+            try {
+              await reloadContent(kind);
+            } catch (e) {
+              dropCachedContent(kind, name);
+              await PCL.render();
+              PCL.toast(`已删除「${name}」，但刷新内容列表失败：${PCL.errorText(e)}`, 'error', 6000);
+              return;
+            }
+            PCL.toast(`已删除「${name}」`, 'success', 1800);
           }, '删除');
         })
       );
-      PCL.$('#vdContentEnableAll', root)?.addEventListener('click', async () => {
+      const toggleAll = async (btn, enabled) => {
+        if (!btn || btn.disabled) return;
         const kind = state.pageData.contentKind || 'mods';
-        await API.content.toggleAll(id, kind, true);
-        await reloadContent(kind);
-      });
-      PCL.$('#vdContentDisableAll', root)?.addEventListener('click', async () => {
+        const label = contentLabel(kind);
+        const action = `${enabled ? '全部启用' : '全部禁用'}「${label}」`;
+        const oldText = btn.textContent;
+        btn.disabled = true;
+        btn.textContent = enabled ? '启用中…' : '禁用中…';
+        let r;
+        try {
+          r = await API.content.toggleAll(id, kind, enabled);
+        } catch (e) {
+          PCL.reportActionError(action, e);
+          if (btn.isConnected) {
+            btn.disabled = false;
+            btn.textContent = oldText;
+          }
+          return;
+        }
+        const failed = Array.isArray(r && r.failed) ? r.failed : [];
+        if (applyContentResult(kind, r)) {
+          await PCL.render();
+        } else {
+          try {
+            await reloadContent(kind);
+          } catch (e) {
+            PCL.toast(`已请求${enabled ? '启用' : '禁用'}全部${label}，但刷新内容列表失败：${PCL.errorText(e)}`, 'error', 6000);
+            if (btn.isConnected) {
+              btn.disabled = false;
+              btn.textContent = oldText;
+            }
+            return;
+          }
+        }
+        if (failed.length) {
+          const names = failed.map((f) => (f && f.name ? f.name : String(f))).slice(0, 3).join('、');
+          const extra = failed.length > 3 ? ` 等 ${failed.length} 项` : '';
+          const reason = failed[0] && failed[0].error ? `（${PCL.errorText(failed[0].error)}）` : '';
+          PCL.toast(`已${enabled ? '启用' : '禁用'}部分${label}，但有 ${failed.length} 项失败${reason}：${names}${extra}`, 'error', 6500);
+        } else {
+          PCL.toast(`已${enabled ? '全部启用' : '全部禁用'}${label}`, 'success', 1800);
+        }
+      };
+      PCL.$('#vdContentEnableAll', root)?.addEventListener('click', (e) => toggleAll(e.currentTarget, true));
+      PCL.$('#vdContentDisableAll', root)?.addEventListener('click', (e) => toggleAll(e.currentTarget, false));
+      PCL.$('#vdContentOpen', root)?.addEventListener('click', () => {
         const kind = state.pageData.contentKind || 'mods';
-        await API.content.toggleAll(id, kind, false);
-        await reloadContent(kind);
+        PCL.openDir('打开' + contentLabel(kind) + '文件夹', () => API.content.open(id, kind));
       });
-      PCL.$('#vdContentOpen', root)?.addEventListener('click', () => API.content.open(id, state.pageData.contentKind || 'mods'));
 
       if (!state.pageData.javaList) {
         API.java.detect()

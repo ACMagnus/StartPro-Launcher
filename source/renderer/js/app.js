@@ -178,6 +178,17 @@
   PCL.reportActionError = (title, e) => {
     PCL.toast(`${title ? title + '失败' : '操作失败'}：${PCL.errorText(e)}`, 'error', 5000);
   };
+  // 打开目录等系统操作统一入口：失败时提示具体操作与清理后的原因，避免落到笼统「操作失败」
+  PCL.openDir = async (title, opener) => {
+    try {
+      const r = await opener();
+      if (r && r.ok === false) throw new Error(r.error || '打开失败');
+      return r;
+    } catch (e) {
+      PCL.reportActionError(title, e);
+      return null;
+    }
+  };
 
   // 事件回调里没有显式 catch 的异步失败统一提示，避免 Promise 拒绝变成无反馈的未处理异常；
   // 调用方自己 try/catch 时会展示更具体的提示，不会进入这里。

@@ -57,6 +57,7 @@ const scenario = {
   displays: [{ id: 1, workArea: { x: 0, y: 0, width: 1920, height: 1080 } }],
   appListeners: {},
   openedPaths: [],
+  openPathError: '',
 };
 
 class FakeWebContents {
@@ -167,7 +168,7 @@ const electronStub = {
     },
     on() {},
   },
-  shell: { openExternal() {}, openPath: async (p) => { scenario.openedPaths.push(p); return ''; } },
+  shell: { openExternal() {}, openPath: async (p) => { scenario.openedPaths.push(p); return scenario.openPathError || ''; } },
   dialog: {
     showSaveDialog: async () => (scenario.saveDialogPath ? { canceled: false, filePath: scenario.saveDialogPath } : { canceled: true }),
     showOpenDialog: async () => (scenario.openDialogPath ? { canceled: false, filePaths: [scenario.openDialogPath] } : { canceled: true, filePaths: [] }),
@@ -892,7 +893,7 @@ async function main() {
     checks: [
       {
         group: 'runtime', id: 'runtime', title: '运行环境', status: 'pass',
-        detail: `StartPro 1.5.56 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
+        detail: `StartPro 1.5.57 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
       },
       {
         group: 'java', id: 'match', title: 'Java 版本匹配', status: 'warn', detail: '当前版本需要 Java 21',
@@ -907,7 +908,7 @@ async function main() {
     'diagnostics:copyReport 重算评分并把脱敏诊断与全部启动器日志写入剪贴板',
     diagCopy && diagCopy.ok === true && diagCopy.score === 92 && diagCopy.lines >= 3 && diagCopy.selectedFile === 'all'
       && diagCopy.scopeLabel === '全部日志（含轮转历史）' && diagCopy.bytes === Buffer.byteLength(diagClip, 'utf8')
-      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.56')
+      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.57')
       && diagClip.includes('综合评分: 92 / 100（通过 1 · 警告 1 · 失败 0 · 提示 0）')
       && diagClip.includes('检查结论: 发现 1 个建议优化项')
       && diagClip.includes('日志范围: 全部日志（含轮转历史）') && diagClip.includes('附带日志行数: ')
@@ -1522,6 +1523,21 @@ async function main() {
     packRestored.ok === true && !packRestored.warning
       && packRestoredSettings.versionSettings && packRestoredSettings.versionSettings.PackIsoRestored
       && packRestoredSettings.versionSettings.PackIsoRestored.isolation === 'on');
+
+  // 版本/游戏目录打开：等待 shell.openPath 并把失败或目录不存在明确返回给界面
+  scenario.openedPaths.length = 0;
+  scenario.openPathError = '';
+  const openedGameDir = await call('versions:open', '');
+  ok('打开游戏目录会等待 shell.openPath 并返回实际目录',
+    openedGameDir === gameDir && scenario.openedPaths.includes(gameDir));
+  scenario.openPathError = '没有权限打开文件夹';
+  const failedOpenDir = await settle(call('versions:open', ''));
+  ok('打开目录失败时返回明确错误而不是静默成功',
+    !!(failedOpenDir.error && /没有权限打开文件夹/.test(failedOpenDir.error.message || '')));
+  scenario.openPathError = '';
+  const missingOpenDir = await settle(call('versions:open', '不存在-打开测试'));
+  ok('版本目录不存在时拒绝打开并说明目录不存在',
+    !!(missingOpenDir.error && /版本目录不存在/.test(missingOpenDir.error.message || '')));
 
   console.log(`\n主进程启动 IPC 集成回归：${pass}/${pass} 通过`);
 }

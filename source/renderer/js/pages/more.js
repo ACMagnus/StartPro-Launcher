@@ -274,7 +274,7 @@
           else if (act === 'update') checkUpdate();
           else if (act === 'crash') analyzeCrash();
           else if (act === 'cleaner') openCleaner();
-          else if (act === 'openDir' || act === 'openVersions') API.versions.open('');
+          else if (act === 'openDir' || act === 'openVersions') PCL.openDir(act === 'openDir' ? '打开游戏目录' : '打开 versions 目录', () => API.versions.open(''));
           else if (act === 'preview') preview();
           else if (act === 'launcherLog') showLauncherLog();
           else if (act === 'log') showLog(state);
@@ -1030,7 +1030,7 @@
         body: `<div style="font-size:13px;line-height:1.9">${PCL.esc(r.error || '检查更新失败')}</div>
           <div class="tiny muted mt-8">默认使用官方 update.json；也可以在「设置 → 启动器 → 更新清单」填写自定义 JSON 地址。</div>`,
         footer: `<button class="btn" data-open-update>打开更新目录</button><button class="btn primary" data-close>知道了</button>`,
-        onMount: (wrap) => wrap.querySelector('[data-open-update]')?.addEventListener('click', () => API.update.openDir()),
+        onMount: (wrap) => wrap.querySelector('[data-open-update]')?.addEventListener('click', () => PCL.openDir('打开更新目录', () => API.update.openDir())),
       });
       return r;
     }
@@ -1050,7 +1050,7 @@
         <div class="tiny muted mt-12">更新包会校验 SHA-256；安装时启动器会退出，替换完成后自动重新打开，配置和存档不受影响。</div>`,
       footer: `<button class="btn" data-open-update>打开更新目录</button><button class="btn" data-dl-update>仅下载</button><button class="btn primary" data-install-update>立即更新并重启</button>`,
       onMount: (wrap, close) => {
-        wrap.querySelector('[data-open-update]')?.addEventListener('click', () => API.update.openDir());
+        wrap.querySelector('[data-open-update]')?.addEventListener('click', () => PCL.openDir('打开更新目录', () => API.update.openDir()));
         const updateErr = (e, fallback) => {
           const msg = String((e && e.message) || e || fallback).replace(/^Error invoking remote method .*?: /, '').replace(/^Error:\s*/, '').trim();
           return msg || fallback;

@@ -111,6 +111,14 @@ function makePackZip(file, pack) {
     fs.mkdirSync(path.join(rpDir, 'Pack 1.0.disabled'), { recursive: true });
     fs.mkdirSync(path.join(rpDir, 'Pack 1.0'), { recursive: true });
     throws(() => content.toggle(gameDir, 'resourcepacks', 'Pack 1.0', false), /目标文件已存在/, '目标名称已被占用时拒绝覆盖');
+    const collision = content.toggleAll(gameDir, 'resourcepacks', true);
+    ok('批量启用遇到目标名称冲突时跳过并记录失败项',
+      Array.isArray(collision.failed)
+      && collision.failed.length === 1
+      && collision.failed[0].name === 'Pack 1.0.disabled'
+      && /目标文件已存在/.test(collision.failed[0].error)
+      && collision.items.some((x) => x.name === 'Pack 1.0' && x.enabled)
+      && collision.items.some((x) => x.name === 'Pack 1.0.disabled' && !x.enabled));
     fs.rmSync(path.join(rpDir, 'Pack 1.0.disabled'), { recursive: true, force: true });
 
     fs.mkdirSync(path.join(modsDir, 'BadDir.jar'), { recursive: true });
