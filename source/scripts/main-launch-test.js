@@ -892,7 +892,7 @@ async function main() {
     checks: [
       {
         group: 'runtime', id: 'runtime', title: '运行环境', status: 'pass',
-        detail: `StartPro 1.5.55 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
+        detail: `StartPro 1.5.56 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
       },
       {
         group: 'java', id: 'match', title: 'Java 版本匹配', status: 'warn', detail: '当前版本需要 Java 21',
@@ -907,7 +907,7 @@ async function main() {
     'diagnostics:copyReport 重算评分并把脱敏诊断与全部启动器日志写入剪贴板',
     diagCopy && diagCopy.ok === true && diagCopy.score === 92 && diagCopy.lines >= 3 && diagCopy.selectedFile === 'all'
       && diagCopy.scopeLabel === '全部日志（含轮转历史）' && diagCopy.bytes === Buffer.byteLength(diagClip, 'utf8')
-      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.55')
+      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.56')
       && diagClip.includes('综合评分: 92 / 100（通过 1 · 警告 1 · 失败 0 · 提示 0）')
       && diagClip.includes('检查结论: 发现 1 个建议优化项')
       && diagClip.includes('日志范围: 全部日志（含轮转历史）') && diagClip.includes('附带日志行数: ')
@@ -1389,6 +1389,98 @@ async function main() {
   const defaultIconWin = scenario.windows[scenario.windows.length - 1];
   ok('清除自定义图标后新窗口回退内置图标',
     !!defaultIconWin && defaultIconWin.opts.icon === defaultIconFile);
+
+  // 11b. 个性化文件替换与配置保存的一致性：配置写盘失败时不能让磁盘文件先被覆盖或留下孤儿文件
+  const personalCfgFile = path.join(paths.userData, 'config.json');
+  const personalCfgMoved = personalCfgFile + '.personal-probe';
+  const backupResidue = (dir) => {
+    try { return fs.readdirSync(dir).filter((n) => n.includes('.spl-backup-')); } catch { return []; }
+  };
+  const withBrokenConfig = async (fn) => {
+    fs.renameSync(personalCfgFile, personalCfgMoved);
+    fs.mkdirSync(personalCfgFile);
+    try {
+      const res = await settle(Promise.resolve().then(fn));
+      const settingsAfter = await call('settings:get');
+      return { res, settingsAfter };
+    } finally {
+      fs.rmdirSync(personalCfgFile);
+      fs.renameSync(personalCfgMoved, personalCfgFile);
+    }
+  };
+
+  const oldBgSrc = path.join(tmp, 'bg-old.png');
+  fs.writeFileSync(oldBgSrc, Buffer.from('OLD-BG-CONTENT'));
+  scenario.openDialogPath = oldBgSrc;
+  const pickedBgOld = await call('personal:pickBackground');
+  const bgSavedPath = path.join(paths.userData, 'background', 'background.png');
+  const newBgSrc = path.join(tmp, 'bg-new.png');
+  fs.writeFileSync(newBgSrc, Buffer.from('NEW-BG-CONTENT'));
+  scenario.openDialogPath = newBgSrc;
+  const failedBg = await withBrokenConfig(() => call('personal:pickBackground'));
+  ok('背景替换时配置保存失败会回滚旧图片与设置，不覆盖已有背景文件',
+    pickedBgOld.ok === true && pickedBgOld.path === bgSavedPath
+      && !!failedBg.res.error && /保存配置失败/.test(failedBg.res.error.message || '')
+      && failedBg.settingsAfter.backgroundImage === bgSavedPath
+      && fs.readFileSync(bgSavedPath).toString() === 'OLD-BG-CONTENT'
+      && backupResidue(path.dirname(bgSavedPath)).length === 0);
+
+  const newIconSrc = path.join(tmp, 'icon-new.png');
+  fs.writeFileSync(newIconSrc, Buffer.from('NEW-ICON-CONTENT'));
+  const iconFileInUse = path.join(paths.userData, 'icon', 'icon.png');
+  const iconCallsBeforeFail = scenario.iconCalls.length;
+  scenario.openDialogPath = newIconSrc;
+  const failedIcon = await withBrokenConfig(() => call('personal:pickIcon'));
+  ok('更换图标时配置保存失败会恢复旧图标文件且不应用新图标',
+    !!failedIcon.res.error && /保存配置失败/.test(failedIcon.res.error.message || '')
+      && failedIcon.settingsAfter.launcherIcon === ''
+      && fs.readFileSync(iconFileInUse).toString() === 'fake-icon'
+      && scenario.iconCalls.length === iconCallsBeforeFail
+      && backupResidue(path.dirname(iconFileInUse)).length === 0);
+
+  const musicDir = path.join(paths.userData, 'music');
+  fs.rmSync(musicDir, { recursive: true, force: true });
+  const musicSrc = path.join(tmp, 'music-new.ogg');
+  fs.writeFileSync(musicSrc, Buffer.from('NEW-MUSIC-CONTENT'));
+  scenario.openDialogPath = musicSrc;
+  const failedMusic = await withBrokenConfig(() => call('personal:pickMusic'));
+  const musicDest = path.join(musicDir, 'background.ogg');
+  ok('首次选择音乐时配置保存失败会清理已复制的新文件，不留孤儿文件',
+    !!failedMusic.res.error && /保存配置失败/.test(failedMusic.res.error.message || '')
+      && failedMusic.settingsAfter.backgroundMusic === ''
+      && !fs.existsSync(musicDest)
+      && backupResidue(musicDir).length === 0);
+  scenario.openDialogPath = musicSrc;
+  const pickedMusic = await call('personal:pickMusic');
+  const musicSettings = await call('settings:get');
+  ok('配置恢复可写后可正常选择音乐并保存路径',
+    pickedMusic.ok === true && pickedMusic.path === musicDest
+      && musicSettings.backgroundMusic === musicDest
+      && fs.readFileSync(musicDest).toString() === 'NEW-MUSIC-CONTENT'
+      && backupResidue(musicDir).length === 0);
+
+  const skinDir = path.join(paths.userData, 'skin');
+  fs.rmSync(skinDir, { recursive: true, force: true });
+  const skinSrc = path.join(tmp, 'skin-new.png');
+  fs.writeFileSync(skinSrc, Buffer.from('SKIN-PIXELS'));
+  const skinBefore = await call('settings:get');
+  scenario.openDialogPath = skinSrc;
+  const failedSkin = await withBrokenConfig(() => call('personal:pickSkin'));
+  const skinDest = path.join(skinDir, 'skin.png');
+  ok('首次选择皮肤时配置保存失败会清理新文件且不写入 custom 模型',
+    !!failedSkin.res.error && /保存配置失败/.test(failedSkin.res.error.message || '')
+      && failedSkin.settingsAfter.skinFile === (skinBefore.skinFile || '')
+      && failedSkin.settingsAfter.skinModel === (skinBefore.skinModel || 'random')
+      && !fs.existsSync(skinDest)
+      && backupResidue(skinDir).length === 0);
+  scenario.openDialogPath = skinSrc;
+  const pickedSkin = await call('personal:pickSkin');
+  const skinSettings = await call('settings:get');
+  ok('配置恢复可写后可正常选择皮肤并切换为自定义模型',
+    pickedSkin.ok === true && pickedSkin.path === skinDest
+      && skinSettings.skinFile === skinDest && skinSettings.skinModel === 'custom'
+      && backupResidue(skinDir).length === 0);
+  delete scenario.openDialogPath;
 
   // 整合包安装完成后强制版本隔离：保存设置失败只警告，不应把已经解压完成的安装整体报成失败
   scenario.modrinthPackResult = { id: 'PackIsoOk', assetFailures: 1, assetTotal: 4 };

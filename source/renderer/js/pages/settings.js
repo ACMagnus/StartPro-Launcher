@@ -272,9 +272,15 @@
     PCL.$$('[data-skin]', root).forEach((el) =>
       el.addEventListener('click', async () => {
         if (el.dataset.skin === 'custom' && !state.settings.skinFile) {
-          const r = await API.personal.pickSkin();
-          if (!r.ok) {
-            if (!r.cancelled) PCL.toast(r.error || '选择皮肤失败', 'error');
+          let r;
+          try {
+            r = await API.personal.pickSkin();
+          } catch (e) {
+            PCL.reportActionError('选择皮肤', e);
+            return;
+          }
+          if (!r || !r.ok) {
+            if (!r || !r.cancelled) PCL.toast((r && r.error) || '选择皮肤失败', 'error');
             return;
           }
           await applyPickedSkin(r);
@@ -286,9 +292,15 @@
       })
     );
     PCL.$('#setSkinPick', root)?.addEventListener('click', async () => {
-      const r = await API.personal.pickSkin();
-      if (!r.ok) {
-        if (!r.cancelled) PCL.toast(r.error || '选择皮肤失败', 'error');
+      let r;
+      try {
+        r = await API.personal.pickSkin();
+      } catch (e) {
+        PCL.reportActionError('选择皮肤', e);
+        return;
+      }
+      if (!r || !r.ok) {
+        if (!r || !r.cancelled) PCL.toast((r && r.error) || '选择皮肤失败', 'error');
         return;
       }
       await applyPickedSkin(r);
@@ -656,32 +668,77 @@
       })
     );
     PCL.$('#persBgPick', root)?.addEventListener('click', async () => {
-      const r = await API.personal.pickBackground();
-      if (!r.ok) {
-        if (!r.cancelled) PCL.toast(r.error || '选择背景失败', 'error');
+      let r;
+      try {
+        r = await API.personal.pickBackground();
+      } catch (e) {
+        PCL.reportActionError('选择背景', e);
+        return;
+      }
+      if (!r || !r.ok) {
+        if (!r || !r.cancelled) PCL.toast((r && r.error) || '选择背景失败', 'error');
         return;
       }
       PCL.state.settings.backgroundImage = r.path;
       PCL.state.settings.backgroundCleared = false;
-      await PCL.applyPersonal();
+      try {
+        await PCL.applyPersonal();
+      } catch (e) {
+        PCL.toast('背景已更新，但刷新背景预览失败：' + PCL.errorText(e), 'error', 4500);
+        PCL.render();
+        return;
+      }
       PCL.toast('背景已更新', 'success');
       PCL.render();
     });
-    PCL.$('#persBgFolder', root)?.addEventListener('click', () => API.personal.openDir('background'));
+    PCL.$('#persBgFolder', root)?.addEventListener('click', async () => {
+      try {
+        await API.personal.openDir('background');
+      } catch (e) {
+        PCL.reportActionError('打开背景文件夹', e);
+      }
+    });
     PCL.$('#persBgRefresh', root)?.addEventListener('click', async () => {
-      await PCL.applyPersonal();
+      try {
+        await PCL.applyPersonal();
+      } catch (e) {
+        PCL.reportActionError('刷新背景', e);
+        return;
+      }
       PCL.toast('已刷新背景', 'success', 1600);
     });
     PCL.$('#persBgClear', root)?.addEventListener('click', async () => {
-      await API.personal.clearBackground();
+      let r;
+      try {
+        r = await API.personal.clearBackground();
+      } catch (e) {
+        PCL.reportActionError('清除背景', e);
+        return;
+      }
+      if (r && r.ok === false) {
+        PCL.toast('清除背景失败：' + (r.error || '未知错误'), 'error', 4500);
+        return;
+      }
       PCL.state.settings.backgroundImage = '';
       PCL.state.settings.backgroundCleared = true;
-      await PCL.applyPersonal();
+      try {
+        await PCL.applyPersonal();
+      } catch (e) {
+        PCL.toast('背景已清除，但刷新背景显示失败：' + PCL.errorText(e), 'error', 4500);
+        PCL.render();
+        return;
+      }
       PCL.toast('已清除背景', 'success');
       PCL.render();
     });
     PCL.$('#persIconPick', root)?.addEventListener('click', async () => {
-      const r = await API.personal.pickIcon();
+      let r;
+      try {
+        r = await API.personal.pickIcon();
+      } catch (e) {
+        PCL.reportActionError('设置启动器图标', e);
+        return;
+      }
       if (!r || !r.ok) {
         if (!r || !r.cancelled) PCL.toast((r && r.error) || '设置启动器图标失败', 'error');
         return;
@@ -691,7 +748,13 @@
       PCL.render();
     });
     PCL.$('#persIconClear', root)?.addEventListener('click', async () => {
-      const r = await API.personal.clearIcon();
+      let r;
+      try {
+        r = await API.personal.clearIcon();
+      } catch (e) {
+        PCL.reportActionError('恢复默认图标', e);
+        return;
+      }
       if (!r || !r.ok) {
         PCL.toast((r && r.error) || '恢复默认图标失败', 'error');
         return;
@@ -701,9 +764,15 @@
       PCL.render();
     });
     PCL.$('#persMusicPick', root)?.addEventListener('click', async () => {
-      const r = await API.personal.pickMusic();
-      if (!r.ok) {
-        if (!r.cancelled) PCL.toast(r.error || '选择音乐失败', 'error');
+      let r;
+      try {
+        r = await API.personal.pickMusic();
+      } catch (e) {
+        PCL.reportActionError('选择背景音乐', e);
+        return;
+      }
+      if (!r || !r.ok) {
+        if (!r || !r.cancelled) PCL.toast((r && r.error) || '选择音乐失败', 'error');
         return;
       }
       PCL.state.settings.backgroundMusic = r.path;

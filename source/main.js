@@ -221,7 +221,7 @@ function latestBackgroundFile(dir) {
   return latest;
 }
 
-async function pickPersonalFile(kind, filters, subdir, filename, validateFile) {
+async function pickPersonalFile(kind, filters, subdir, filename, validateFile, commitPatch) {
   const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters });
   if (r.canceled || !r.filePaths[0]) return null;
   const src = r.filePaths[0];
@@ -233,8 +233,43 @@ async function pickPersonalFile(kind, filters, subdir, filename, validateFile) {
   const dir = path.join(config.root, subdir);
   await fsp.mkdir(dir, { recursive: true });
   const dest = path.join(dir, `${filename}${ext}`);
-  await fsp.copyFile(src, dest);
-  return { path: dest, dataUrl: await personalDataUrl(dest), name: path.basename(src) };
+  // 固定目标文件可能已经有旧内容：先备份再覆盖。配置严格保存失败时恢复旧文件，
+  // 避免出现“界面提示保存失败、配置仍是旧路径，但磁盘上的旧图片/皮肤/音乐已被覆盖”。
+  const backup = `${dest}.spl-backup-${process.pid}-${Date.now()}`;
+  let existed = false;
+  let backedUp = false;
+  let wroteDest = false;
+  try {
+    const st = await fsp.stat(dest).catch(() => null);
+    existed = !!(st && st.isFile());
+    if (existed) {
+      await fsp.copyFile(dest, backup);
+      backedUp = true;
+    }
+    wroteDest = true;
+    await fsp.copyFile(src, dest);
+    const picked = { path: dest, dataUrl: await personalDataUrl(dest), name: path.basename(src) };
+    if (typeof commitPatch === 'function') commitPatch(picked);
+    if (backedUp) await fsp.rm(backup, { force: true }).catch(() => {});
+    return picked;
+  } catch (err) {
+    let restoreError = null;
+    if (wroteDest) {
+      try {
+        if (backedUp) await fsp.copyFile(backup, dest);
+        else if (!existed) await fsp.rm(dest, { force: true });
+        else throw new Error('旧文件备份缺失');
+      } catch (e) {
+        restoreError = e;
+      }
+    }
+    await fsp.rm(backup, { force: true }).catch(() => {});
+    if (restoreError) {
+      const detail = String((err && err.message) || err);
+      throw new Error(`${detail}；旧个性化文件恢复失败：${String(restoreError.message || restoreError)}`);
+    }
+    throw err;
+  }
 }
 
 function effectiveLaunch(id) {
@@ -1163,9 +1198,15 @@ function registerIpc() {
     return { ok: true };
   });
   handle('personal:pickBackground', async () => {
-    const picked = await pickPersonalFile('background', [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'] }], 'background', 'background');
+    const picked = await pickPersonalFile(
+      'background',
+      [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'] }],
+      'background',
+      'background',
+      null,
+      (p) => saveConfigPatch({ backgroundImage: p.path, backgroundCleared: false })
+    );
     if (!picked) return { ok: false, cancelled: true };
-    saveConfigPatch({ backgroundImage: picked.path, backgroundCleared: false });
     return { ok: true, ...picked };
   });
   handle('personal:getBackground', async () => {
@@ -1187,9 +1228,15 @@ function registerIpc() {
     return { ok: true };
   });
   handle('personal:pickMusic', async () => {
-    const picked = await pickPersonalFile('music', [{ name: '音频', extensions: ['mp3', 'ogg', 'wav', 'm4a'] }], 'music', 'background');
+    const picked = await pickPersonalFile(
+      'music',
+      [{ name: '音频', extensions: ['mp3', 'ogg', 'wav', 'm4a'] }],
+      'music',
+      'background',
+      null,
+      (p) => saveConfigPatch({ backgroundMusic: p.path })
+    );
     if (!picked) return { ok: false, cancelled: true };
-    saveConfigPatch({ backgroundMusic: picked.path });
     return { ok: true, ...picked };
   });
   handle('personal:getMusic', async () => {
@@ -1206,9 +1253,15 @@ function registerIpc() {
     return { ok: true };
   });
   handle('personal:pickSkin', async () => {
-    const picked = await pickPersonalFile('skin', [{ name: 'Minecraft 皮肤', extensions: ['png'] }], 'skin', 'skin');
+    const picked = await pickPersonalFile(
+      'skin',
+      [{ name: 'Minecraft 皮肤', extensions: ['png'] }],
+      'skin',
+      'skin',
+      null,
+      (p) => saveConfigPatch({ skinFile: p.path, skinModel: 'custom' })
+    );
     if (!picked) return { ok: false, cancelled: true };
-    saveConfigPatch({ skinFile: picked.path, skinModel: 'custom' });
     return { ok: true, ...picked };
   });
   handle('personal:getSkin', async () => {
@@ -1236,7 +1289,7 @@ function registerIpc() {
     if (!acc || acc.type !== 'msa' || !acc.accessToken) return { ok: false };
     try {
       const res = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.55' },
+        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.56' },
         signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) return { ok: false };
@@ -1259,11 +1312,11 @@ function registerIpc() {
       [{ name: '图标图片', extensions: ['png', 'jpg', 'jpeg', 'ico', 'webp'] }],
       'icon',
       'icon',
-      (src) => (loadLauncherIconImage(src) ? '' : '选择的图片无法作为启动器图标，请换一张有效的 PNG / JPG / ICO 图片')
+      (src) => (loadLauncherIconImage(src) ? '' : '选择的图片无法作为启动器图标，请换一张有效的 PNG / JPG / ICO 图片'),
+      (p) => saveConfigPatch({ launcherIcon: p.path })
     );
     if (!picked) return { ok: false, cancelled: true };
     if (picked.error) return { ok: false, error: picked.error };
-    saveConfigPatch({ launcherIcon: picked.path });
     applyLauncherIconToWindow(loadLauncherIconImage(picked.path));
     return { ok: true, ...picked };
   });
