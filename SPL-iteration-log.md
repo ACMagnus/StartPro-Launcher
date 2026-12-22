@@ -1188,3 +1188,35 @@
   - Modrinth/CurseForge 整合包安装失败时可能留下此前已安装的基础游戏/加载器底座（整合包自身 vdir 已在 `catch` 中清理）；Quilt 兼容策略、ZIP64/分卷/特殊 ZIP、NeoForge 实机安装、分段 `.tmp` 跨进程恢复、`msaCancel` 30 分钟 TTL 清理仍为后续候选。
   - 下载站移动端 390px 布局此前只是截图观察，未做布局修改（下载站网页不在迭代优化范围内）。
 - 本轮结束：2026-12-22 10:27（自 2026-12-22 09:55:12 起实际迭代约 31 分 48 秒，满足不少于 30 分钟约束）。
+
+### 1.5.42：整合包预检、CurseForge 覆盖路径保护与失败底座清理
+
+- 起始检查：2026-12-22 11:05:01 开始；仓库工作区干净，`origin/main` 与本地一致为 `05652db`（1.5.41 日志提交），源码版本 1.5.41，两份迭代日志逐字节一致，无错峰轮改动。上轮 1.5.41 已完整发布并同步。
+- 确认的问题与复现：
+  1. **CurseForge 整合包覆盖路径可绕过版本元数据保护**：旧实现只用未规范化的 `rel === '<整合包名>.json'` 直接比较覆盖路径；原始 ZIP 条目 `overrides/sub/../Meta Pack.json` 经 `safeJoin` 规范化后落到版本目录根的 `Meta Pack.json`，覆盖了 `inheritsFrom`，安装仍返回成功。离线复现中安装成功但 `Meta Pack.json` 变成 `{"hacked":true}`，版本无法正常继承/启动；Windows 上大小写不同（如 `META PACK.JSON`）同样可绕过。
+  2. **非法整合包先安装基础版本/加载器，再在写入阶段失败**：Modrinth `installModpack` 在检查 index 文件下载地址、目录冲突之前就调用 `installVersion`；离线夹具复现缺少下载地址的非法整合包已下载安装 1.21.4 基础版本后才报错。CurseForge `installPack` 同样在解析 Mod 元数据、预检覆盖路径之前就安装原版/加载器；同名整合包冲突也在底座安装后才检查。
+  3. **整合包失败留下本轮新建的基础版本/加载器目录**：Modrinth/CurseForge 失败时只删除整合包自身 vdir，基础版本与加载器目录残留，版本列表出现未要求的半成品底座；Modrinth/CurseForge 打包整合包下载失败即可复现。
+- 改动：
+  1. **共享整合包路径工具**：新增 `core/packutil.js`，统一导出 `safeJoin`、`normalizePackPath`、`packTarget`、`snapshotVersionIds`、`cleanupNewVersionDirs`。`normalizePackPath` 先统一反斜杠、用 `path.posix.normalize` 折叠 `.`/`..`，拒绝空路径、越界、绝对路径；`packTarget` 再对 `<整合包名>.json`、`<整合包名>.jar`、`.pcl2_install.json` 做大小写不敏感保护。Modrinth 与 CurseForge 改用同一套实现，移除各自重复的 `safeJoin`/`packTarget`。
+  2. **CurseForge 整合包加固**：`installPack` 覆盖条目先统一反斜杠再匹配 `manifest.overrides` 前缀，逐个经 `packTarget` 预检后保存目标路径；清单中全部 Mod 文件在安装底座前通过 `getFile` 预解析元数据（无效项目/文件提前失败）；同名整合包冲突、非法覆盖路径均在安装原版/加载器前拒绝；写入阶段只使用预检过的目标路径。
+  3. **Modrinth 整合包预检**：`installModpack` 在安装基础版本/加载器前按各加载器自动命名规则推算父版本 id，提前完成同名整合包冲突检查、index `files[]` 路径/下载地址校验（经 `packTarget` 保护元数据）与 `overrides`/`client-overrides` 全部目标路径校验；非法整合包不再下载安装底座。
+  4. **失败清理本轮新建版本**：两个平台在进入安装流程前用 `snapshotVersionIds(gameDir)` 记录已存在版本目录；失败时删除未完成整合包目录，并调用 `cleanupNewVersionDirs` 只清理本轮新出现的版本目录，安装前已存在的基础版本/加载器与共享 `libraries`/`assets` 缓存保留不动。
+  5. **测试与文档**：`scripts/modrinth-test.js` 15→19 项（缺少下载地址的 index 在安装底座前失败且不请求版本清单/客户端、同名整合包冲突提前拒绝、下载失败清理本轮新建基础版本、下载失败保留预先存在基础版本并清理整合包目录）；`scripts/curseforge-test.js` 22→29 项（`../` 与大小写变体覆盖路径均不能改写元数据、非法覆盖路径提前失败不装底座、无效 Mod 元数据提前失败不装底座、同名冲突提前拒绝、下载失败清理新建底座、下载失败保留已有底座、正常整合包写入继承/Mod/规范化覆盖文件）；源码版本号与 UA 升至 1.5.42（涉及 `core/accounts.js`、`core/curseforge.js`、`core/diagnostics.js`、`core/modrinth.js`、`core/net.js`、`main.js`、`package.json`、`package-lock.json`、`renderer/index.html`、`renderer/js/api.js` 及诊断/日志测试样例）；`source/README.md` 新增 `## v1.5.42 修复`，更新整合包说明、测试计数与 verify-release 路径；`site-repo/README.md` 与 `source/README.md` 逐字节一致；`运行说明.txt` 升 1.5.42；重建 `StartPro-Web.html` 为 676,915 B（内容随版本号更新，SHA-256 变化）。
+- 验证（全部在发布前完成）：
+  - **语法/格式**：83 个 JS 文件 `node --check` 全部通过（`JS_CHECKED=83 FAIL=0`）；`git diff --check` 通过。
+  - **离线回归**：27 组离线回归在源码（`NODE_PATH` 指向外部 `adm-zip`）、发行 asar 解包（`env -u NODE_PATH`）与源码包解压（`NODE_PATH` 指向外部 `adm-zip`）三环境全部通过（均 `TOTAL=27 FAIL=0`，`/tmp/spl1542-{source,asar,srcunzip}-summary.txt`）。重点计数：Modrinth 19/19、CurseForge 29/29、main-launch 95/95、lan 20/20、accounts 22/22、config 35/35、net 41/41、updater 19/19、window-state 19/19、logger 21/21、log-viewer 17/17、version 39/39、servers 25/25、repair 31、content 23、launch-session 24/24、java 19/19、diagnostics-report 18/18、installer 13/13、install 7/7、saves 6/6、starmoon 6/6、crash 7/7、authlib 4/4、packexport 18/18、launch 与 diagnostics 通过。
+  - **界面回归**：58 步 `ui-smoke.js` 在 7 种页面/包环境全部通过且无 JS 异常：源码 `renderer/index.html`、源码 `StartPro-Web.html`、发行 asar 解包页面、发行目录 `StartPro-Web.html`、源码包解压页面、源码包解压 `StartPro-Web.html`、完整包解压目录 `StartPro-Web.html`（`/tmp/spl1542-ui-{source,sourceweb,asar,releaseweb,srcunzip,srcweb,fullweb}.log`）。
+  - **真实网络自检**：源码与发行 asar 解包环境分别执行 `node scripts/selftest.js 1.21.4 --full` 均通过：客户端 27.0 MB SHA-1 一致、资源 4041/4041、classpath 71 项 / Java 21、Fabric 0.20.1 合并 classpath 79 项、Modrinth 搜索 39 条首条 Sodium、启动参数 `-Dminecraft.launcher.version=1.5.42`、启动链路 OK（源码 28.9 s、asar 17.5 s；`/tmp/spl1542-selftest-{source,asar}.log`）。
+  - **发行校验**：`resources/app.asar` 1,714,690 B、92 条目（含 `adm-zip@0.5.18` 23 条目、全部 36 个 core 模块含新增 `packutil.js`）、版本 1.5.42、SHA-256 `de60c2997f609c0745d617d0b3f2fbf80a50283f08f6d8821c315f797db80b46`；`StartPro-Web.html` 676,915 B、SHA-256 `8a7b6a6c7d788f0ca7d418fe2a6dfc4c196852da953567b8f0bea54b31663a27`；完整包 105,472,411 B、SHA-256 `face7ddf1336bd81be965141dc6a4afda16667dc8725b36749b0042f6e8493b1`；源码包 1,106,725 B、108 条目（无 `node_modules`）、SHA-256 `0349a0fea5580619c626036856c7e8e3aad5268f2a9ec265b5a52eae7e0f0bb6`；校验文件 197 B、SHA-256 `1c523de76e1727fe70fc9bcef646adae75c45d47ca06a9f5c5f3e291072b7a85`；两包 `unzip -tq` 无错误；`verify-release.js` 14/14 通过（发行目录与完整包解压副本均通过：`/tmp/spl1542-verify-release.log`、`/tmp/spl1542-verify-release-full.log`）。
+  - **在线更新链路实测**：发布后用线上默认 `update.json` 运行 `core/updater.js`：`check('', '1.5.41')` 识别 1.5.42（hasUpdate=true、size 105,472,411、SHA-256 `face7ddf...`、URL 指向 `v1.5.42` 完整包）；`stageUpdate` 用时 8.3 s 完成下载、SHA-256/size 校验并解压成功，暂存目录含 `StartPro Launcher.exe`、`resources/app.asar`（1,714,690 B）、`start.bat` 与 `StartPro-Web.html`（676,915 B），输出 `ONLINE_UPDATE_CHAIN_OK`（`/tmp/spl1542-online-update.log`）。
+  - **线上核对**：Pages latest build 状态 `built`、部署提交 `480f6914af12026fb43d47390da0962300e04661`、updated_at `2026-12-22T03:31:17Z`；带 cache-busting 拉取线上 `index.html` 与 `SHA256SUMS.txt` 均与仓库逐字节一致；线上 `update.json` 返回 1.5.42（105,472,411 B / `face7ddf...`）；三个 Release 附件直链 HEAD 均 302→200，Content-Length 分别 105,472,411 / 1,106,725 / 197；Release `v1.5.42` 非 draft、非 prerelease、为 GitHub latest，published_at `2026-12-22T03:30:05Z`（北京时间 11:30:05），三附件均 uploaded 且大小与本地一致。
+- 发布：是，已发布 v1.5.42（https://github.com/ACMagnus/StartPro-Launcher/releases/tag/v1.5.42 ）。功能提交 `e4b40cc7382d14ab3d8c8616f6b6dbe1d2095fbb`（`Release 1.5.42: preflight and roll back pack installs`），tag `v1.5.42`（tag 对象 `26d9a5de5dc5516b2983f93e95efb7d3f5b9c001`）指向该提交；下载站同步提交 `480f6914af12026fb43d47390da0962300e04661`（`Sync download site to 1.5.42`）；日志提交随后推送，均在 `origin/main`（下载站同步包含 `index.html`、`update.json`、`SHA256SUMS.txt`）。
+  - `StartPro-Launcher-1.5.42.zip`（105,472,411 B）SHA-256：`face7ddf1336bd81be965141dc6a4afda16667dc8725b36749b0042f6e8493b1`。
+  - `StartPro-Launcher-1.5.42-source.zip`（1,106,725 B、108 条目、无 `node_modules`）SHA-256：`0349a0fea5580619c626036856c7e8e3aad5268f2a9ec265b5a52eae7e0f0bb6`。
+  - `StartPro-Launcher-1.5.42-SHA256SUMS.txt`（197 B）SHA-256：`1c523de76e1727fe70fc9bcef646adae75c45d47ca06a9f5c5f3e291072b7a85`。
+  - 下载站同步内容：`index.html` 导航/首屏/流程说明/下载卡及 4 处下载链接切到 1.5.42，更新文件名/日期文案与两项 SHA-256，新增 1.5.42 当前日志卡并把 1.5.41 改为“版本回顾”；`update.json` version 1.5.42、size 105472411、sha `face7ddf...`、url 指向 `v1.5.42` 完整包、publishedAt `2026-12-22`；`SHA256SUMS.txt` 同步新校验文件。
+- 遗留/下轮优先：
+  - Windows 实机 Electron 行为与真实点击下载安装整合包仍待验收；本轮整合包路径/预检/回滚为离线 ZIP 与 fetch 桩验证，未在 Windows 文件锁环境实测。
+  - 整合包失败时共享 `libraries`/`assets` 缓存保留是有意设计（可复用且避免误删其他版本共用数据）；若未来需要一并回收新增共享缓存，应单独评估引用计数。
+  - Quilt 兼容策略、ZIP64/分卷/特殊 ZIP、NeoForge 实机安装、分段 `.tmp` 跨进程恢复、`msaCancel` 30 分钟 TTL 清理仍为后续候选；下载站移动端布局不在本轮优化范围。
+- 本轮结束：2026-12-22 11:35（自 2026-12-22 11:05:01 起实际迭代约 30 分 40 秒，满足不少于 30 分钟约束）。
