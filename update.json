@@ -1,8 +1,8 @@
 {
-  "version": "1.5.46",
-  "notes": "设置页即时生效修复：切换全局版本隔离后立即清理内容/版本详情/服务器缓存并刷新版本列表；选择自定义皮肤后同步本地模型与文件并立即应用个人化外观。28 组离线回归（源码/发行 asar/源码包解压）、六环境 63 步界面冒烟、1.21.4 真实网络自检与发行完整性校验 14/14 通过。",
-  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.46/StartPro-Launcher-1.5.46.zip",
-  "sha256": "7583dca8090ffe6c4db0dfc8f6baf7df69b4491d336a54cf161cd7910252a225",
-  "size": 105479027,
+  "version": "1.5.47",
+  "notes": "自定义启动器图标与截图缩略图修复：设置页可自选图标、立即生效、重启沿用并恢复默认，无效图片不会覆盖配置；截图缩略图失败后重渲染不再重复请求，手动刷新可重试。config-test 40 项、main-launch-test 103 项、ui-smoke 65 步；28 组离线回归、六环境界面冒烟、1.21.4 真实网络自检与发行完整性校验 14/14 全部通过。",
+  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.47/StartPro-Launcher-1.5.47.zip",
+  "sha256": "06c5f5da508c60b2a22877ff0b87f420457d6da1c77d24516c9ad2465649d58c",
+  "size": 105481526,
   "publishedAt": "2026-12-22"
 }
