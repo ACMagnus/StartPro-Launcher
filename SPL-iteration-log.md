@@ -2076,3 +2076,43 @@
   - `dirSize()` 仍忽略符号链接；`versions/<id>` 为悬空或指向普通文件的软链接已在空间清理提示，但存档/截图根级别的异常软链接目录暂无专门提示。
   - 历史遗留同前：ZIP64/分卷/特殊 ZIP、分段 `.tmp` 跨进程恢复、NeoForge/Forge 实机安装、Quilt 镜像回退（BMCLAPI 404）；下载站移动端 390px 布局不在迭代优化范围；外部网络 503/超时偶发。
 - 本轮结束：2026-12-23 12:45（自 2026-12-23 12:06:35 起实际迭代约 39 分钟）。
+
+### 1.5.67：软链接别名删除同步真实目标与本地回收站跨磁盘回退
+
+- 起始检查：2026-12-23 13:03:17 开始；工作区干净，`HEAD=origin/main=199ed34a9d6182b2a69bac957a17ca1c501a03a9`（`Log 1.5.66 iteration`），远端无新提交；源码 `package.json` 为 1.5.66；两份迭代日志逐字节一致，末尾为 1.5.66 记录。确认两项遗留可用性/稳定性问题：
+  1. 1.5.66 起列表会展示仍位于存档根或截图根内的软链接别名，但删除仍只移动别名软链接本身。若别名指向嵌套的真实存档/截图，界面提示“已移到回收站”后真实数据仍留在磁盘；旧代码实测 `OLD_ALIAS_MOVED {"linkStillExists":false,"realStillExists":true,"trashHasLevel":true}`（`spl1567-old-probe.log`）。
+  2. 存档根或版本目录通过软链接放到其他磁盘、系统回收站又不可用时，`moveToLocalTrash()` 直接 `rename()` 会因跨设备失败；旧代码实测 `OLD_CROSS_DEVICE {"error":"EXDEV","sourceStillExists":true}`（`spl1567-old-probe.log`）。
+- 旧代码复现：把更新后的 `scripts/{trash,saves,screenshots,main-launch}-test.js` 复制到 1.5.66 基线副本 `.spl1567-old` 运行，全部 RC=1：
+  - `spl1567-old-trash-test.log`：找不到新增导出 `resolveTrashEntry`；
+  - `spl1567-old-saves-test.log`：失败于“列表只展示一次存档根内软链接别名对应的世界并优先真实目录…”（旧列表没有 `isAlias`）；
+  - `spl1567-old-screenshots-test.log`：失败于“同一根内图片软链接别名不重复收录并优先真实文件”（旧列表没有 `isAlias`）；
+  - `spl1567-old-main-launch-test.log`：失败于“删除软链接别名存档时移动其真实目标并移除别名…”（旧主进程把别名软链本身交给回收站，真实目录仍在）。
+- 本轮改动：
+  - `core/trash.js`：`resolveTrashEntry(target)` 对普通条目原样返回，对软链接别名解析并返回真实目标 `source` 与别名 `alias`，悬空别名报“软链接别名已失效或目标不存在，无法删除”；`removeSymlinkAlias(linkPath)` 只移除仍为软链接的别名路径（Windows 目录 junction 回退 `rmdir`），若路径已被替换成真实文件/目录则拒绝误删；`moveToLocalTrash()` 在 `rename` 返回 `EXDEV` 时改用 `fsp.cp` 递归复制到 `.spl-trash`，复制失败清理半成品并保留源，复制成功后再删除源，删除源失败会提示且不丢失回收站完整副本。
+  - `main.js`：`trashOrLocal()` 先调用 `resolveTrashEntry`，把真实目标交给系统回收站或本地回收站；若原条目是软链接别名，移动成功后调用 `removeSymlinkAlias` 清理别名，返回 `isAlias:true`、`aliasRemoved:true`；别名清理失败时返回 `aliasRemoved:false` 与 `aliasError`，不吞掉已完成的回收站操作。
+  - `core/saves.js` / `core/screenshots.js`：列表条目新增 `isAlias` 标记（真实条目为 false，软链接别名条目为 true），真实路径去重与边界校验规则保持不变。
+  - `renderer/js/pages/more.js`：存档与截图删除按钮带别名标记；别名条目确认弹窗说明“会移动别名指向的真实存档/图片并移除别名”，成功 toast 显示“已移到回收站，并已移除软链接别名”；`aliasRemoved:false` 时用错误 toast 显示具体失败原因。
+  - 测试：`scripts/trash-test.js` 10→16 项（别名解析返回真实目标、普通目录不标记、悬空别名报错、只移除别名保留真实目录、拒绝清理被替换成真实目录的路径、跨磁盘复制后删除及内容校验）；`scripts/saves-test.js` 20→21 项（只以软链接别名暴露的嵌套存档标记 `isAlias` 并可按别名路径校验）；`scripts/screenshots-test.js` 11 项（真实/别名截图 `isAlias` 标记校验）；`scripts/main-launch-test.js` 136→139 项（`shell.trashItem` 测试桩成功时真实移除目标；IPC 删除别名存档/截图移动真实目标并移除别名、返回 `isAlias`/`aliasRemoved`；系统回收站不可用时真实目标完整进入 `.spl-trash` 且别名移除）；`scripts/ui-smoke.js` 106→107 步（别名存档删除确认说明真实目标并提示已移除别名）。
+  - 版本与文档：`package.json`、`package-lock.json`、`main.js` UA、`core/{accounts,curseforge,diagnostics,modrinth,net}.js`、`renderer/index.html`、`renderer/js/api.js`、`scripts/{diagnostics-report-test,logger-test,log-viewer-test,main-launch-test,ui-smoke}.js`、`运行说明.txt` 原 1.5.66 引用统一升至 1.5.67；两份 README 同步（逐字节一致：当前版本 1.5.67、新增 `## v1.5.67 修复`、测试计数与覆盖说明更新、`verify-release` 示例路径切到 1.5.67）；`node scripts/build-web.js` 重建 `StartPro-Web.html` 702,327 B（4 处 1.5.67、0 处 1.5.66，SHA-256 `ed230809f3158867e85f67c58b2889f64a045fb19020b37fe179300c77ed204b`）。
+- 发布前验证（全部通过）：
+  - 语法：89 个 JS 文件 `node --check` 全部通过；`git diff --check` 通过。
+  - 离线回归：31 组在源码、asar 解包 `.spl1567-asar-env`（`env -u NODE_PATH`）、源码包解压 `.spl1567-src-unzip` 三环境全部 `TOTAL=31 FAIL=0`（`spl1567-tests-src.log`、`spl1567-tests-asar.log`（尾行 `ENV=.spl1567-asar-env TOTAL=31 FAIL=0`）、`spl1567-tests-src-unzip.log`（尾行 `ENV=.spl1567-src-unzip TOTAL=31 FAIL=0`））。计数：accounts 22、authlib 4、cleaner 12、config 43、content 24、crash 14、curseforge 29、diagnostics-report 18、diagnostics 通过、installer 13、install 7、java 19、lan 20、launch-session 24、launch 通过、loader 26、logger 21、log-viewer 17、main-launch 139、modrinth 19、net 41、packexport 22、repair 31、saves 21、screenshots 11、servers 25、starmoon 6、trash 16、updater 19、version 47、window-state 19。
+  - 界面冒烟：107 步在 6 个环境全部通过（每份日志 107 个 ` … ok`、尾行「界面冒烟测试通过：无 JS 异常」、最终 RC=0）：源码 `renderer/index.html`（`spl1567-ui-src.log`）、asar 解包（`spl1567-ui-asar.log`）、源码网页版（`spl1567-ui-web-src.log`）、发行目录网页版（`spl1567-ui-release-web.log`）、源码包解压网页版（`spl1567-ui-src-unzip.log`）、完整包解压网页版（`spl1567-ui-full-unzip.log`）。首次源码/asar 运行 107 步均 ok 但捕获外部网络资源瞬时 `ERR_QUIC_PROTOCOL_ERROR` / `ERR_CONNECTION_CLOSED` 致 RC=1，单独重跑均 RC=0。原网页版运行器 `.spl1564-ui-web.js` 仍内嵌旧 106 步脚本，本轮由当前 107 步 `scripts/ui-smoke.js` 生成 `.spl1567-ui-web.js` 后重跑四个网页版环境，均 107 步 RC=0。
+  - 真实网络自检：`node scripts/selftest.js 1.21.4 --full` RC=0、50.2 秒（`spl1567-selftest.log`）：客户端与 classpath 0 缺失/Java 21、命令行 `-Dminecraft.launcher.version=1.5.67`、Fabric 0.20.1 classpath 79 项、Modrinth 搜索 39 条首条 Sodium、启动链路 OK。
+  - 发行完整性：app.asar 单独 `verify-release` 12/12（1,779,913 B、94 条目、38 个 core 模块、版本 1.5.67，SHA-256 `69fd9e0ec34af91882cc2dc5a6be80d4891766b5b6d4a61fddc0d43c53f38967`，`spl1567-verify-asar.log`）；发行目录 14/14（`spl1567-verify-release.log`）；完整包解压 14/14（`spl1567-verify-full.log`）；源码包内 README 与当前 README 逐字节一致。
+- 发布：是，已发布 v1.5.67（https://github.com/ACMagnus/StartPro-Launcher/releases/tag/v1.5.67 ）。
+  - 功能与下载站同步合并在提交 `c95f177e5cd866fe303fced49f52ac263b9d2c1b`（`Release 1.5.67: trash alias targets and cross-device fallback`，29 files changed，420 insertions(+)，103 deletions(-)）；附注标签 `v1.5.67`（tag 对象 `72f31fc47ac57341fff842a6d637f80cc9011d20`）；`git push origin main` 与 `git push origin v1.5.67` 成功。
+  - `gh release create v1.5.67` 成功：非 draft/非 prerelease，`publishedAt=2026-12-23T05:56:48Z`（北京时间 13:56:48），三个附件 state 均为 `uploaded`。
+  - `StartPro-Launcher-1.5.67.zip` 105,515,302 B，SHA-256 `3ab06f32a3c003488687f26e501744107194918aa1fd86f43009069741605077`；`StartPro-Launcher-1.5.67-source.zip` 1,201,407 B、114 文件，SHA-256 `7bb48633867718d2c59cd32e3c7598a961957879a816748c35d5b7341732280e`；`StartPro-Launcher-1.5.67-SHA256SUMS.txt` 197 B，SHA-256 `44a7e0255c4e669d5ae52cd367b2d9cb813ede009d86324c12386f434c85ddc4`。
+  - 下载站同步（同提交 `c95f177`）：`index.html` 396,129 B（SHA-256 `fb9bc24ac64927dc4f4c738e4a8f42a1f313927a074c91bbbfcb8346ec7820c8`），导航/首屏/流程说明/下载卡与全部下载链接切到 1.5.67，文案改为「别名删除同步真实目标与跨磁盘回收站」，两包 SHA-256 替换为实际值，新增 1.5.67 当前日志卡并把 1.5.66 卡改为「版本回顾」，全页唯一 `log-card current`；同时修正原本误标为 1.5.66 的 1.5.65 回顾卡标题为 1.5.65；`update.json` 900 B（SHA-256 `4da78538c469781bd166893bb2d628eb9d4872d9f1081a37e8a6bd8ab19bd652`）version 1.5.67、notes 为本轮说明、size 105515302、sha256/url 为实际值、publishedAt `2026-12-23`；`SHA256SUMS.txt` 197 B（SHA-256 `44a7e025…`）与根目录校验文件逐字节一致。
+- 发布后复核：
+  - Release 附件回下载：gh CLI 下载较慢，改用 `curl -fL` 从 v1.5.67 Release 直链回下载到 `.spl1567-release-download/`，三份文件与本地 `cmp` 逐字节一致，`sha256sum -c StartPro-Launcher-1.5.67-SHA256SUMS.txt` 两包均 OK；完整包直链 `curl -sIL` 经 302 最终 HTTP 200、`content-type: application/octet-stream`、`content-length: 105515302`。
+  - 在线更新链路（`.spl1567-online-update.js`，日志 `spl1567-online-update.log`）：`updater.check('', '1.5.66')` 第 1 次即识别 1.5.67（`hasUpdate:true`、`size:105515302`、`sha256:3ab06f32…`、URL 指向 v1.5.67 完整包）；`check('', '1.5.67')` 返回 `hasUpdate:false`；`downloadUpdate` 54,213 ms 下载 105,515,302 B 且哈希一致；`stageUpdate` 41,154 ms 校验解压至 `.spl1567-online-stage/staging-1.5.67/StartPro-Launcher-1.5.67`，暂存 `resources/app.asar` 1,779,913 B（SHA-256 `69fd9e0e…`）、`StartPro-Web.html` 702,327 B（SHA-256 `ed230809…`）、`StartPro Launcher.exe` 188,856,832 B、`start.bat` 2,690 B 均存在，输出 `ONLINE_UPDATE_CHAIN_OK`。
+  - 线上核对（带 cache-busting，第 1 次即命中）：`index.html` 396,129 B、`update.json` 900 B、`SHA256SUMS.txt` 197 B 均 HTTP 200 且与仓库逐字节一致，SHA-256 分别为 `fb9bc24a…`、`4da78538…`、`44a7e025…`；GitHub `main` 分支原始 `update.json` 与本地哈希一致，远端 `main=c95f177…`、`refs/tags/v1.5.67=72f31fc…`。
+- 遗留/下轮优先：
+  - Windows 实机上的 NTFS junction 别名移除（`removeSymlinkAlias` 的 `rmdir` 回退）、Electron `shell.trashItem`、真实跨盘复制与更新替换脚本仍未实机验证。
+  - 多个别名指向同一真实目标时，删除其中展示的一个会移动真实目标并移除该别名，其余别名会变成悬空链接并被列表隐藏，但磁盘上仍可能残留悬空链接；后续可评估同时清理同根下指向同一真实目标的其余别名或提供提示。
+  - 跨磁盘本地回收站回退需要额外目标磁盘空间（先复制后删除），大存档移动耗时和空间占用高于同盘 rename；复制成功但删除源部分失败时仅抛错提示，未实现自动回滚副本。
+  - 存档/截图根级别异常软链接目录仍无专门提示；`dirSize()` 仍忽略符号链接。
+  - 历史遗留同前：ZIP64/分卷/特殊 ZIP、分段 `.tmp` 跨进程恢复、NeoForge/Forge 实机安装、Quilt 镜像回退（BMCLAPI 404）；下载站移动端 390px 布局不在迭代优化范围；外部网络 503/超时/QUIC 瞬时错误偶发。
+- 本轮结束：2026-12-23 14:18（自 2026-12-23 13:03:17 起实际迭代约 75 分钟；其中 Release 完整包回下载受网络速率影响耗时较长）。
