@@ -101,12 +101,19 @@
               if (!name) return;
               try {
                 await API.versions.copy(id, name);
-                state.versions = await API.versions.list();
-                PCL.toast('复制完成', 'success');
-                PCL.render();
               } catch (e) {
-                PCL.toast('复制失败：' + (e.message || e), 'error');
+                PCL.toast('复制失败：' + PCL.errorText(e), 'error', 5000);
+                return;
               }
+              try {
+                const list = await API.versions.list();
+                if (!Array.isArray(list)) throw new Error('版本列表返回格式异常');
+                state.versions = list;
+                PCL.toast(`已复制为 ${name}`, 'success', 2400);
+              } catch (e) {
+                PCL.toast(`已复制为 ${name}，但刷新版本列表失败：${PCL.errorText(e)}`, 'error', 5200);
+              }
+              PCL.render();
             });
           } else if (act === 'del') {
             PCL.confirm('删除版本', `确定删除「${id}」吗？该版本的 jar、Mod 与存档都会被移除，且不可恢复。`, async () => {

@@ -1114,6 +1114,7 @@ function registerIpc() {
     });
   });
   handle('versions:copy', async (e, id, newName) => {
+    if (isVersionBusy(id)) throw new Error('该版本正在启动或运行中，请先结束游戏');
     const gameDir = config.get('gameDir');
     const name = String(newName || '').trim();
     const invalid = versionMod.validateVersionName(name);
@@ -1121,25 +1122,45 @@ function registerIpc() {
     if (name === id) throw new Error('新版本名称不能和原版本相同');
     const src = versionMod.versionDir(gameDir, id);
     const dst = versionMod.versionDir(gameDir, name);
-    if (!fs.existsSync(src)) throw new Error('版本不存在');
-    if (fs.existsSync(dst)) throw new Error('同名版本已存在');
-    await fsp.cp(src, dst, { recursive: true });
-    // 重命名 jar 与 json
-    for (const ext of ['json', 'jar']) {
-      const from = path.join(dst, `${id}.${ext}`);
-      const to = path.join(dst, `${name}.${ext}`);
-      if (fs.existsSync(from)) await fsp.rename(from, to);
-    }
-    const jsonPath = path.join(dst, `${name}.json`);
-    if (fs.existsSync(jsonPath)) {
-      const j = JSON.parse(await fsp.readFile(jsonPath, 'utf8'));
+    const srcStat = await fsp.stat(src).catch(() => null);
+    if (!srcStat) throw new Error('版本不存在');
+    if (!srcStat.isDirectory()) throw new Error('版本目录不是文件夹，无法复制');
+    const srcJson = path.join(src, `${id}.json`);
+    const srcJsonEntry = await fsp.lstat(srcJson).catch(() => null);
+    if (!srcJsonEntry) throw new Error('版本缺少版本 JSON，无法复制');
+    if (!srcJsonEntry.isFile()) throw new Error('版本 JSON 不是普通文件，无法复制');
+    const dstEntry = await fsp.lstat(dst).catch(() => null);
+    if (dstEntry) throw new Error('同名版本已存在');
+    // 版本目录本身可能是软链接：必须复制真实目录内容，否则会复制出指向原版本的链接并改坏原版本
+    const srcReal = await fsp.realpath(src);
+    let touchedDst = false;
+    try {
+      touchedDst = true;
+      await fsp.cp(srcReal, dst, { recursive: true, errorOnExist: true, force: false });
+      // 重命名 jar 与 json
+      for (const ext of ['json', 'jar']) {
+        const from = path.join(dst, `${id}.${ext}`);
+        const to = path.join(dst, `${name}.${ext}`);
+        if (fs.existsSync(from)) await fsp.rename(from, to);
+      }
+      const jsonPath = path.join(dst, `${name}.json`);
+      let j;
+      try {
+        j = JSON.parse(await fsp.readFile(jsonPath, 'utf8'));
+      } catch (err) {
+        throw new Error(`版本 JSON 解析失败，无法复制：${(err && err.message) || err}`);
+      }
+      if (!j || typeof j !== 'object' || Array.isArray(j)) throw new Error('版本 JSON 格式不正确，无法复制');
       j.id = name;
       await fsp.writeFile(jsonPath, JSON.stringify(j, null, 4) + '\n', 'utf8');
+      // 复制原版本的独立设置（尤其是版本隔离），否则副本行为会与原版不一致
+      const vs = config.get('versionSettings') || {};
+      if (vs[id]) saveConfigPatch({ versionSettings: { ...vs, [name]: { ...vs[id] } } });
+      return { ok: true, id: name };
+    } catch (err) {
+      if (touchedDst) await fsp.rm(dst, { recursive: true, force: true }).catch(() => {});
+      throw err;
     }
-    // 复制原版本的独立设置（尤其是版本隔离），否则副本行为会与原版不一致
-    const vs = config.get('versionSettings') || {};
-    if (vs[id]) saveConfigPatch({ versionSettings: { ...vs, [name]: { ...vs[id] } } });
-    return { ok: true, id: name };
   });
   handle('versions:rename', async (e, id, newName) => {
     if (isVersionBusy(id)) throw new Error('该版本正在启动或运行中，请先结束游戏');
@@ -1330,7 +1351,7 @@ function registerIpc() {
     if (!acc || acc.type !== 'msa' || !acc.accessToken) return { ok: false };
     try {
       const res = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.70' },
+        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.71' },
         signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) return { ok: false };

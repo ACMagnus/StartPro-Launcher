@@ -24,6 +24,9 @@ const paths = {
 for (const p of Object.values(paths)) fs.mkdirSync(p, { recursive: true });
 const gameDir = path.join(tmp, 'game');
 fs.mkdirSync(gameDir, { recursive: true });
+fs.mkdirSync(path.join(gameDir, 'versions', '1.0'), { recursive: true });
+fs.writeFileSync(path.join(gameDir, 'versions', '1.0', '1.0.json'),
+  JSON.stringify({ id: '1.0', type: 'release', mainClass: 'net.minecraft.client.main.Main' }), 'utf8');
 
 const handlers = {};
 const registeredChannels = [];
@@ -469,6 +472,10 @@ async function main() {
       && !!renBusy.error && /正在启动或运行中/.test(renBusy.error.message)
       && repBusy && repBusy.ok === false && /正在启动或运行中/.test(repBusy.error)
   );
+  const copyBusyStart = await settle(call('versions:copy', '1.0', '1.0-copy-busy-start'));
+  ok('启动准备阶段禁止复制该版本且不会生成副本目录',
+    !!copyBusyStart.error && /正在启动或运行中/.test(copyBusyStart.error.message)
+      && !fs.existsSync(path.join(gameDir, 'versions', '1.0-copy-busy-start')));
 
   // 2. 取消准备中的启动：第一个流程以“已取消启动”结束并释放门闩
   const stopA = await call('launch:stop');
@@ -495,6 +502,10 @@ async function main() {
   ok('游戏运行时再次启动被拒绝', !!dupRunning.error && /已经在运行/.test(dupRunning.error.message));
   const delRunning = await settle(call('versions:delete', '1.0'));
   ok('游戏运行时禁止删除该版本', !!delRunning.error && /正在启动或运行中/.test(delRunning.error.message));
+  const copyBusyRunning = await settle(call('versions:copy', '1.0', '1.0-copy-busy-run'));
+  ok('游戏运行时禁止复制该版本且不会生成副本目录',
+    !!copyBusyRunning.error && /正在启动或运行中/.test(copyBusyRunning.error.message)
+      && !fs.existsSync(path.join(gameDir, 'versions', '1.0-copy-busy-run')));
 
   await call('launch:stop');
   ok('结束游戏会杀死进程', procB.killed === true);
@@ -542,6 +553,132 @@ async function main() {
   ok('Java 安装取消并接管重启后可再次正常启动', okD.ok && scenario.gameProcs.length === procsBeforeC + 2);
   await call('launch:stop');
   await sleep(30);
+
+  // 4.1 复制版本：校验忙碌状态、目录/JSON 边界、软链接源与失败回滚
+  const copyRoot = path.join(gameDir, 'versions');
+  const copySrcName = 'copy-src';
+  const copyDstName = 'copy-dst';
+  const copySrcDir = path.join(copyRoot, copySrcName);
+  const copyDstDir = path.join(copyRoot, copyDstName);
+  fs.mkdirSync(path.join(copySrcDir, 'mods'), { recursive: true });
+  fs.writeFileSync(path.join(copySrcDir, `${copySrcName}.json`),
+    JSON.stringify({ id: copySrcName, type: 'release', mainClass: 'net.minecraft.client.main.Main' }), 'utf8');
+  fs.writeFileSync(path.join(copySrcDir, `${copySrcName}.jar`), 'copy-jar-content', 'utf8');
+  fs.writeFileSync(path.join(copySrcDir, 'mods', 'demo.jar'), 'copy-mod-content', 'utf8');
+  await call('versions:settings:set', copySrcName, { windowMode: 'custom', windowWidth: 1000, windowHeight: 600, jvmArgs: '-Dcopy.test=1' });
+  const copyOkRes = await settle(call('versions:copy', copySrcName, copyDstName));
+  let copiedJson = null;
+  try { copiedJson = JSON.parse(fs.readFileSync(path.join(copyDstDir, `${copyDstName}.json`), 'utf8')); } catch {}
+  const copiedSettings = await call('versions:settings:get', copyDstName);
+  ok('复制版本会重命名 JSON/jar、复制内容与版本独立设置',
+    !!copyOkRes.value && copyOkRes.value.ok === true && copyOkRes.value.id === copyDstName
+      && !!copiedJson && copiedJson.id === copyDstName
+      && fs.existsSync(path.join(copyDstDir, `${copyDstName}.jar`))
+      && !fs.existsSync(path.join(copyDstDir, `${copySrcName}.json`))
+      && fs.readFileSync(path.join(copyDstDir, 'mods', 'demo.jar'), 'utf8') === 'copy-mod-content'
+      && fs.existsSync(path.join(copySrcDir, `${copySrcName}.json`))
+      && copiedSettings.windowMode === 'custom' && copiedSettings.windowWidth === 1000
+      && copiedSettings.jvmArgs === '-Dcopy.test=1');
+
+  const linkedTarget = path.join(tmp, 'copy-linked-target');
+  const linkedName = 'copy-linked';
+  const linkedDstName = 'copy-linked-dst';
+  const linkedPath = path.join(copyRoot, linkedName);
+  const linkedDstPath = path.join(copyRoot, linkedDstName);
+  fs.mkdirSync(linkedTarget, { recursive: true });
+  fs.writeFileSync(path.join(linkedTarget, `${linkedName}.json`),
+    JSON.stringify({ id: linkedName, type: 'release', mainClass: 'net.minecraft.client.main.Main' }), 'utf8');
+  fs.writeFileSync(path.join(linkedTarget, `${linkedName}.jar`), 'linked-jar-content', 'utf8');
+  fs.writeFileSync(path.join(linkedTarget, 'marker.txt'), 'linked-marker', 'utf8');
+  let linkedReady = false;
+  try {
+    fs.symlinkSync(linkedTarget, linkedPath, process.platform === 'win32' ? 'junction' : 'dir');
+    linkedReady = true;
+  } catch {}
+  if (linkedReady) {
+    const linkedCopyRes = await settle(call('versions:copy', linkedName, linkedDstName));
+    const linkedDstIsRealDir = fs.existsSync(linkedDstPath)
+      && fs.lstatSync(linkedDstPath).isDirectory() && !fs.lstatSync(linkedDstPath).isSymbolicLink();
+    const originalJsonPath = path.join(linkedTarget, `${linkedName}.json`);
+    const originalJson = fs.existsSync(originalJsonPath)
+      ? JSON.parse(fs.readFileSync(originalJsonPath, 'utf8')) : null;
+    const linkedCopiedJson = fs.existsSync(path.join(linkedDstPath, `${linkedDstName}.json`))
+      ? JSON.parse(fs.readFileSync(path.join(linkedDstPath, `${linkedDstName}.json`), 'utf8')) : null;
+    ok('复制软链接版本时创建独立真实目录，不改坏原版本也不共享副本文件',
+      !!linkedCopyRes.value && linkedCopyRes.value.ok === true && linkedDstIsRealDir
+        && originalJson && originalJson.id === linkedName
+        && !fs.existsSync(path.join(linkedTarget, `${linkedDstName}.json`))
+        && linkedCopiedJson && linkedCopiedJson.id === linkedDstName
+        && fs.readFileSync(path.join(linkedDstPath, `${linkedDstName}.jar`), 'utf8') === 'linked-jar-content'
+        && fs.readFileSync(path.join(linkedDstPath, 'marker.txt'), 'utf8') === 'linked-marker');
+    await call('versions:delete', linkedDstName);
+    try { fs.unlinkSync(linkedPath); } catch {}
+  } else {
+    console.log('SKIP 当前平台无法创建目录符号链接，跳过软链接版本复制断言');
+  }
+
+  const fileVersionPath = path.join(copyRoot, 'copy-file-source');
+  fs.writeFileSync(fileVersionPath, 'not a directory', 'utf8');
+  const copyFileRes = await settle(call('versions:copy', 'copy-file-source', 'copy-file-dst'));
+  ok('复制版本源路径是普通文件时拒绝且不创建副本',
+    !!copyFileRes.error && /不是文件夹，无法复制/.test(copyFileRes.error.message)
+      && !fs.existsSync(path.join(copyRoot, 'copy-file-dst')));
+  fs.rmSync(fileVersionPath, { force: true });
+
+  const noJsonDir = path.join(copyRoot, 'copy-no-json');
+  fs.mkdirSync(noJsonDir, { recursive: true });
+  fs.writeFileSync(path.join(noJsonDir, 'marker.txt'), 'no-json-marker', 'utf8');
+  const copyNoJsonRes = await settle(call('versions:copy', 'copy-no-json', 'copy-no-json-dst'));
+  ok('复制缺少版本 JSON 的目录时拒绝且不创建副本',
+    !!copyNoJsonRes.error && /缺少版本 JSON，无法复制/.test(copyNoJsonRes.error.message)
+      && !fs.existsSync(path.join(copyRoot, 'copy-no-json-dst')));
+
+  const badJsonDir = path.join(copyRoot, 'copy-bad-json');
+  fs.mkdirSync(badJsonDir, { recursive: true });
+  fs.writeFileSync(path.join(badJsonDir, 'copy-bad-json.json'), '{broken', 'utf8');
+  fs.writeFileSync(path.join(badJsonDir, 'marker.txt'), 'bad-json-marker', 'utf8');
+  const copyBadJsonRes = await settle(call('versions:copy', 'copy-bad-json', 'copy-bad-json-dst'));
+  ok('复制版本 JSON 损坏时报错并回滚已复制的副本目录',
+    !!copyBadJsonRes.error && /版本 JSON 解析失败，无法复制/.test(copyBadJsonRes.error.message)
+      && !fs.existsSync(path.join(copyRoot, 'copy-bad-json-dst'))
+      && fs.existsSync(path.join(badJsonDir, 'marker.txt')));
+
+  const copyCfgKeep = cfgFile + '.copy-keep';
+  fs.renameSync(cfgFile, copyCfgKeep);
+  fs.mkdirSync(cfgFile);
+  let copyCfgFailRes;
+  try {
+    copyCfgFailRes = await settle(call('versions:copy', copySrcName, 'copy-cfg-fail-dst'));
+  } finally {
+    fs.rmdirSync(cfgFile);
+    fs.renameSync(copyCfgKeep, cfgFile);
+  }
+  ok('复制版本后保存配置失败会回滚已生成的副本目录',
+    !!copyCfgFailRes.error && /保存配置失败/.test(copyCfgFailRes.error.message || '')
+      && !fs.existsSync(path.join(copyRoot, 'copy-cfg-fail-dst'))
+      && fs.existsSync(path.join(copySrcDir, `${copySrcName}.json`)));
+
+  const danglingName = 'copy-dangling-dst';
+  const danglingPath = path.join(copyRoot, danglingName);
+  let danglingReady = false;
+  try {
+    fs.symlinkSync(path.join(tmp, 'copy-missing-target'), danglingPath, process.platform === 'win32' ? 'junction' : 'dir');
+    danglingReady = true;
+  } catch {}
+  if (danglingReady) {
+    const copyDanglingRes = await settle(call('versions:copy', copySrcName, danglingName));
+    ok('目标版本路径是失效软链接时按同名版本已存在拒绝且不改动该链接',
+      !!copyDanglingRes.error && /同名版本已存在/.test(copyDanglingRes.error.message)
+        && fs.lstatSync(danglingPath).isSymbolicLink());
+    try { fs.unlinkSync(danglingPath); } catch {}
+  } else {
+    console.log('SKIP 当前平台无法创建目录符号链接，跳过失效目标软链接复制断言');
+  }
+
+  await call('versions:delete', copyDstName);
+  await call('versions:delete', copySrcName);
+  fs.rmSync(noJsonDir, { recursive: true, force: true });
+  fs.rmSync(badJsonDir, { recursive: true, force: true });
 
   // 4.5 微软账号续期请求接入启动取消信号：取消后无需等待旧流程收尾即可重启
   await call('settings:set', {
@@ -909,7 +1046,7 @@ async function main() {
     checks: [
       {
         group: 'runtime', id: 'runtime', title: '运行环境', status: 'pass',
-        detail: `StartPro 1.5.70 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
+        detail: `StartPro 1.5.71 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
       },
       {
         group: 'java', id: 'match', title: 'Java 版本匹配', status: 'warn', detail: '当前版本需要 Java 21',
@@ -924,7 +1061,7 @@ async function main() {
     'diagnostics:copyReport 重算评分并把脱敏诊断与全部启动器日志写入剪贴板',
     diagCopy && diagCopy.ok === true && diagCopy.score === 92 && diagCopy.lines >= 3 && diagCopy.selectedFile === 'all'
       && diagCopy.scopeLabel === '全部日志（含轮转历史）' && diagCopy.bytes === Buffer.byteLength(diagClip, 'utf8')
-      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.70')
+      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.71')
       && diagClip.includes('综合评分: 92 / 100（通过 1 · 警告 1 · 失败 0 · 提示 0）')
       && diagClip.includes('检查结论: 发现 1 个建议优化项')
       && diagClip.includes('日志范围: 全部日志（含轮转历史）') && diagClip.includes('附带日志行数: ')

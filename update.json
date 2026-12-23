@@ -1,8 +1,8 @@
 {
-  "version": "1.5.70",
-  "notes": "修复备份目录异常提示与导入/截图根校验：备份根目录或备份槽被文件、失效软链接占用时明确报错并阻止备份/列出，不再误显示为空备份列表或抛出底层 EEXIST / ENOENT；导入存档、打开全局或版本隔离截图目录前校验 saves / screenshots 根目录，游戏目录本身不是文件夹时也给出明确提示。saves-test 25→32、screenshots-test 14→19、main-launch-test 142→146、ui-smoke 108→109；31 组离线回归三环境、六环境 109 步界面冒烟、1.21.4 真实网络自检与发行完整性校验 12/12、14/14 全部通过。",
-  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.70/StartPro-Launcher-1.5.70.zip",
-  "sha256": "6f7d8733ebd87071a014b6db61def3183f24c54677042baf5d681281bd68ae99",
-  "size": 105519108,
+  "version": "1.5.71",
+  "notes": "修复复制版本事务保护与收尾提示：复制版本前拦截启动准备/运行中的版本，校验源目录与版本 JSON 并复制真实内容到独立目录，软链接版本不再共享或改坏原版本，损坏 JSON、配置写入失败或目标异常时自动回滚副本；版本管理与版本选择页复制成功后刷新列表失败不再误报为复制失败。main-launch-test 146→155、ui-smoke 109→111；31 组离线回归三环境、六环境 111 步界面冒烟、1.21.4 真实网络自检与发行完整性校验 12/12、14/14 全部通过。",
+  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.71/StartPro-Launcher-1.5.71.zip",
+  "sha256": "43ed75b671d7cc479b87a23c5f263b279492df42af72432345b85e628be6c7fe",
+  "size": 105520109,
   "publishedAt": "2026-12-23"
 }

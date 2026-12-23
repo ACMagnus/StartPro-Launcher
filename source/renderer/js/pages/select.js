@@ -453,12 +453,19 @@
           if (!name) return;
           try {
             await API.versions.copy(id, name);
-            state.versions = await API.versions.list();
-            PCL.toast(`已复制为 ${name}`, 'success', 2000);
-            PCL.render();
           } catch (e) {
-            PCL.toast('复制失败：' + String(e.message || e).replace(/^Error invoking remote method .*?: /, ''), 'error');
+            PCL.toast('复制失败：' + PCL.errorText(e), 'error', 5000);
+            return;
           }
+          try {
+            const list = await API.versions.list();
+            if (!Array.isArray(list)) throw new Error('版本列表返回格式异常');
+            state.versions = list;
+            PCL.toast(`已复制为 ${name}`, 'success', 2400);
+          } catch (e) {
+            PCL.toast(`已复制为 ${name}，但刷新版本列表失败：${PCL.errorText(e)}`, 'error', 5200);
+          }
+          PCL.render();
         }, '例如 1.21.4-副本');
       };
 
