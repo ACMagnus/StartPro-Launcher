@@ -110,23 +110,73 @@ async function resolveCrashOpenDir({ gameDir, versionId = '', isolation = true, 
   return { ok: true, dir: target, real: realTarget };
 }
 
-function collectCandidates(gameDir, versionId, isolation) {
+function realpathOrNull(p) {
+  try {
+    return fs.realpathSync(p);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 扫描候选崩溃报告/日志：目录与文件都必须解析真实路径后仍留在游戏目录（文件留在其真实日志目录）内。
+ * 与 crash:openDir 使用同一游戏目录边界，避免分析读取外部软链接日志后“打开崩溃目录”却被拒绝；
+ * 整个游戏目录本身被软链到其他磁盘、或链接指向游戏目录内部时保持可用。
+ */
+function scanCandidates(gameDir, versionId, isolation) {
   const out = [];
+  let blocked = 0;
+  if (!gameDir) return { candidates: out, blocked };
+  const realGame = realpathOrNull(gameDir) || path.resolve(gameDir);
+  const seen = new Set();
   for (const dir of crashDirs(gameDir, versionId, isolation)) {
     if (!fs.existsSync(dir)) continue;
+    const realDir = realpathOrNull(dir);
+    if (!realDir) continue;
+    let dirStat;
+    try {
+      dirStat = fs.statSync(realDir);
+    } catch {
+      continue;
+    }
+    // 同名的 crash-reports/logs 是普通文件时直接忽略，不能让 readdirSync 抛异常打断整次分析
+    if (!dirStat.isDirectory()) continue;
+    if (!isInsideOrSame(realGame, realDir)) {
+      blocked++;
+      continue;
+    }
+    let names;
+    try {
+      names = fs.readdirSync(realDir);
+    } catch {
+      continue;
+    }
     const sub = path.basename(dir);
-    for (const name of fs.readdirSync(dir)) {
+    for (const name of names) {
       if (!/\.(txt|log)$/i.test(name)) continue;
       if (sub === 'logs' && !/^latest\.log$/i.test(name) && !/crash/i.test(name)) continue;
       const file = path.join(dir, name);
+      const realFile = realpathOrNull(file);
+      if (!realFile) continue;
+      if (!isInsideOrSame(realDir, realFile)) {
+        blocked++;
+        continue;
+      }
       try {
-        const st = fs.statSync(file);
+        const st = fs.statSync(realFile);
         if (!st.isFile() || st.size < 200) continue;
-        out.push({ file, name, dir, mtime: st.mtimeMs, size: st.size, kind: sub === 'logs' ? 'log' : 'crash' });
+        const key = comparePath(realFile);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push({ file, realFile, name, dir, mtime: st.mtimeMs, size: st.size, kind: sub === 'logs' ? 'log' : 'crash' });
       } catch {}
     }
   }
-  return out.sort((a, b) => b.mtime - a.mtime);
+  return { candidates: out.sort((a, b) => b.mtime - a.mtime), blocked };
+}
+
+function collectCandidates(gameDir, versionId, isolation) {
+  return scanCandidates(gameDir, versionId, isolation).candidates;
 }
 
 function findLine(lines, regex) {
@@ -135,15 +185,17 @@ function findLine(lines, regex) {
 }
 
 function analyze({ gameDir, versionId, isolation = true } = {}) {
-  const candidates = collectCandidates(gameDir, versionId, isolation);
+  const { candidates, blocked } = scanCandidates(gameDir, versionId, isolation);
   if (!candidates.length) {
-    return { ok: false, error: '没有找到 crash-reports 或 logs/latest.log。先启动一次游戏，崩溃后再来分析。' };
+    const ignored = blocked > 0 ? '（已忽略指向游戏目录外的链接）' : '';
+    return { ok: false, error: `没有找到 crash-reports 或 logs/latest.log${ignored}。先启动一次游戏，崩溃后再来分析。` };
   }
   const latest = candidates[0];
   let raw = '';
   try {
     // crash-reports 的 Description 位于文件开头；latest.log 的异常堆栈位于文件末尾
-    raw = latest.kind === 'log' ? readTail(latest.file) : readHead(latest.file);
+    const readPath = latest.realFile || latest.file;
+    raw = latest.kind === 'log' ? readTail(readPath) : readHead(readPath);
   } catch (e) {
     return { ok: false, error: `读取日志失败：${e.message || e}` };
   }

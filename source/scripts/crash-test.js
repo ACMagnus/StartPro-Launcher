@@ -79,6 +79,87 @@ try {
       && crashDirs(gameDir, '1.17.1', false)[0] === path.join(gameDir, 'crash-reports')
       && crashDirs('', '1.17.1', true).length === 0);
 
+  // 7. 符号链接边界：目录/文件指向游戏目录外时不参与崩溃分析，指向游戏目录内或整个游戏目录被软链时保持可用
+  let symlinkReady = false;
+  const externalLogsTarget = path.join(root, 'external-logs-target');
+  writeAt(path.join(externalLogsTarget, 'latest.log'),
+    '[12:00:00] [main/FATAL]: java.lang.OutOfMemoryError: external secret log\n' + 'z'.repeat(260), 4000);
+  const externalLinkGame = path.join(root, 'external-link-game');
+  fs.mkdirSync(externalLinkGame, { recursive: true });
+  const externalLogsLink = path.join(externalLinkGame, 'logs');
+  try {
+    fs.symlinkSync(externalLogsTarget, externalLogsLink, process.platform === 'win32' ? 'junction' : 'dir');
+    symlinkReady = true;
+  } catch {}
+  if (symlinkReady) {
+    const externalDirCandidates = collectCandidates(externalLinkGame, '', true);
+    const externalDirRes = analyze({ gameDir: externalLinkGame, versionId: '', isolation: true });
+    ok('指向游戏目录外部的 logs 符号链接目录不参与崩溃分析并提示已忽略链接',
+      externalDirCandidates.length === 0 && externalDirRes.ok === false
+        && /没有找到/.test(externalDirRes.error) && /忽略/.test(externalDirRes.error) && /链接/.test(externalDirRes.error));
+  } else {
+    console.log('SKIP 当前平台无法创建目录符号链接，跳过外部崩溃目录边界断言');
+  }
+
+  if (symlinkReady) {
+    const mixedGame = path.join(root, 'mixed-link-game');
+    writeAt(path.join(mixedGame, 'logs', 'latest.log'),
+      '[12:00:00] [main/ERROR]: java.lang.IllegalStateException: internal only failure\n' + 'q'.repeat(260), 4100);
+    const externalReport = path.join(root, 'external-report.txt');
+    writeAt(externalReport,
+      '---- Minecraft Crash Report ----\nDescription: EXTERNAL_SECRET_SHOULD_NOT_LEAK\n' + 'e'.repeat(300), 9000);
+    fs.mkdirSync(path.join(mixedGame, 'crash-reports'), { recursive: true });
+    try {
+      fs.symlinkSync(externalReport, path.join(mixedGame, 'crash-reports', 'crash-2999-01-01_00.00.00-client.txt'));
+    } catch {}
+    const mixedCandidates = collectCandidates(mixedGame, '', true);
+    const mixedRes = analyze({ gameDir: mixedGame, versionId: '', isolation: true });
+    ok('指向游戏目录外部的崩溃报告文件被忽略，仍分析目录内的真实日志',
+      mixedCandidates.length === 1 && mixedRes.ok === true
+        && mixedRes.file === path.join(mixedGame, 'logs', 'latest.log')
+        && /internal only failure/.test(mixedRes.summary) && !/EXTERNAL_SECRET_SHOULD_NOT_LEAK/.test(mixedRes.excerpt));
+  }
+
+  if (symlinkReady) {
+    const insideLinkGame = path.join(root, 'inside-link-game');
+    const insideReportDir = path.join(insideLinkGame, 'actual-crash-reports');
+    writeAt(path.join(insideReportDir, 'crash-2026-12-23_08.00.00-client.txt'),
+      '---- Minecraft Crash Report ----\nDescription: Inside linked crash report\nSuspected Mods: Demo\nCaused by: java.lang.RuntimeException: inside\n' + 'i'.repeat(260), 4200);
+    try {
+      fs.symlinkSync(insideReportDir, path.join(insideLinkGame, 'crash-reports'), process.platform === 'win32' ? 'junction' : 'dir');
+      const insideRes = analyze({ gameDir: insideLinkGame, versionId: '', isolation: true });
+      ok('指向游戏目录内部的 crash-reports 符号链接仍可正常分析',
+        insideRes.ok === true && insideRes.file === path.join(insideLinkGame, 'crash-reports', 'crash-2026-12-23_08.00.00-client.txt')
+          && /Inside linked crash report/.test(insideRes.summary));
+    } catch {
+      console.log('SKIP 当前平台无法创建根内目录符号链接，跳过允许根内崩溃链接断言');
+    }
+  }
+
+  if (symlinkReady) {
+    const realLinkedGame = path.join(root, 'real-linked-game');
+    writeAt(path.join(realLinkedGame, 'logs', 'latest.log'),
+      '[12:00:00] [main/FATAL]: java.lang.IllegalArgumentException: symlinked game dir works\n' + 'g'.repeat(260), 4300);
+    const linkedGameEntry = path.join(root, 'linked-game-entry');
+    try {
+      fs.symlinkSync(realLinkedGame, linkedGameEntry, process.platform === 'win32' ? 'junction' : 'dir');
+      const linkedGameRes = analyze({ gameDir: linkedGameEntry, versionId: '', isolation: true });
+      ok('整个游戏目录本身是符号链接时仍可分析其中的日志',
+        linkedGameRes.ok === true && linkedGameRes.file === path.join(linkedGameEntry, 'logs', 'latest.log')
+          && /symlinked game dir works/.test(linkedGameRes.summary));
+    } catch {
+      console.log('SKIP 当前平台无法创建游戏目录符号链接，跳过整目录软链断言');
+    }
+  }
+
+  // 8. crash-reports 位置是普通文件时不应抛异常，而是视为没有可用崩溃目录
+  const fileCrashGame = path.join(root, 'file-crash-game');
+  writeAt(path.join(fileCrashGame, 'crash-reports'), 'not a directory', 2400);
+  const fileCrashRes = analyze({ gameDir: fileCrashGame, versionId: '', isolation: true });
+  ok('crash-reports 是普通文件时忽略并返回可读提示而不抛异常',
+    fileCrashRes.ok === false && /没有找到/.test(fileCrashRes.error)
+      && collectCandidates(fileCrashGame, '', true).length === 0);
+
   console.log(`\n崩溃分析测试：${pass}/${pass} 通过`);
 } finally {
   fs.rmSync(root, { recursive: true, force: true });

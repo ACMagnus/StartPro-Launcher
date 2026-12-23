@@ -901,7 +901,7 @@ async function main() {
     checks: [
       {
         group: 'runtime', id: 'runtime', title: '运行环境', status: 'pass',
-        detail: `StartPro 1.5.61 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
+        detail: `StartPro 1.5.62 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
       },
       {
         group: 'java', id: 'match', title: 'Java 版本匹配', status: 'warn', detail: '当前版本需要 Java 21',
@@ -916,7 +916,7 @@ async function main() {
     'diagnostics:copyReport 重算评分并把脱敏诊断与全部启动器日志写入剪贴板',
     diagCopy && diagCopy.ok === true && diagCopy.score === 92 && diagCopy.lines >= 3 && diagCopy.selectedFile === 'all'
       && diagCopy.scopeLabel === '全部日志（含轮转历史）' && diagCopy.bytes === Buffer.byteLength(diagClip, 'utf8')
-      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.61')
+      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.62')
       && diagClip.includes('综合评分: 92 / 100（通过 1 · 警告 1 · 失败 0 · 提示 0）')
       && diagClip.includes('检查结论: 发现 1 个建议优化项')
       && diagClip.includes('日志范围: 全部日志（含轮转历史）') && diagClip.includes('附带日志行数: ')
@@ -1676,6 +1676,10 @@ async function main() {
   fs.mkdirSync(linkOutsideTarget, { recursive: true });
   const linkInsideTarget = path.join(gameDir, '实际崩溃目录');
   fs.mkdirSync(linkInsideTarget, { recursive: true });
+  fs.writeFileSync(path.join(linkOutsideTarget, 'crash-2026-12-23_07.00.00-client.txt'),
+    `---- Minecraft Crash Report ----\nDescription: OUTSIDE_SECRET_SHOULD_NOT_BE_ANALYZED\n${'o'.repeat(260)}`, 'utf8');
+  fs.writeFileSync(path.join(linkInsideTarget, 'crash-2026-12-23_08.00.00-client.txt'),
+    `---- Minecraft Crash Report ----\nDescription: Inside linked crash report via IPC\nSuspected Mods: Demo\n${'n'.repeat(260)}`, 'utf8');
   let symlinkReady = false;
   try {
     fs.symlinkSync(linkOutsideTarget, globalCrashReports, process.platform === 'win32' ? 'junction' : 'dir');
@@ -1688,6 +1692,12 @@ async function main() {
     const outsideLink = await settle(call('crash:openDir', globalCrashReports));
     const outsideRejected = !!(outsideLink.error && /崩溃目录不在当前游戏目录内/.test(outsideLink.error.message || ''))
       && scenario.openedPaths.length === 0;
+    const outsideAnalyze = await settle(call('crash:analyze', '1.0'));
+    const outsideAnalyzeErr = outsideAnalyze.error
+      ? String(outsideAnalyze.error.message || outsideAnalyze.error)
+      : String((outsideAnalyze.value && outsideAnalyze.value.error) || '');
+    const outsideAnalyzeRejected = !!(outsideAnalyze.value && outsideAnalyze.value.ok === false
+      && /没有找到/.test(outsideAnalyzeErr) && /忽略/.test(outsideAnalyzeErr) && /链接/.test(outsideAnalyzeErr));
     fs.rmSync(globalCrashReports, { recursive: true, force: true });
     let insideLinkError = '';
     try {
@@ -1696,15 +1706,22 @@ async function main() {
       insideLinkError = String((err && err.message) || err);
     }
     let insideLink = null;
+    let insideAnalyze = null;
     if (!insideLinkError) {
       scenario.openedPaths.length = 0;
       insideLink = await call('crash:openDir', globalCrashReports);
+      insideAnalyze = await call('crash:analyze', '1.0');
     }
     const insideAllowed = !insideLinkError && insideLink && insideLink.ok === true
       && insideLink.dir === globalCrashReports && scenario.openedPaths.includes(globalCrashReports);
+    const insideAnalyzed = !insideLinkError && insideAnalyze && insideAnalyze.ok === true
+      && insideAnalyze.file === path.join(globalCrashReports, 'crash-2026-12-23_08.00.00-client.txt')
+      && /Inside linked crash report via IPC/.test(insideAnalyze.summary || '');
     symlinkChecked = true;
     ok('崩溃目录符号链接指向游戏目录外时拒绝打开，指向游戏目录内时仍可打开',
       outsideRejected && insideAllowed);
+    ok('崩溃分析忽略指向游戏目录外的软链接日志，并允许分析游戏目录内软链接的崩溃报告',
+      outsideAnalyzeRejected && insideAnalyzed);
     fs.rmSync(globalCrashReports, { recursive: true, force: true });
     fs.mkdirSync(globalCrashReports, { recursive: true });
   } else {
