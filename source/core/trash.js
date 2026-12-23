@@ -84,8 +84,79 @@ async function moveToLocalTrash(gameDir, target) {
   const trashRoot = await ensureSafeLocalTrashDir(gameDir);
   const baseName = path.basename(absTarget) || 'item';
   const dest = await uniqueDest(trashRoot, baseName);
-  await fsp.rename(absTarget, dest);
+  try {
+    await fsp.rename(absTarget, dest);
+  } catch (e) {
+    if (!e || e.code !== 'EXDEV') throw e;
+    // 存档根或版本目录被软链到其他磁盘时，rename 会跨设备失败（EXDEV）：
+    // 先完整复制到本地回收站，再删除源，复制失败时清理半成品并保留源文件。
+    try {
+      await fsp.cp(absTarget, dest, { recursive: true, force: false, errorOnExist: true });
+    } catch (copyErr) {
+      await fsp.rm(dest, { recursive: true, force: true }).catch(() => {});
+      throw new Error('跨磁盘移动到本地回收站失败：' + ((copyErr && copyErr.message) || copyErr));
+    }
+    try {
+      await fsp.rm(absTarget, { recursive: true, force: false });
+    } catch (rmErr) {
+      throw new Error('已复制到本地回收站，但移除原文件失败：' + ((rmErr && rmErr.message) || rmErr));
+    }
+  }
   return { ok: true, trashPath: dest };
 }
 
-module.exports = { TRASH_DIR_NAME, REDIRECT_ERROR, ensureSafeLocalTrashDir, moveToLocalTrash };
+/**
+ * 解析待删除条目：普通文件/目录原样返回；软链接别名返回其真实目标与别名路径。
+ * 调用方必须先用 resolveSaveDir / resolveShotFile / resolveBackupFile 校验边界，
+ * 这里只负责把“删除别名却留下真实存档/截图”改为同时处理真实目标与别名。
+ */
+async function resolveTrashEntry(target) {
+  const raw = String(target == null ? '' : target).trim();
+  if (!raw) throw new Error('缺少要移动的文件或目录');
+  const abs = path.resolve(raw);
+  let st;
+  try {
+    st = await fsp.lstat(abs);
+  } catch {
+    throw new Error('要移动的文件或目录不存在或已被移走');
+  }
+  if (!st || !st.isSymbolicLink()) return { source: abs, alias: '', isAlias: false };
+  let real = null;
+  try {
+    real = await fsp.realpath(abs);
+  } catch {}
+  if (!real) throw new Error('软链接别名已失效或目标不存在，无法删除');
+  return { source: real, alias: abs, isAlias: true };
+}
+
+/** 仅移除指向已被移走目标的软链接别名；若别名路径已被换成真实文件/目录则拒绝误删 */
+async function removeSymlinkAlias(linkPath) {
+  const raw = String(linkPath == null ? '' : linkPath).trim();
+  if (!raw) return true;
+  const abs = path.resolve(raw);
+  const st = await fsp.lstat(abs).catch(() => null);
+  if (!st) return true;
+  if (!st.isSymbolicLink()) throw new Error('别名路径已不是软链接，已跳过清理');
+  try {
+    await fsp.unlink(abs);
+    return true;
+  } catch (e) {
+    if (process.platform === 'win32') {
+      try {
+        // Windows 目录 junction 需用 rmdir 移除
+        await fsp.rmdir(abs);
+        return true;
+      } catch {}
+    }
+    throw e;
+  }
+}
+
+module.exports = {
+  TRASH_DIR_NAME,
+  REDIRECT_ERROR,
+  ensureSafeLocalTrashDir,
+  moveToLocalTrash,
+  resolveTrashEntry,
+  removeSymlinkAlias,
+};

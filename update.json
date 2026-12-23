@@ -1,8 +1,8 @@
 {
-  "version": "1.5.66",
-  "notes": "存档与截图列表按真实路径去重并补齐根内软链接可见性：saveRoots / shotRoots 优先真实版本目录，listSaves / listScreenshots 按 realpath 去重，多个版本共享同一目录不再重复显示并归属真实版本；截图根内仅以软链接别名暴露的图片可正常列出；空间清理会提示失效或指向普通文件的版本目录软链接。新增 saves-test 18→20 项、screenshots-test 8→11 项、cleaner-test 10→12 项；31 组离线回归源码/asar 解包/源码包解压三环境、六环境 106 步界面冒烟、1.21.4 真实网络自检与发行完整性校验 12/12、14/14 全部通过。",
-  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.66/StartPro-Launcher-1.5.66.zip",
-  "sha256": "1dba599b39014a792f806a68b09ba28139bfab19b881ce4fb26a5fdd68d40088",
-  "size": 105512985,
+  "version": "1.5.67",
+  "notes": "修复软链接别名删除与跨磁盘本地回收站：删除以软链接别名展示的存档/截图时同步移动别名指向的真实目标并移除别名，界面确认与结果提示会明确说明；系统回收站不可用且目标位于其他磁盘时，moveToLocalTrash 改为复制后删除并保护源文件。新增 trash-test 10→16 项、saves-test 20→21 项、main-launch-test 136→139 项、ui-smoke 106→107 步；31 组离线回归源码/asar 解包/源码包解压三环境、六环境 107 步界面冒烟、1.21.4 真实网络自检与发行完整性校验 12/12、14/14 全部通过。",
+  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.67/StartPro-Launcher-1.5.67.zip",
+  "sha256": "3ab06f32a3c003488687f26e501744107194918aa1fd86f43009069741605077",
+  "size": 105515302,
   "publishedAt": "2026-12-23"
 }

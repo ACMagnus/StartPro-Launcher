@@ -376,7 +376,7 @@
               <div class="sv-actions">
                 <button class="btn small primary" data-sv-act="backup" data-dir="${PCL.esc(w.dir)}">${Icons.save}备份</button>
                 <button class="btn small" data-sv-act="open" data-dir="${PCL.esc(w.dir)}">打开</button>
-                <button class="btn small danger-ghost" data-sv-act="del" data-dir="${PCL.esc(w.dir)}">删除</button>
+                <button class="btn small danger-ghost" data-sv-act="del" data-dir="${PCL.esc(w.dir)}" data-alias="${w.isAlias ? '1' : '0'}">删除</button>
               </div>
             </div>`;
           })
@@ -483,6 +483,7 @@
         const act = btn.dataset.svAct;
         const dir = btn.dataset.dir || '';
         const file = btn.dataset.file || '';
+        const isAlias = btn.dataset.alias === '1';
         if (act === 'backup') {
           const old = btn.innerHTML;
           btn.disabled = true;
@@ -500,10 +501,19 @@
         } else if (act === 'open') {
           PCL.openDir('打开存档', () => API.saves.open(dir));
         } else if (act === 'del') {
-          PCL.confirm('删除存档', '删除后存档会被移到系统回收站，可以从回收站还原。确定删除吗？', async () => {
+          const delTip = isAlias
+            ? '该存档是软链接别名，删除会把它指向的真实存档移入回收站，并移除这个别名。确定删除吗？'
+            : '删除后存档会被移到系统回收站，可以从回收站还原。确定删除吗？';
+          PCL.confirm('删除存档', delTip, async () => {
             try {
               const r = await API.saves.remove(dir);
-              PCL.toast(r && r.trashed === false ? '系统回收站不可用，已移到本地回收站 .spl-trash' : '存档已移到回收站', 'success', 3600);
+              if (r && r.aliasRemoved === false) {
+                PCL.toast(`存档已移到回收站，但移除软链接别名失败：${r.aliasError || '请手动删除残留别名'}`, 'error', 5200);
+              } else if (r && r.isAlias) {
+                PCL.toast('存档已移到回收站，并已移除软链接别名', 'success', 3600);
+              } else {
+                PCL.toast(r && r.trashed === false ? '系统回收站不可用，已移到本地回收站 .spl-trash' : '存档已移到回收站', 'success', 3600);
+              }
               await loadSaves(state, true);
             } catch (e) {
               PCL.toast(safeErr(e, '删除失败'), 'error', 5200);
@@ -578,7 +588,7 @@
             </div>
             <div class="shot-actions">
               <button class="btn small" data-shot-open="${PCL.esc(s.file)}">文件位置</button>
-              <button class="btn small danger-ghost" data-shot-del="${PCL.esc(s.file)}">删除</button>
+              <button class="btn small danger-ghost" data-shot-del="${PCL.esc(s.file)}" data-alias="${s.isAlias ? '1' : '0'}">删除</button>
             </div>
           </div>`;
         })
@@ -740,11 +750,21 @@
     PCL.$$('[data-shot-del]', root).forEach((btn) =>
       btn.addEventListener('click', () => {
         const file = btn.dataset.shotDel;
+        const isAlias = btn.dataset.alias === '1';
         const item = ((pd.shotsData && pd.shotsData.items) || []).find((x) => x.file === file);
-        PCL.confirm('删除截图', `确定删除「${(item && item.name) || '这张截图'}」吗？文件会被移到系统回收站。`, async () => {
+        const delTip = isAlias
+          ? `「${(item && item.name) || '这张截图'}」是软链接别名，删除会把它指向的真实图片移入回收站并移除这个别名。确定删除吗？`
+          : `确定删除「${(item && item.name) || '这张截图'}」吗？文件会被移到系统回收站。`;
+        PCL.confirm('删除截图', delTip, async () => {
           try {
             const r = await API.screenshots.remove(file);
-            PCL.toast(r && r.trashed === false ? '系统回收站不可用，截图已移到本地回收站 .spl-trash' : '截图已移到回收站', 'success', 3600);
+            if (r && r.aliasRemoved === false) {
+              PCL.toast(`截图已移到回收站，但移除软链接别名失败：${r.aliasError || '请手动删除残留别名'}`, 'error', 5200);
+            } else if (r && r.isAlias) {
+              PCL.toast('截图已移到回收站，并已移除软链接别名', 'success', 3600);
+            } else {
+              PCL.toast(r && r.trashed === false ? '系统回收站不可用，截图已移到本地回收站 .spl-trash' : '截图已移到回收站', 'success', 3600);
+            }
             await loadShots(state, true);
           } catch (e) {
             PCL.toast(safeErr(e, '删除失败'), 'error', 5200);

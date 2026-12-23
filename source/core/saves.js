@@ -170,6 +170,7 @@ async function listSaves(gameDir) {
         key: crypto.createHash('sha1').update(real).digest('hex').slice(0, 16),
         dir,
         folder: ent.name,
+        isAlias: isLink,
         scope: root.scope,
         versionId: root.versionId,
         name: meta.name,

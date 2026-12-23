@@ -169,7 +169,17 @@ function makeZip(file, entries) {
       const innerList = await listSaves(gameDir);
       const innerRows = innerList.filter((x) => x.folder === '内部世界' || x.folder === '内部别名');
       ok('列表只展示一次存档根内软链接别名对应的世界并优先真实目录，外部软链接世界仍不收录',
-        innerRows.length === 1 && innerRows[0].folder === '内部世界' && !innerList.some((x) => x.folder === '外链世界'));
+        innerRows.length === 1 && innerRows[0].folder === '内部世界' && innerRows[0].isAlias === false
+          && !innerList.some((x) => x.folder === '外链世界'));
+      const nestedWorld = path.join(gameDir, 'saves', '分组', '嵌套世界');
+      fs.mkdirSync(nestedWorld, { recursive: true });
+      fs.writeFileSync(path.join(nestedWorld, 'level.dat'), 'nested');
+      const nestedAlias = path.join(gameDir, 'saves', '嵌套别名');
+      fs.symlinkSync(nestedWorld, nestedAlias, 'dir');
+      const nestedRows = (await listSaves(gameDir)).filter((x) => x.folder === '嵌套别名');
+      ok('只以软链接别名暴露的嵌套存档会标记 isAlias 并可按别名路径校验删除',
+        nestedRows.length === 1 && nestedRows[0].isAlias === true
+          && (await resolveSaveDir(gameDir, nestedAlias)) === path.resolve(nestedAlias));
 
       const gameDup = path.join(root, 'game-dup');
       const dupWorld = path.join(gameDup, 'versions', '1.21.4', 'saves', '世界A');

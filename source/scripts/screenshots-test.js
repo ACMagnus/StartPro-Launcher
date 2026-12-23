@@ -73,7 +73,7 @@ const { resolveShotFile, listScreenshots } = require('../core/screenshots');
       const aliasList = await listScreenshots(gameDir);
       ok('同一根内图片软链接别名不重复收录并优先真实文件',
         aliasList.filter((x) => x.name === 'Good.png' || x.name === 'Alias.png').length === 1 &&
-        aliasList.some((x) => x.name === 'Good.png') && !aliasList.some((x) => x.name === 'Alias.png'));
+        aliasList.some((x) => x.name === 'Good.png' && x.isAlias === false) && !aliasList.some((x) => x.name === 'Alias.png'));
 
       const rawImage = path.join(shotDir, 'raw.bin');
       fs.writeFileSync(rawImage, 'png');
@@ -81,10 +81,11 @@ const { resolveShotFile, listScreenshots } = require('../core/screenshots');
       fs.symlinkSync('raw.bin', onlyAlias, 'file');
       const onlyAliasResolved = await resolveShotFile(gameDir, onlyAlias);
       const onlyAliasList = await listScreenshots(gameDir);
-      ok('截图根内只以软链接别名暴露的图片也能校验读取并出现在列表',
+      const onlyAliasEntry = onlyAliasList.find((x) => x.name === 'OnlyAlias.png');
+      ok('截图根内只以软链接别名暴露的图片也能校验读取并出现在列表，且标记为 isAlias',
         onlyAliasResolved === path.resolve(onlyAlias) &&
         onlyAliasList.filter((x) => x.name === 'OnlyAlias.png').length === 1 &&
-        onlyAliasList.find((x) => x.name === 'OnlyAlias.png').file === onlyAlias);
+        !!onlyAliasEntry && onlyAliasEntry.file === onlyAlias && onlyAliasEntry.isAlias === true);
 
       const gameDup = path.join(root, 'game-dup');
       const dupShot = path.join(gameDup, 'versions', '1.21.4', 'screenshots', 'Shot.png');

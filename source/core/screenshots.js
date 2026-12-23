@@ -92,6 +92,7 @@ async function listScreenshots(gameDir) {
         key: crypto.createHash('sha1').update(real).digest('hex').slice(0, 16),
         file,
         name: ent.name,
+        isAlias: isLink,
         dir: root.dir,
         scope: root.scope,
         versionId: root.versionId,

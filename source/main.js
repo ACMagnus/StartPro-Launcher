@@ -1330,7 +1330,7 @@ function registerIpc() {
     if (!acc || acc.type !== 'msa' || !acc.accessToken) return { ok: false };
     try {
       const res = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.66' },
+        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.67' },
         signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) return { ok: false };
@@ -2673,13 +2673,28 @@ function registerIpc() {
   const saveGameDir = () => config.get('gameDir');
   // 优先移入系统回收站；部分 Linux 挂载点 / 容器磁盘不支持，则退回游戏目录下的本地回收站
   const trashOrLocal = async (target) => {
+    // 条目是软链接别名时，移动别名指向的真实存档/截图并清理别名本身，
+    // 避免只删掉软链接后真实目标仍留在磁盘（列表刷新后又出现或悄悄残留）。
+    const entry = await trashMod.resolveTrashEntry(target);
+    let result;
     try {
-      await shell.trashItem(target);
-      return { ok: true, trashed: true };
+      await shell.trashItem(entry.source);
+      result = { ok: true, trashed: true };
     } catch (e) {
-      const moved = await trashMod.moveToLocalTrash(saveGameDir(), target);
-      return { ok: true, trashed: false, trashPath: moved.trashPath };
+      const moved = await trashMod.moveToLocalTrash(saveGameDir(), entry.source);
+      result = { ok: true, trashed: false, trashPath: moved.trashPath };
     }
+    if (entry.isAlias) {
+      result.isAlias = true;
+      try {
+        await trashMod.removeSymlinkAlias(entry.alias);
+        result.aliasRemoved = true;
+      } catch (e) {
+        result.aliasRemoved = false;
+        result.aliasError = String((e && e.message) || e);
+      }
+    }
+    return result;
   };
   handle('saves:list', async () => saves.listSaves(saveGameDir()));
   handle('saves:backups', async () => saves.listBackups(saveGameDir()));

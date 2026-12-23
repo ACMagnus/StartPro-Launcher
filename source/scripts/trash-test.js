@@ -7,7 +7,14 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const assert = require('assert');
-const { TRASH_DIR_NAME, REDIRECT_ERROR, ensureSafeLocalTrashDir, moveToLocalTrash } = require('../core/trash');
+const {
+  TRASH_DIR_NAME,
+  REDIRECT_ERROR,
+  ensureSafeLocalTrashDir,
+  moveToLocalTrash,
+  resolveTrashEntry,
+  removeSymlinkAlias,
+} = require('../core/trash');
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'spl-trash-test-'));
 let pass = 0;
@@ -137,6 +144,79 @@ async function main() {
   ok('单文件备份移动正常并在回收站内保持可读',
     path.basename(moved9.trashPath).endsWith('世界-2026.zip')
       && fs.readFileSync(moved9.trashPath, 'utf8') === 'ZIPDATA' && !fs.existsSync(backup));
+
+  // 10. 软链接别名解析：删除别名时应返回真实目标，普通条目原样返回，悬空别名给出明确错误
+  const canLink = (() => {
+    try {
+      fs.symlinkSync(dir(tmp, 'link-probe-target'), path.join(tmp, 'link-probe'), process.platform === 'win32' ? 'junction' : 'dir');
+      return true;
+    } catch (e) {
+      if (e && (e.code === 'EPERM' || e.code === 'EACCES')) return false;
+      throw e;
+    }
+  })();
+  if (canLink) {
+    const g10 = dir(tmp, 'game10');
+    const realWorld = dir(g10, 'saves/nested/真实世界');
+    mk(realWorld, 'level.dat', 'REAL');
+    const alias = path.join(g10, 'saves', '别名世界');
+    linkDir(realWorld, alias);
+    const entryAlias = await resolveTrashEntry(alias);
+    ok('resolveTrashEntry 对软链接别名返回真实目标与别名路径',
+      entryAlias.isAlias === true && entryAlias.alias === path.resolve(alias)
+        && entryAlias.source === fs.realpathSync(realWorld));
+    const plain = dir(g10, 'saves/普通世界');
+    mk(plain, 'level.dat', 'PLAIN');
+    const entryPlain = await resolveTrashEntry(plain);
+    ok('resolveTrashEntry 对普通目录原样返回且不标记为别名',
+      entryPlain.isAlias === false && entryPlain.alias === '' && entryPlain.source === path.resolve(plain));
+    const broken = path.join(g10, 'saves', '悬空别名');
+    fs.symlinkSync(path.join(g10, 'saves', '不存在'), broken, process.platform === 'win32' ? 'junction' : 'dir');
+    let brokenErr = null;
+    try { await resolveTrashEntry(broken); } catch (e) { brokenErr = e; }
+    ok('resolveTrashEntry 对悬空软链接别名报错明确', !!brokenErr && /失效|不存在/.test(brokenErr.message));
+
+    const alias2 = path.join(g10, 'saves', '待清理别名');
+    linkDir(realWorld, alias2);
+    await removeSymlinkAlias(alias2);
+    ok('removeSymlinkAlias 只移除软链接别名并保留真实目录',
+      !fs.existsSync(alias2) && fs.existsSync(path.join(realWorld, 'level.dat')));
+    let plainErr = null;
+    try { await removeSymlinkAlias(plain); } catch (e) { plainErr = e; }
+    ok('removeSymlinkAlias 遇到被替换成真实目录的路径时拒绝删除',
+      !!plainErr && /不是软链接/.test(plainErr.message) && fs.existsSync(path.join(plain, 'level.dat')));
+  } else {
+    console.log('SKIP 当前系统无创建符号链接权限，跳过别名解析用例');
+  }
+
+  // 11. 跨磁盘移动到本地回收站：rename 返回 EXDEV 时复制到回收站并删除源
+  const tmpDev = fs.statSync(tmp).dev;
+  let crossBase = '';
+  for (const cand of ['/dev/shm', path.join(os.homedir(), '.cache')]) {
+    try {
+      if (!fs.existsSync(cand) || !fs.statSync(cand).isDirectory()) continue;
+      if (fs.statSync(cand).dev === tmpDev) continue;
+      crossBase = fs.mkdtempSync(path.join(cand, 'spl-trash-cross-'));
+      break;
+    } catch {}
+  }
+  if (crossBase) {
+    const g11 = dir(tmp, 'game-cross');
+    const crossWorld = dir(crossBase, '跨盘世界');
+    mk(crossWorld, 'level.dat', 'CROSS_DATA');
+    mk(crossWorld, 'region/r.0.0.mca', 'REGION');
+    const moved11 = await moveToLocalTrash(g11, crossWorld);
+    const dest11 = moved11 && moved11.trashPath;
+    ok('目标与游戏目录不在同一磁盘时本地回收站改用复制后删除，内容和文件名保持完整',
+      moved11.ok === true && !!dest11 && fs.existsSync(path.join(dest11, 'level.dat'))
+        && fs.readFileSync(path.join(dest11, 'level.dat'), 'utf8') === 'CROSS_DATA'
+        && fs.readFileSync(path.join(dest11, 'region/r.0.0.mca'), 'utf8') === 'REGION'
+        && !fs.existsSync(crossWorld) && /跨盘世界$/.test(path.basename(dest11)));
+    // 上面已经删除了源目录，重新创建一次供清理检查
+    try { fs.rmSync(crossBase, { recursive: true, force: true }); } catch {}
+  } else {
+    console.log('SKIP 当前环境没有可用的跨设备目录，跳过跨磁盘回收站用例');
+  }
 
   console.log(`\n本地回收站边界测试：${pass}/${pass} 通过`);
 }

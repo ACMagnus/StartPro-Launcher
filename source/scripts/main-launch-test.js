@@ -181,6 +181,8 @@ const electronStub = {
     trashItem: async (p) => {
       scenario.trashCalls.push(p);
       if (scenario.trashFail) throw new Error('系统回收站不可用');
+      // 模拟真实系统回收站：成功时把目标移出原位置
+      fs.rmSync(p, { recursive: true, force: true });
     },
   },
   dialog: {
@@ -907,7 +909,7 @@ async function main() {
     checks: [
       {
         group: 'runtime', id: 'runtime', title: '运行环境', status: 'pass',
-        detail: `StartPro 1.5.66 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
+        detail: `StartPro 1.5.67 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
       },
       {
         group: 'java', id: 'match', title: 'Java 版本匹配', status: 'warn', detail: '当前版本需要 Java 21',
@@ -922,7 +924,7 @@ async function main() {
     'diagnostics:copyReport 重算评分并把脱敏诊断与全部启动器日志写入剪贴板',
     diagCopy && diagCopy.ok === true && diagCopy.score === 92 && diagCopy.lines >= 3 && diagCopy.selectedFile === 'all'
       && diagCopy.scopeLabel === '全部日志（含轮转历史）' && diagCopy.bytes === Buffer.byteLength(diagClip, 'utf8')
-      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.66')
+      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.67')
       && diagClip.includes('综合评分: 92 / 100（通过 1 · 警告 1 · 失败 0 · 提示 0）')
       && diagClip.includes('检查结论: 发现 1 个建议优化项')
       && diagClip.includes('日志范围: 全部日志（含轮转历史）') && diagClip.includes('附带日志行数: ')
@@ -1364,6 +1366,77 @@ async function main() {
   scenario.trashFail = false;
   fs.rmSync(localTrashRoot, { recursive: true, force: true });
   fs.rmSync(outsideTrashDir, { recursive: true, force: true });
+
+  // 9.93 软链接别名删除：删除别名时必须移动真实目标并清理别名，避免“删完还在”或真实数据残留
+  let saveAliasChecked = false;
+  try {
+    const aliasGroup = path.join(gameDir, 'saves', '别名分组');
+    const aliasTarget = path.join(aliasGroup, '真实世界');
+    fs.mkdirSync(aliasTarget, { recursive: true });
+    fs.writeFileSync(path.join(aliasTarget, 'level.dat'), 'ALIAS_WORLD');
+    const saveAliasPath = path.join(gameDir, 'saves', '别名世界');
+    fs.symlinkSync(aliasTarget, saveAliasPath, process.platform === 'win32' ? 'junction' : 'dir');
+    const aliasListBefore = await call('saves:list');
+    const aliasRow = aliasListBefore.find((x) => x.folder === '别名世界');
+    scenario.trashCalls.length = 0;
+    const aliasDelete = await call('saves:delete', saveAliasPath);
+    ok(
+      '删除软链接别名存档时移动其真实目标并移除别名，返回 isAlias/aliasRemoved 状态',
+      !!aliasRow && aliasRow.isAlias === true
+        && aliasDelete && aliasDelete.ok === true && aliasDelete.trashed === true
+        && aliasDelete.isAlias === true && aliasDelete.aliasRemoved === true
+        && scenario.trashCalls.length === 1 && path.resolve(scenario.trashCalls[0]) === path.resolve(fs.realpathSync(aliasGroup) + path.sep + '真实世界')
+        && !fs.existsSync(aliasTarget) && !fs.existsSync(saveAliasPath)
+    );
+
+    scenario.trashFail = true;
+    const fallbackTarget = path.join(gameDir, 'saves', '分组二', '本地回收真实世界');
+    fs.mkdirSync(fallbackTarget, { recursive: true });
+    fs.writeFileSync(path.join(fallbackTarget, 'level.dat'), 'LOCAL_ALIAS');
+    const fallbackAlias = path.join(gameDir, 'saves', '本地回收别名');
+    fs.symlinkSync(fallbackTarget, fallbackAlias, process.platform === 'win32' ? 'junction' : 'dir');
+    const fallbackDelete = await call('saves:delete', fallbackAlias);
+    const fallbackTrash = fallbackDelete && fallbackDelete.trashPath ? path.resolve(fallbackDelete.trashPath) : '';
+    ok(
+      '系统回收站不可用时删除别名存档，真实目标完整移入 .spl-trash 且别名被移除',
+      fallbackDelete && fallbackDelete.ok === true && fallbackDelete.trashed === false
+        && fallbackDelete.isAlias === true && fallbackDelete.aliasRemoved === true
+        && !!fallbackTrash && fs.existsSync(path.join(fallbackTrash, 'level.dat'))
+        && fs.readFileSync(path.join(fallbackTrash, 'level.dat'), 'utf8') === 'LOCAL_ALIAS'
+        && !fs.existsSync(fallbackTarget) && !fs.existsSync(fallbackAlias)
+    );
+    scenario.trashFail = false;
+
+    const shotNested = path.join(gameDir, 'screenshots', '相册分组');
+    fs.mkdirSync(shotNested, { recursive: true });
+    const shotTarget = path.join(shotNested, 'Nested.png');
+    fs.writeFileSync(shotTarget, 'PNGDATA');
+    const shotAliasPath = path.join(gameDir, 'screenshots', 'ShotAlias.png');
+    fs.symlinkSync(shotTarget, shotAliasPath, 'file');
+    const shotAliasList = await call('screenshots:list');
+    const shotRow = shotAliasList.find((x) => x.name === 'ShotAlias.png');
+    scenario.trashCalls.length = 0;
+    const shotAliasDelete = await call('screenshots:delete', shotAliasPath);
+    ok(
+      '删除软链接别名截图时移动其真实图片并移除别名，返回 isAlias/aliasRemoved 状态',
+      !!shotRow && shotRow.isAlias === true
+        && shotAliasDelete && shotAliasDelete.ok === true && shotAliasDelete.trashed === true
+        && shotAliasDelete.isAlias === true && shotAliasDelete.aliasRemoved === true
+        && scenario.trashCalls.length === 1 && path.resolve(scenario.trashCalls[0]) === path.resolve(shotTarget)
+        && !fs.existsSync(shotTarget) && !fs.existsSync(shotAliasPath)
+    );
+    saveAliasChecked = true;
+  } catch (e) {
+    if (e && (e.code === 'EPERM' || e.code === 'EACCES')) {
+      console.log('SKIP 当前平台无法创建符号链接，跳过别名删除断言');
+    } else {
+      throw e;
+    }
+  }
+  if (!saveAliasChecked) console.log('SKIP 软链接别名删除用例未执行');
+  fs.rmSync(path.join(gameDir, '.spl-trash'), { recursive: true, force: true });
+  fs.rmSync(path.join(gameDir, 'screenshots'), { recursive: true, force: true });
+  scenario.trashFail = false;
 
   // 10. 主窗口位置与尺寸持久化：主屏居中、防抖保存、最小尺寸、最大化忽略、关闭冲刷、恢复与离屏回退
   const mainWin = scenario.windows[0];
