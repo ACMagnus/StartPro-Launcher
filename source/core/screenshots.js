@@ -15,16 +15,20 @@ const SHOT_RE = /\.(png|jpe?g|webp|bmp)$/i;
 async function shotRoots(gameDir) {
   const roots = [{ dir: path.join(gameDir, 'screenshots'), scope: 'global', versionId: '' }];
   const vdir = versionsDir(gameDir);
-  let names = [];
+  let entries = [];
   try {
-    names = await fsp.readdir(vdir);
+    entries = await fsp.readdir(vdir, { withFileTypes: true });
   } catch {
     return roots;
   }
-  for (const name of names.sort((a, b) => a.localeCompare(b, 'zh-CN'))) {
-    const sd = path.join(vdir, name, 'screenshots');
+  // 真实版本目录排在软链接版本目录之前，多个版本指向同一磁盘目录时优先归属真实版本
+  const ordered = entries
+    .filter((ent) => ent.isDirectory() || ent.isSymbolicLink())
+    .sort((a, b) => (Number(a.isSymbolicLink()) - Number(b.isSymbolicLink())) || a.name.localeCompare(b.name, 'zh-CN'));
+  for (const ent of ordered) {
+    const sd = path.join(vdir, ent.name, 'screenshots');
     try {
-      if ((await fsp.stat(sd)).isDirectory()) roots.push({ dir: sd, scope: 'version', versionId: name });
+      if ((await fsp.stat(sd)).isDirectory()) roots.push({ dir: sd, scope: 'version', versionId: ent.name });
     } catch {}
   }
   return roots;
@@ -49,19 +53,33 @@ function screenshotsDir(gameDir, versionId = '', isolated = false) {
 async function listScreenshots(gameDir) {
   if (!gameDir) return [];
   const roots = await shotRoots(gameDir);
+  const rootPairs = (await Promise.all(roots.map(async (root) => ({ root, realRoot: await realpathOrNull(root.dir) }))))
+    .filter((x) => x.realRoot);
+  const realRoots = rootPairs.map((x) => x.realRoot);
   const seen = new Set();
   const out = [];
-  for (const root of roots) {
+  for (const { root, realRoot } of rootPairs) {
     let entries;
     try {
       entries = await fsp.readdir(root.dir, { withFileTypes: true });
     } catch {
       continue;
     }
-    for (const ent of entries) {
-      if (!ent.isFile() || !SHOT_RE.test(ent.name)) continue;
+    // 普通图片排在软链接图片之前，同目录既能直连又存在别名时展示真实文件而不是别名
+    const ordered = [...entries].sort((a, b) => Number(a.isSymbolicLink()) - Number(b.isSymbolicLink()));
+    for (const ent of ordered) {
+      const isLink = ent.isSymbolicLink();
+      if ((!ent.isFile() && !isLink) || !SHOT_RE.test(ent.name)) continue;
       const file = path.join(root.dir, ent.name);
-      const real = path.resolve(file);
+      // 普通截图的真实路径可直接由已解析的根拼出，列表几百上千张时少一轮 realpath 系统调用
+      const real = isLink ? await realpathOrNull(file) : path.join(realRoot, ent.name);
+      if (!real) continue;
+      if (isLink) {
+        // 与 resolveShotFile 一致：允许仍位于游戏截图根内的图片软链接，隐藏指向外部或悬空的别名
+        const lst = await fsp.stat(real).catch(() => null);
+        if (!lst || !lst.isFile()) continue;
+        if (!realRoots.some((r) => inside(r, real))) continue;
+      }
       if (seen.has(real)) continue;
       seen.add(real);
       let st;

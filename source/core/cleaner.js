@@ -78,15 +78,22 @@ async function walkFiles(dir) {
 
 async function rootDirs(gameDir) {
   const dirs = [];
+  const issues = [];
   const seen = new Set();
-  const addRoot = async (root) => {
+  const addRoot = async (root, issueLabel = '') => {
     const real = await realpathOrNull(root);
-    if (!real) return;
+    if (!real) {
+      if (issueLabel) issues.push({ key: 'version', label: issueLabel, reason: '版本目录软链接已失效或目标不存在，已跳过清理' });
+      return;
+    }
     let st = null;
     try {
       st = await fsp.stat(real);
     } catch {}
-    if (!st || !st.isDirectory()) return;
+    if (!st || !st.isDirectory()) {
+      if (issueLabel) issues.push({ key: 'version', label: issueLabel, reason: '版本目录软链接指向的不是文件夹，已跳过清理' });
+      return;
+    }
     const key = process.platform === 'win32' ? real.toLowerCase() : real;
     if (seen.has(key)) return;
     seen.add(key);
@@ -100,18 +107,25 @@ async function rootDirs(gameDir) {
     for (const v of vs) {
       // 整个版本目录被用户软链到其他磁盘时仍纳入清理范围（path-safety 同样允许）；
       // 按真实路径去重，避免版本软链接指回游戏根目录或同一目标时重复统计与清理。
-      if (v.isDirectory() || v.isSymbolicLink()) await addRoot(path.join(versionsRoot, v.name));
+      if (v.isSymbolicLink()) await addRoot(path.join(versionsRoot, v.name), `版本目录 versions/${v.name}`);
+      else if (v.isDirectory()) await addRoot(path.join(versionsRoot, v.name));
     }
   } catch {}
-  return dirs;
+  return { dirs, issues };
 }
 
 async function scan(gameDir) {
   if (!gameDir) throw new Error('还没有设置游戏目录');
-  const roots = await rootDirs(gameDir);
+  const { dirs: roots, issues } = await rootDirs(gameDir);
   const categories = [];
   const skipped = [];
   const skippedSeen = new Set();
+  for (const issue of issues) {
+    const sig = `${issue.key}|${issue.label}|${issue.reason}`;
+    if (skippedSeen.has(sig)) continue;
+    skippedSeen.add(sig);
+    skipped.push(issue);
+  }
   let totalBytes = 0;
   let totalFiles = 0;
   for (const cat of CATEGORIES) {
@@ -146,12 +160,20 @@ async function scan(gameDir) {
 async function clean(gameDir, keys) {
   if (!gameDir) throw new Error('还没有设置游戏目录');
   const wanted = new Set(Array.isArray(keys) && keys.length ? keys : CATEGORIES.map((c) => c.key));
-  const roots = await rootDirs(gameDir);
+  const { dirs: roots, issues } = await rootDirs(gameDir);
   let freedBytes = 0;
   let removedFiles = 0;
   const errors = [];
   const skipped = [];
   const skippedSeen = new Set();
+  if (wanted.size > 0) {
+    for (const issue of issues) {
+      const sig = `${issue.key}|${issue.label}|${issue.reason}`;
+      if (skippedSeen.has(sig)) continue;
+      skippedSeen.add(sig);
+      skipped.push(issue);
+    }
+  }
   for (const cat of CATEGORIES) {
     if (!wanted.has(cat.key)) continue;
     for (const root of roots) {

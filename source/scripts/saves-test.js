@@ -166,6 +166,19 @@ function makeZip(file, entries) {
       fs.symlinkSync('内部世界', innerLink, 'dir');
       const innerResolved = await resolveSaveDir(gameDir, innerLink);
       ok('resolveSaveDir 允许仍位于同一存档根内的软链接世界', innerResolved === path.resolve(innerLink));
+      const innerList = await listSaves(gameDir);
+      const innerRows = innerList.filter((x) => x.folder === '内部世界' || x.folder === '内部别名');
+      ok('列表只展示一次存档根内软链接别名对应的世界并优先真实目录，外部软链接世界仍不收录',
+        innerRows.length === 1 && innerRows[0].folder === '内部世界' && !innerList.some((x) => x.folder === '外链世界'));
+
+      const gameDup = path.join(root, 'game-dup');
+      const dupWorld = path.join(gameDup, 'versions', '1.21.4', 'saves', '世界A');
+      fs.mkdirSync(dupWorld, { recursive: true });
+      fs.writeFileSync(path.join(dupWorld, 'level.dat'), 'dup');
+      fs.symlinkSync(path.join(gameDup, 'versions', '1.21.4'), path.join(gameDup, 'versions', '00-alias'), 'dir');
+      const dupRows = (await listSaves(gameDup)).filter((x) => x.folder === '世界A');
+      ok('多个版本目录指向同一真实存档时列表按真实路径去重并归属真实版本目录',
+        dupRows.length === 1 && dupRows[0].versionId === '1.21.4' && dupRows[0].scope === 'version');
 
       const game2 = path.join(root, 'game2');
       const realSaves = path.join(root, 'real-saves');

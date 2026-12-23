@@ -70,6 +70,30 @@ const { resolveShotFile, listScreenshots } = require('../core/screenshots');
       fs.symlinkSync('Good.png', alias, 'file');
       const aliasResolved = await resolveShotFile(gameDir, alias);
       ok('允许仍位于同一截图根内的软链接图片', aliasResolved === path.resolve(alias));
+      const aliasList = await listScreenshots(gameDir);
+      ok('同一根内图片软链接别名不重复收录并优先真实文件',
+        aliasList.filter((x) => x.name === 'Good.png' || x.name === 'Alias.png').length === 1 &&
+        aliasList.some((x) => x.name === 'Good.png') && !aliasList.some((x) => x.name === 'Alias.png'));
+
+      const rawImage = path.join(shotDir, 'raw.bin');
+      fs.writeFileSync(rawImage, 'png');
+      const onlyAlias = path.join(shotDir, 'OnlyAlias.png');
+      fs.symlinkSync('raw.bin', onlyAlias, 'file');
+      const onlyAliasResolved = await resolveShotFile(gameDir, onlyAlias);
+      const onlyAliasList = await listScreenshots(gameDir);
+      ok('截图根内只以软链接别名暴露的图片也能校验读取并出现在列表',
+        onlyAliasResolved === path.resolve(onlyAlias) &&
+        onlyAliasList.filter((x) => x.name === 'OnlyAlias.png').length === 1 &&
+        onlyAliasList.find((x) => x.name === 'OnlyAlias.png').file === onlyAlias);
+
+      const gameDup = path.join(root, 'game-dup');
+      const dupShot = path.join(gameDup, 'versions', '1.21.4', 'screenshots', 'Shot.png');
+      fs.mkdirSync(path.dirname(dupShot), { recursive: true });
+      fs.writeFileSync(dupShot, 'png');
+      fs.symlinkSync(path.join(gameDup, 'versions', '1.21.4'), path.join(gameDup, 'versions', '00-alias'), 'dir');
+      const dupRows = (await listScreenshots(gameDup)).filter((x) => x.name === 'Shot.png');
+      ok('多个版本目录指向同一真实截图目录时列表按真实路径去重并归属真实版本目录',
+        dupRows.length === 1 && dupRows[0].versionId === '1.21.4' && dupRows[0].scope === 'version');
 
       const game2 = path.join(root, 'game2');
       const realIso = path.join(root, 'real-version', 'screenshots');

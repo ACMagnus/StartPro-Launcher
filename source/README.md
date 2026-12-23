@@ -2,7 +2,7 @@
 
 StartPro Launcher（简称 SPL）是以 Plain Craft Launcher 2（PCL2）界面为蓝本的开源 Minecraft 启动器：**布局与配色按 PCL2 实机截图逐页对齐**，底层是真实的 Mojang 下载与启动流程，而不是只有外壳的演示页。
 
-Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.65**。
+Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.66**。
 
 作者：**竹下一刀魂**。
 
@@ -187,6 +187,13 @@ npm run dist          # 当前系统出安装包；--win / --mac / --linux 可�
 ```
 
 `package.json` 里已写好 `build` 配置（Windows NSIS、macOS dmg、Linux AppImage）。
+
+## v1.5.66 修复
+
+- 存档与截图列表按真实路径去重：当多个版本目录软链到同一个真实目录、或同一个存档/截图根内同时存在真实条目与根内软链接别名时，原先 `listSaves()` / `listScreenshots()` 按词法路径去重，会把同一个世界或同一张截图重复列出（版本号归属还可能落到软链接版本上）。现在版本根排序优先真实版本目录、条目扫描优先真实条目，并按 `realpath` 去重，列表中的 `key` 也基于真实路径生成；多个版本共享同一磁盘目录时只展示一次并归属真实版本目录，同一根内的软链接别名不会覆盖真实条目，外部软链接与悬空软链接继续隐藏。
+- 截图根内仅以软链接暴露的图片可见：`resolveShotFile()` 原本允许位于游戏截图根内的图片软链接，但 `listScreenshots()` 只看 `dirent.isFile()` 导致这类截图看不到。现在与路径校验保持一致，根内软链接指向真实图片时也会出现在截图列表并正常生成缩略图，删除与定位仍按该别名路径进行；`listSaves()` 同样支持仍位于存档根内的目录软链接，外部重定向仍拒绝。
+- 空间清理提示失效的版本目录软链接：`core/cleaner.js` 的 `rootDirs()` 原先静默跳过悬空或指向普通文件的 `versions/<id>` 软链接，界面没有任何提示。现在扫描与清理都会在 `skipped` 中返回「版本目录 versions/<id>（版本目录软链接已失效或目标不存在 / 指向的不是文件夹，已跳过清理）」，复用空间清理弹窗既有的异常目录提示与清理后 toast，正常日志、崩溃与回收站清理不受影响；多个版本指向同一真实目录时继续按真实路径去重且不误报。
+- 回归：`scripts/saves-test.js` 18→20 项（存档根内软链接别名与真实世界去重、外部软链接世界仍不收录、多个版本目录指向同一真实存档去重并归属真实版本）；`scripts/screenshots-test.js` 8→11 项（根内图片别名去重、仅以软链接别名暴露的图片出现在列表、多个版本目录指向同一截图目录去重并归属真实版本）；`scripts/cleaner-test.js` 10→12 项（失效与指向普通文件的版本软链接均提示原因、正常版本日志照常统计与清理）。新增用例在 1.5.65 旧代码上复现失败（`spl1566-old-saves.log`、`spl1566-old-shots.log`、`spl1566-old-cleaner.log`），修复后全部通过；`scripts/main-launch-test.js` 136 项与 `scripts/ui-smoke.js` 106 步保持不变。
 
 ## v1.5.65 修复
 
@@ -513,7 +520,7 @@ node scripts/lan-test.js           # 局域网发现：默认/自定义监听端
 node scripts/logger-test.js         # 启动器日志：info/debug 过滤、1 MB 轮转保留 3 份、令牌/API Key/密码/Bearer/JSON 敏感键脱敏、换行压平、不可写目录不抛出、按白名单文件名单独读取轮转文件（21 项）
 node scripts/log-viewer-test.js     # 启动器日志查看辅助：级别识别、问题/仅错误筛选、关键词搜索、统计、日志文件选择与范围、导出头部与二次脱敏（17 项）
 node scripts/window-state-test.js   # 主窗口位置/尺寸持久化：880×560 最小限制、多显示器恢复与夹紧、离屏回退、move/resize 防抖、最大化/全屏/最小化忽略、关闭立即冲刷与释放（19 项）
-NODE_PATH=/tmp/tools/node_modules node scripts/verify-release.js ../../StartPro-Launcher-1.5.65  # 发行包完整性：asar 核心文件、生产依赖（adm-zip）与干净环境模块加载校验
+NODE_PATH=/tmp/tools/node_modules node scripts/verify-release.js ../../StartPro-Launcher-1.5.66  # 发行包完整性：asar 核心文件、生产依赖（adm-zip）与干净环境模块加载校验
 node scripts/starmoon-test.js      # 游玩辅助·彗星端：版本表与别名解析、下载落盘隔离/共享目录、旧包与禁用包替换、下载失败保护（6 项）
 NODE_PATH=/tmp/tools/node_modules node scripts/content-test.js  # 内容管理：带版本号/点号的资源包与光影包文件夹启停删除、Mod 元数据与重复检测、重名与路径校验、批量启停冲突失败记录（24 项）
 node scripts/modrinth-test.js      # Modrinth 安装：资源包/数据包加载器筛选、前置兼容校验、事务式失败回滚、主/前置校验复用、整合包版本/加载器筛选、client-overrides 优先级、版本元数据保护、安装前预检与失败清理新建底座（19 项）
@@ -523,9 +530,9 @@ node scripts/authlib-test.js       # authlib-injector：SHA-256 校验、缓存�
 node scripts/version-test.js       # 版本目录：版本名校验、继承依赖查询、重命名同步 inheritsFrom/安装元数据与失败回滚、继承链加载器识别（47 项）
 node scripts/servers-test.js       # 服务器列表：版本隔离路径、servers.dat 读写、异常条目原始索引与增删改、地址校验、MOTD 与本地 Server List Ping（25 项）
 NODE_PATH=/tmp/tools/node_modules node scripts/packexport-test.js  # 整合包与版本 ZIP 导出：隔离开关内容目录、继承链加载器依赖识别、排除存档/日志/natives 与符号链接跳过（22 项）
-NODE_PATH=/tmp/tools/node_modules node scripts/saves-test.js  # 存档导入与路径边界：正常导入 / 同名自动改名 / 拒绝路径穿越、绝对路径与符号链接 / 拒绝外部软链接世界并允许整目录迁移 / 存档图标与元数据真实路径边界 / 拒绝备份含外部软链接的存档（18 项）
-node scripts/screenshots-test.js   # 截图路径边界：正常读取 / 拒绝外部软链接文件与目录 / 允许根内软链接与整目录迁移（8 项）
-node scripts/cleaner-test.js       # 空间清理安全：正常统计与按分类清理 / 跳过指向外部或存档目录的软链接分类目录 / 忽略目录内软链接 / 版本目录软链清理并去重 / 整游戏目录软链兼容（10 项）
+NODE_PATH=/tmp/tools/node_modules node scripts/saves-test.js  # 存档导入与路径边界：正常导入 / 同名自动改名 / 拒绝路径穿越、绝对路径与符号链接 / 拒绝外部软链接世界并允许整目录迁移 / 存档图标与元数据真实路径边界 / 拒绝备份含外部软链接的存档 / 根内别名与多版本共享目录按真实路径去重（20 项）
+node scripts/screenshots-test.js   # 截图路径边界：正常读取 / 拒绝外部软链接文件与目录 / 允许根内软链接与整目录迁移 / 别名去重与多版本共享目录（11 项）
+node scripts/cleaner-test.js       # 空间清理安全：正常统计与按分类清理 / 跳过指向外部或存档目录的软链接分类目录 / 忽略目录内软链接 / 版本目录软链清理并去重 / 失效版本软链提示 / 整游戏目录软链兼容（12 项）
 node scripts/trash-test.js         # 本地回收站边界：正常退回移动 / 同名不覆盖 / 拒绝 .spl-trash 指向外部、saves、普通文件或悬空软链接 / 整游戏目录软链兼容（10 项）
 node scripts/config-test.js        # 配置持久化：原子写入、备份自动恢复、损坏保留、默认值深拷贝、主配置/set/导入去原型污染键、版本级 javaPath 不进入备份、历史空 gameDir 自动修复、全局/版本游戏窗口宽高、内存上限与窗口不透明度规范化、启动器图标默认值与备份排除（43 项）
 node scripts/crash-test.js         # 崩溃分析：2MB+ latest.log 尾部异常、crash-report 头部 Description、全局日志回退、真实路径边界与软链接容错（14 项）

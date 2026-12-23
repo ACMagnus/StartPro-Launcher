@@ -143,6 +143,25 @@ const { scan, clean } = require('../core/cleaner');
         fs.existsSync(path.join(realVersion, 'keep.dat')) &&
         !fs.existsSync(path.join(game4, 'logs', 'global.log')));
 
+      const game5 = path.join(root, 'game5');
+      fs.mkdirSync(path.join(game5, 'versions', '1.21.4', 'logs'), { recursive: true });
+      fs.writeFileSync(path.join(game5, 'versions', '1.21.4', 'logs', 'ok.log'), '12345');
+      fs.symlinkSync(path.join(root, 'missing-version'), path.join(game5, 'versions', 'dead-link'), 'dir');
+      const plainFile = path.join(root, 'plain-file-version');
+      fs.writeFileSync(plainFile, 'not-a-dir');
+      fs.symlinkSync(plainFile, path.join(game5, 'versions', 'file-link'), 'dir');
+      const s7 = await scan(game5);
+      ok('清理器统计并提示失效或指向普通文件的版本目录软链接，同时继续统计正常版本日志',
+        s7.skipped.length === 2 &&
+        s7.skipped.some((x) => /versions\/dead-link/.test(x.label || '') && /失效|不存在/.test(x.reason || '')) &&
+        s7.skipped.some((x) => /versions\/file-link/.test(x.label || '') && /不是文件夹/.test(x.reason || '')) &&
+        cat(s7, 'logs').files === 1 && cat(s7, 'logs').bytes === 5);
+      const c6 = await clean(game5, ['logs']);
+      ok('清理返回异常版本软链接提示且正常日志照常清理',
+        c6.removedFiles === 1 && c6.freedBytes === 5 && c6.skipped.length === 2 &&
+        !fs.existsSync(path.join(game5, 'versions', '1.21.4', 'logs', 'ok.log')) &&
+        fs.existsSync(plainFile));
+
       const realGame = path.join(root, 'real-game');
       fs.mkdirSync(path.join(realGame, 'logs'), { recursive: true });
       fs.writeFileSync(path.join(realGame, 'logs', 'root.log'), '1234');
