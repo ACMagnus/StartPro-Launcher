@@ -672,6 +672,39 @@ async function main() {
       && !fs.existsSync(path.join(copyRoot, 'copy-cfg-fail-dst'))
       && fs.existsSync(path.join(copySrcDir, `${copySrcName}.json`)));
 
+  // 目标目录在 lstat 预检之后、真正写入之前被并发创建：不能覆盖或回滚删除已有目录
+  const raceDstName = 'copy-race-dst';
+  const raceDstDir = path.join(copyRoot, raceDstName);
+  const origLstat = fs.promises.lstat;
+  let raceInjected = false;
+  let copyRaceRes = null;
+  try {
+    fs.promises.lstat = async function (p, ...args) {
+      try {
+        return await origLstat.call(this, p, ...args);
+      } catch (e) {
+        if (!raceInjected && path.resolve(String(p)) === path.resolve(raceDstDir)) {
+          raceInjected = true;
+          fs.mkdirSync(raceDstDir, { recursive: true });
+          fs.writeFileSync(path.join(raceDstDir, 'competitor.txt'), 'KEEP', 'utf8');
+          fs.writeFileSync(path.join(raceDstDir, 'mods'), 'BLOCK', 'utf8');
+        }
+        throw e;
+      }
+    };
+    copyRaceRes = await settle(call('versions:copy', copySrcName, raceDstName));
+  } finally {
+    fs.promises.lstat = origLstat;
+  }
+  const raceCompetitor = fs.existsSync(path.join(raceDstDir, 'competitor.txt'))
+    ? fs.readFileSync(path.join(raceDstDir, 'competitor.txt'), 'utf8') : '';
+  const raceBlock = fs.existsSync(path.join(raceDstDir, 'mods'))
+    ? fs.readFileSync(path.join(raceDstDir, 'mods'), 'utf8') : '';
+  ok('复制版本目标在预检后并发出现时拒绝覆盖且不删除已有目录内容',
+    !!copyRaceRes.error && /同名版本已存在/.test(copyRaceRes.error.message || '')
+      && raceCompetitor === 'KEEP' && raceBlock === 'BLOCK');
+  fs.rmSync(raceDstDir, { recursive: true, force: true });
+
   const danglingName = 'copy-dangling-dst';
   const danglingPath = path.join(copyRoot, danglingName);
   let danglingReady = false;
@@ -1358,7 +1391,7 @@ async function main() {
     checks: [
       {
         group: 'runtime', id: 'runtime', title: '运行环境', status: 'pass',
-        detail: `StartPro 1.5.78 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
+        detail: `StartPro 1.5.79 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
       },
       {
         group: 'java', id: 'match', title: 'Java 版本匹配', status: 'warn', detail: '当前版本需要 Java 21',
@@ -1373,7 +1406,7 @@ async function main() {
     'diagnostics:copyReport 重算评分并把脱敏诊断与全部启动器日志写入剪贴板',
     diagCopy && diagCopy.ok === true && diagCopy.score === 92 && diagCopy.lines >= 3 && diagCopy.selectedFile === 'all'
       && diagCopy.scopeLabel === '全部日志（含轮转历史）' && diagCopy.bytes === Buffer.byteLength(diagClip, 'utf8')
-      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.78')
+      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.79')
       && diagClip.includes('综合评分: 92 / 100（通过 1 · 警告 1 · 失败 0 · 提示 0）')
       && diagClip.includes('检查结论: 发现 1 个建议优化项')
       && diagClip.includes('日志范围: 全部日志（含轮转历史）') && diagClip.includes('附带日志行数: ')
@@ -1829,6 +1862,15 @@ async function main() {
     '截图目录打开失败会返回明确错误而不是静默成功',
     !!(failedShotsDir.error && /系统拒绝打开截图目录/.test(failedShotsDir.error.message || ''))
   );
+  const ghostShotDir = path.join(gameDir, 'versions', '.spl-deleting-999999-1700000000000-abc123', 'screenshots');
+  fs.mkdirSync(ghostShotDir, { recursive: true });
+  fs.writeFileSync(path.join(ghostShotDir, 'GhostShot.png'), 'png', 'utf8');
+  fs.writeFileSync(path.join(isoShotsDir, 'RealIsoShot.png'), 'png', 'utf8');
+  const ghostShotList = await call('screenshots:list');
+  ok('主进程截图列表过滤版本删除临时目录中的幽灵截图并保留当前版本截图',
+    ghostShotList.some((x) => x.name === 'RealIsoShot.png' && x.versionId === '1.0')
+      && !ghostShotList.some((x) => x.name === 'GhostShot.png'));
+
   const backupDir = path.join(gameDir, 'backups', 'saves');
   scenario.openPathError = '系统拒绝打开备份目录';
   const failedBackupDir = await settle(call('saves:backupOpenDir'));

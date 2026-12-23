@@ -176,6 +176,33 @@ const { scan, clean } = require('../core/cleaner');
       console.log('SKIP 当前系统无创建符号链接权限，跳过软链接边界用例');
     }
 
+    const hiddenGame = path.join(root, 'hidden-cleaner-game');
+    const hiddenMk = (rel, data = 'x') => {
+      const file = path.join(hiddenGame, rel);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, data);
+      return file;
+    };
+    hiddenMk('logs/global.log', '12');
+    const hiddenRealLog = hiddenMk('versions/1.21.4/logs/real.log', '123');
+    const hiddenDeletingDir = 'versions/.spl-deleting-999999-1700000000000-abc123';
+    const hiddenRecoverDir = 'versions/.spl-recover-999999-1700000000000-def456';
+    const hiddenOldLog = hiddenMk(`${hiddenDeletingDir}/logs/old.log`, '12345');
+    const hiddenOldCrash = hiddenMk(`${hiddenDeletingDir}/crash-reports/c.txt`, '123');
+    const hiddenOldTrash = hiddenMk(`${hiddenDeletingDir}/.spl-trash/t.txt`, '1');
+    const hiddenRecoverLog = hiddenMk(`${hiddenRecoverDir}/logs/recover.log`, '123456');
+    const hs = await scan(hiddenGame);
+    ok('空间清理不统计版本删除临时目录与回滚保留目录中的日志、崩溃和回收站',
+      hs.totalFiles === 2 && hs.totalBytes === 5 && hs.skipped.length === 0 &&
+      cat(hs, 'logs').files === 2 && cat(hs, 'logs').bytes === 5 &&
+      cat(hs, 'crash').files === 0 && cat(hs, 'trash').files === 0);
+    const hc = await clean(hiddenGame, ['logs', 'crash', 'trash']);
+    ok('清理只删除正常版本日志，版本删除临时目录与回滚保留目录内容保持不变',
+      hc.removedFiles === 2 && hc.freedBytes === 5 && hc.errors.length === 0 &&
+      !fs.existsSync(hiddenRealLog) &&
+      fs.existsSync(hiddenOldLog) && fs.existsSync(hiddenOldCrash) && fs.existsSync(hiddenOldTrash) &&
+      fs.existsSync(hiddenRecoverLog));
+
     console.log(`\n空间清理安全测试：${pass}/${pass} 组通过`);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });

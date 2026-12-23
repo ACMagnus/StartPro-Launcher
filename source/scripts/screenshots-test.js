@@ -198,6 +198,22 @@ const { resolveShotFile, listScreenshots, ensureShotDir } = require('../core/scr
       console.log('SKIP 当前系统无创建符号链接权限，跳过截图目录打开软链接异常用例');
     }
 
+    const hiddenShotGame = path.join(root, 'hidden-shot-game');
+    const hiddenDeleting = path.join(hiddenShotGame, 'versions', '.spl-deleting-999999-1700000000000-abc123', 'screenshots');
+    const hiddenRecover = path.join(hiddenShotGame, 'versions', '.spl-recover-999999-1700000000000-def456', 'screenshots');
+    const hiddenReal = path.join(hiddenShotGame, 'versions', '1.21.4', 'screenshots');
+    for (const d of [hiddenDeleting, hiddenRecover, hiddenReal]) fs.mkdirSync(d, { recursive: true });
+    fs.writeFileSync(path.join(hiddenDeleting, 'Ghost.png'), 'png');
+    fs.writeFileSync(path.join(hiddenRecover, 'Recover.png'), 'png');
+    fs.writeFileSync(path.join(hiddenReal, 'Keep.png'), 'png');
+    const hiddenList = await listScreenshots(hiddenShotGame);
+    ok('版本删除临时目录与回滚保留目录中的截图不进入截图列表，正常隔离截图保留',
+      hiddenList.length === 1 && hiddenList[0].name === 'Keep.png' && hiddenList[0].versionId === '1.21.4');
+    let hiddenGhostErr = null;
+    try { await resolveShotFile(hiddenShotGame, path.join(hiddenDeleting, 'Ghost.png')); } catch (e) { hiddenGhostErr = e; }
+    ok('版本删除临时目录中的截图也被路径校验拒绝',
+      !!hiddenGhostErr && /不在当前游戏目录内/.test(hiddenGhostErr.message));
+
     console.log(`\n截图路径安全测试：${pass}/${pass} 组通过`);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });

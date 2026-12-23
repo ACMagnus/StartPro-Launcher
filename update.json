@@ -1,8 +1,8 @@
 {
-  "version": "1.5.78",
-  "notes": "修复版本删除残留与幽灵存档：新增 cleanupStaleDeleteDirs() 启动后台清理/版本列表重试 versions/.spl-deleting-*，仅清理已退出进程符合格式且含版本 JSON 的真实目录，保留 .spl-keep 待恢复目录，不跟随目录内软链接；主进程登记活动删除临时目录避免误删正在提交的删除或存活实例，配置保存失败且目录回滚失败时改名为 .spl-recover-* 并写 .spl-keep 标记；core/saves.js 跳过 versions 下 .spl-* 临时目录，百宝箱不再显示幽灵隔离存档。version-test 58→63、saves-test 32→33、main-launch-test 171→174，新增用例在 1.5.77 旧代码复现失败；修复后 32 组离线回归三环境、六环境 116 步界面冒烟、1.21.4 真实网络自检与 verify-release 12/12、14/14 全部通过。",
-  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.78/StartPro-Launcher-1.5.78.zip",
-  "sha256": "6328ae782e9f16c5955b79c68b9bc7a0b98a74f525fa165fd86b79f67eeaf0aa",
-  "size": 105531782,
+  "version": "1.5.79",
+  "notes": "修复幽灵隔离截图、清理临时目录与版本复制竞态：core/screenshots.js 的 shotRoots() 与 core/cleaner.js 的 rootDirs() 跳过 versions 下 .spl-deleting-* / .spl-recover-* 临时与回滚保留目录，百宝箱不再列出其中的隔离截图、路径校验拒绝读取，空间清理也不再统计或清理这些目录中的日志、崩溃报告与 .spl-trash；versions:copy 改为 mkdir 排他创建目标目录，仅创建成功后才标记回滚清理，目标并发出现时返回“同名版本已存在”并保留已有目录内容，最终失败仍只清理本次创建的副本。screenshots-test 19→21、cleaner-test 12→14、main-launch-test 174→176，新增用例在 1.5.78 旧代码复现失败；修复后 32 组离线回归三环境、六环境 116 步界面冒烟、1.21.4 真实网络自检与 verify-release 12/12、14/14 全部通过。",
+  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.79/StartPro-Launcher-1.5.79.zip",
+  "sha256": "e32b1cc9ab74f59609fbd22a0e29f449d5aec1f6bf84b121aaed3d51c14cde07",
+  "size": 105532800,
   "publishedAt": "2026-12-24"
 }

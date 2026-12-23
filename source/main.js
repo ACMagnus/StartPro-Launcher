@@ -1262,8 +1262,17 @@ function registerIpc() {
     const srcReal = await fsp.realpath(src);
     let touchedDst = false;
     try {
-      touchedDst = true;
-      await fsp.cp(srcReal, dst, { recursive: true, errorOnExist: true, force: false });
+      // 目标目录由本次操作以 mkdir 排他方式创建：先占用再复制内容，
+      // 避免目标在 lstat 预检后被其它操作创建时，复制失败回滚误删已有同名版本目录。
+      try {
+        await fsp.mkdir(dst);
+        touchedDst = true;
+      } catch (err) {
+        if (err && err.code === 'EEXIST') throw new Error('同名版本已存在');
+        throw new Error('无法创建版本目录：' + String((err && err.message) || err));
+      }
+      // 目标目录刚由 mkdir 排他创建且为空，逐项复制到该目录；不使用 errorOnExist 避免把顶层目录本身当成冲突
+      await fsp.cp(srcReal, dst, { recursive: true, force: false });
       // 重命名 jar 与 json
       for (const ext of ['json', 'jar']) {
         const from = path.join(dst, `${id}.${ext}`);
@@ -1492,7 +1501,7 @@ function registerIpc() {
     if (!acc || acc.type !== 'msa' || !acc.accessToken) return { ok: false };
     try {
       const res = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.78' },
+        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.79' },
         signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) return { ok: false };
