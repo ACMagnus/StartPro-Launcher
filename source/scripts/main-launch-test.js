@@ -909,7 +909,7 @@ async function main() {
     checks: [
       {
         group: 'runtime', id: 'runtime', title: '运行环境', status: 'pass',
-        detail: `StartPro 1.5.69 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
+        detail: `StartPro 1.5.70 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
       },
       {
         group: 'java', id: 'match', title: 'Java 版本匹配', status: 'warn', detail: '当前版本需要 Java 21',
@@ -924,7 +924,7 @@ async function main() {
     'diagnostics:copyReport 重算评分并把脱敏诊断与全部启动器日志写入剪贴板',
     diagCopy && diagCopy.ok === true && diagCopy.score === 92 && diagCopy.lines >= 3 && diagCopy.selectedFile === 'all'
       && diagCopy.scopeLabel === '全部日志（含轮转历史）' && diagCopy.bytes === Buffer.byteLength(diagClip, 'utf8')
-      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.69')
+      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.70')
       && diagClip.includes('综合评分: 92 / 100（通过 1 · 警告 1 · 失败 0 · 提示 0）')
       && diagClip.includes('检查结论: 发现 1 个建议优化项')
       && diagClip.includes('日志范围: 全部日志（含轮转历史）') && diagClip.includes('附带日志行数: ')
@@ -1300,6 +1300,62 @@ async function main() {
       && fs.existsSync(backupDir) && fs.statSync(backupDir).isDirectory()
       && scenario.openedPaths.includes(backupDir)
   );
+
+  // 9.905 备份目录、截图目录与存档根异常时 IPC 给出明确中文错误，不再抛出底层 EEXIST/ENOENT
+  const altShotFileGame = path.join(tmp, 'alt-shot-file-game');
+  fs.mkdirSync(altShotFileGame, { recursive: true });
+  fs.writeFileSync(path.join(altShotFileGame, 'screenshots'), 'keep-shot-file');
+  await call('settings:set', { gameDir: altShotFileGame, version: '', versionIsolation: false });
+  scenario.openedPaths.length = 0;
+  const badShotOpenIpc = await settle(call('screenshots:openDir'));
+  ok('顶层 screenshots 是普通文件时截图目录 IPC 明确报错且不调用系统打开',
+    !!(badShotOpenIpc.error && /截图目录 screenshots 不是文件夹/.test(badShotOpenIpc.error.message || ''))
+      && scenario.openedPaths.length === 0
+      && fs.readFileSync(path.join(altShotFileGame, 'screenshots'), 'utf8') === 'keep-shot-file');
+
+  const altBackupSlotGame = path.join(tmp, 'alt-backup-slot-game');
+  const altBackupWorld = path.join(altBackupSlotGame, 'saves', '备份槽异常世界');
+  fs.mkdirSync(altBackupWorld, { recursive: true });
+  fs.writeFileSync(path.join(altBackupWorld, 'level.dat'), 'alt-level');
+  fs.mkdirSync(path.join(altBackupSlotGame, 'backups'), { recursive: true });
+  fs.writeFileSync(path.join(altBackupSlotGame, 'backups', 'saves'), 'keep-backup-slot-file');
+  await call('settings:set', { gameDir: altBackupSlotGame, version: '', versionIsolation: false });
+  const badBkListIpc = await settle(call('saves:backups'));
+  const badBkSaveIpc = await settle(call('saves:backup', altBackupWorld));
+  scenario.openedPaths.length = 0;
+  const badBkOpenIpc = await settle(call('saves:backupOpenDir'));
+  ok('backups/saves 是普通文件时备份列表、新建备份和打开备份目录都明确报错且文件不变',
+    !!(badBkListIpc.error && /备份目录 backups\/saves 不是文件夹/.test(badBkListIpc.error.message || ''))
+      && !!(badBkSaveIpc.error && /备份目录 backups\/saves 不是文件夹/.test(badBkSaveIpc.error.message || ''))
+      && !!(badBkOpenIpc.error && /备份目录 backups\/saves 不是文件夹/.test(badBkOpenIpc.error.message || ''))
+      && scenario.openedPaths.length === 0
+      && fs.readFileSync(path.join(altBackupSlotGame, 'backups', 'saves'), 'utf8') === 'keep-backup-slot-file');
+
+  const altSavesFileGame = path.join(tmp, 'alt-saves-file-game');
+  fs.mkdirSync(altSavesFileGame, { recursive: true });
+  fs.writeFileSync(path.join(altSavesFileGame, 'saves'), 'keep-saves-file');
+  const dummyImportZip = path.join(tmp, 'dummy-import.zip');
+  fs.writeFileSync(dummyImportZip, 'PK');
+  await call('settings:set', { gameDir: altSavesFileGame, version: '', versionIsolation: false });
+  scenario.openDialogPath = dummyImportZip;
+  const badImportIpc = await settle(call('saves:import'));
+  delete scenario.openDialogPath;
+  ok('顶层 saves 是普通文件时导入存档 IPC 明确报错且原文件保持不变',
+    !!(badImportIpc.error && /存档目录 saves 不是文件夹/.test(badImportIpc.error.message || ''))
+      && fs.readFileSync(path.join(altSavesFileGame, 'saves'), 'utf8') === 'keep-saves-file'
+      && !fs.existsSync(path.join(altSavesFileGame, 'backups')));
+
+  const altGameFile = path.join(tmp, 'alt-game-is-file');
+  fs.writeFileSync(altGameFile, 'not-a-directory');
+  await call('settings:set', { gameDir: altGameFile, version: '', versionIsolation: false });
+  const badGameSavesIpc = await settle(call('saves:list'));
+  const badGameShotsIpc = await settle(call('screenshots:list'));
+  ok('游戏目录本身是普通文件时存档与截图列表明确报上级路径不是文件夹',
+    !!(badGameSavesIpc.error && /无法检查存档目录 saves：上级路径不是文件夹/.test(badGameSavesIpc.error.message || ''))
+      && !!(badGameShotsIpc.error && /无法检查截图目录 screenshots：上级路径不是文件夹/.test(badGameShotsIpc.error.message || '')));
+
+  scenario.openedPaths.length = 0;
+  await call('settings:set', { gameDir, version: '1.0', versionIsolation: true });
 
   // 9.91 存档内部软链接：IPC 列表不读取外部图标，备份拒绝打包指向存档目录外的文件
   const ipcMetaWorld = path.join(gameDir, 'saves', 'IPC边界世界');

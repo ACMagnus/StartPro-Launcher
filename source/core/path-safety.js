@@ -42,8 +42,11 @@ async function assertDirectoryRoot(dir, label) {
   try {
     st = await fsp.lstat(dir);
   } catch (e) {
-    if (e && (e.code === 'ENOENT' || e.code === 'ENOTDIR')) return { exists: false, isLink: false };
-    throw new Error(`无法检查${label}：${(e && e.message) || e}`);
+    const name = String(label || '').trim();
+    if (e && e.code === 'ENOENT') return { exists: false, isLink: false };
+    // ENOTDIR 表示上级路径被普通文件占用（例如游戏目录本身是文件），不能当作空目录继续
+    if (e && e.code === 'ENOTDIR') throw new Error(`无法检查${name}：上级路径不是文件夹`);
+    throw new Error(`无法检查${name}：${(e && e.message) || e}`);
   }
   if (st.isSymbolicLink()) {
     let target;

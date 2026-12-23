@@ -1,8 +1,8 @@
 {
-  "version": "1.5.69",
-  "notes": "修复存档/截图多别名残留与顶层目录异常提示：删除一个别名或真实目标时同步清理普通根与版本隔离根下指向同一目标的其他软链接别名；顶层 saves/screenshots 为文件、失效软链接或软链接指向文件时明确报错并显示读取失败卡片，不再误显示空列表。trash-test 16→18、main-launch-test 139→142、saves-test 21→25、screenshots-test 11→14；31 组离线回归三环境、六环境 108 步界面冒烟、1.21.4 真实网络自检与发行完整性校验 12/12、14/14 全部通过。",
-  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.69/StartPro-Launcher-1.5.69.zip",
-  "sha256": "623b9be8bf8768d29ea268f8bab032d9ae77c5b42ba35dd5540510e177a3fcb2",
-  "size": 105518062,
+  "version": "1.5.70",
+  "notes": "修复备份目录异常提示与导入/截图根校验：备份根目录或备份槽被文件、失效软链接占用时明确报错并阻止备份/列出，不再误显示为空备份列表或抛出底层 EEXIST / ENOENT；导入存档、打开全局或版本隔离截图目录前校验 saves / screenshots 根目录，游戏目录本身不是文件夹时也给出明确提示。saves-test 25→32、screenshots-test 14→19、main-launch-test 142→146、ui-smoke 108→109；31 组离线回归三环境、六环境 109 步界面冒烟、1.21.4 真实网络自检与发行完整性校验 12/12、14/14 全部通过。",
+  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.70/StartPro-Launcher-1.5.70.zip",
+  "sha256": "6f7d8733ebd87071a014b6db61def3183f24c54677042baf5d681281bd68ae99",
+  "size": 105519108,
   "publishedAt": "2026-12-23"
 }

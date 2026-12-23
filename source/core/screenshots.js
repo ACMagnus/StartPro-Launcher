@@ -123,4 +123,12 @@ async function resolveShotFile(gameDir, file) {
   return abs;
 }
 
-module.exports = { screenshotsDir, listScreenshots, resolveShotFile, shotRoots, SHOT_RE };
+/** 校验并创建截图目录；目录被普通文件/失效软链接占用时给出明确中文错误 */
+async function ensureShotDir(gameDir, versionId = '', isolated = false) {
+  const dir = screenshotsDir(gameDir, versionId, isolated);
+  await assertDirectoryRoot(dir, '截图目录 screenshots ');
+  await fsp.mkdir(dir, { recursive: true });
+  return dir;
+}
+
+module.exports = { screenshotsDir, ensureShotDir, listScreenshots, resolveShotFile, shotRoots, SHOT_RE };

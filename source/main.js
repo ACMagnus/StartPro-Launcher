@@ -1330,7 +1330,7 @@ function registerIpc() {
     if (!acc || acc.type !== 'msa' || !acc.accessToken) return { ok: false };
     try {
       const res = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.69' },
+        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.70' },
         signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) return { ok: false };
@@ -2744,8 +2744,7 @@ function registerIpc() {
     return trashOrLocal(d, aliasRoots);
   });
   handle('saves:backupOpenDir', async () => {
-    const dir = await saves.listBackupDir(saveGameDir());
-    await fsp.mkdir(dir, { recursive: true });
+    const dir = await saves.ensureBackupDir(saveGameDir());
     await openDirectoryChecked(dir, { missing: '备份目录不存在' });
     return { ok: true, dir };
   });
@@ -2795,8 +2794,7 @@ function registerIpc() {
         isolated = false;
       }
     }
-    const dir = screenshotsCore.screenshotsDir(base, versionId, isolated);
-    await fsp.mkdir(dir, { recursive: true });
+    const dir = await screenshotsCore.ensureShotDir(base, versionId, isolated);
     await openDirectoryChecked(dir, { missing: '截图目录不存在' });
     return { ok: true, dir };
   });

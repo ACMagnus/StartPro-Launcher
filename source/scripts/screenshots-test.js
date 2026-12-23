@@ -7,7 +7,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const assert = require('assert');
-const { resolveShotFile, listScreenshots } = require('../core/screenshots');
+const { resolveShotFile, listScreenshots, ensureShotDir } = require('../core/screenshots');
 
 (async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'spl-shots-test-'));
@@ -150,6 +150,52 @@ const { resolveShotFile, listScreenshots } = require('../core/screenshots');
         !!badShotTargetErr && /截图目录 screenshots 指向的不是文件夹/.test(badShotTargetErr.message));
     } else {
       console.log('SKIP 当前系统无创建符号链接权限，跳过 screenshots 根软链接异常用例');
+    }
+
+    // 打开截图目录前校验并创建目录
+    const ensureGame = path.join(root, 'ensure-shots-game');
+    const ensuredGlobal = await ensureShotDir(ensureGame);
+    const ensuredIso = await ensureShotDir(ensureGame, '1.21.4', true);
+    ok('缺失的全局与版本隔离截图目录可正常校验并创建',
+      ensuredGlobal === path.join(ensureGame, 'screenshots') && fs.statSync(ensuredGlobal).isDirectory()
+        && ensuredIso === path.join(ensureGame, 'versions', '1.21.4', 'screenshots') && fs.statSync(ensuredIso).isDirectory());
+
+    const isoSlotFileGame = path.join(root, 'iso-shot-slot-file-game');
+    fs.mkdirSync(path.join(isoSlotFileGame, 'versions', '1.21.4'), { recursive: true });
+    fs.writeFileSync(path.join(isoSlotFileGame, 'versions', '1.21.4', 'screenshots'), 'not-a-directory');
+    const isoSlotFileErr = await ensureShotDir(isoSlotFileGame, '1.21.4', true).catch((e) => e);
+    ok('版本隔离目录下 screenshots 是普通文件时打开截图目录明确报错',
+      isoSlotFileErr instanceof Error && /截图目录 screenshots 不是文件夹/.test(isoSlotFileErr.message)
+        && fs.readFileSync(path.join(isoSlotFileGame, 'versions', '1.21.4', 'screenshots'), 'utf8') === 'not-a-directory');
+
+    const ensureBadFileGame = path.join(root, 'ensure-shot-bad-file-game');
+    fs.mkdirSync(ensureBadFileGame, { recursive: true });
+    fs.writeFileSync(path.join(ensureBadFileGame, 'screenshots'), 'keep-file');
+    const ensureBadFileErr = await ensureShotDir(ensureBadFileGame).catch((e) => e);
+    ok('顶层 screenshots 是普通文件时打开截图目录明确报错且文件保持不变',
+      ensureBadFileErr instanceof Error && /截图目录 screenshots 不是文件夹/.test(ensureBadFileErr.message)
+        && fs.readFileSync(path.join(ensureBadFileGame, 'screenshots'), 'utf8') === 'keep-file');
+
+    if (canLink) {
+      const ensureDeadGame = path.join(root, 'ensure-shot-dead-game');
+      fs.mkdirSync(ensureDeadGame, { recursive: true });
+      fs.symlinkSync(path.join(root, 'missing-shot-dir-target'), path.join(ensureDeadGame, 'screenshots'), 'dir');
+      const ensureDeadErr = await ensureShotDir(ensureDeadGame).catch((e) => e);
+      ok('顶层 screenshots 是失效软链接时打开截图目录明确报错并保留链接',
+        ensureDeadErr instanceof Error && /截图目录 screenshots 是失效的软链接/.test(ensureDeadErr.message)
+          && fs.lstatSync(path.join(ensureDeadGame, 'screenshots')).isSymbolicLink());
+
+      const ensureLinkedGame = path.join(root, 'ensure-shot-linked-game');
+      const externalShotDir = path.join(root, 'external-shot-dir');
+      fs.mkdirSync(externalShotDir, { recursive: true });
+      fs.mkdirSync(ensureLinkedGame, { recursive: true });
+      fs.symlinkSync(externalShotDir, path.join(ensureLinkedGame, 'screenshots'), 'dir');
+      const ensureLinkedDir = await ensureShotDir(ensureLinkedGame);
+      ok('整个 screenshots 目录软链接到其他磁盘时打开截图目录仍正常',
+        ensureLinkedDir === path.join(ensureLinkedGame, 'screenshots')
+          && fs.realpathSync(ensureLinkedDir) === fs.realpathSync(externalShotDir));
+    } else {
+      console.log('SKIP 当前系统无创建符号链接权限，跳过截图目录打开软链接异常用例');
     }
 
     console.log(`\n截图路径安全测试：${pass}/${pass} 组通过`);

@@ -60,6 +60,27 @@ async function listBackupDir(gameDir) {
   return path.join(gameDir, 'backups', 'saves');
 }
 
+const BACKUP_ROOT_LABEL = '备份目录 backups ';
+const BACKUP_SLOT_LABEL = '备份目录 backups/saves ';
+
+/** 备份根目录（backups）和存档备份槽（backups/saves）都必须是文件夹或指向文件夹的软链接 */
+async function assertBackupRoots(gameDir) {
+  const backups = path.join(gameDir, 'backups');
+  const dir = path.join(backups, 'saves');
+  await assertDirectoryRoot(backups, BACKUP_ROOT_LABEL);
+  await assertDirectoryRoot(dir, BACKUP_SLOT_LABEL);
+  return { backups, dir };
+}
+
+/** 创建并返回已校验的存档备份目录；路径被文件/失效软链接占用时给出明确中文错误 */
+async function ensureBackupDir(gameDir) {
+  if (!gameDir) throw new Error('还没有设置游戏目录');
+  const { backups, dir } = await assertBackupRoots(gameDir);
+  await fsp.mkdir(backups, { recursive: true });
+  await fsp.mkdir(dir, { recursive: true });
+  return dir;
+}
+
 async function dirSize(dir) {
   let total = 0;
   let stack = [dir];
@@ -206,7 +227,8 @@ async function resolveSaveDir(gameDir, dir) {
 }
 
 async function resolveBackupFile(gameDir, file) {
-  const dir = await listBackupDir(gameDir);
+  if (!gameDir) throw new Error('还没有设置游戏目录');
+  const { dir } = await assertBackupRoots(gameDir);
   const abs = path.resolve(String(file || ''));
   if (!inside(dir, abs) || !/\.zip$/i.test(abs)) throw new Error('备份文件不在备份目录内');
   const st = await fsp.stat(abs).catch(() => null);
@@ -370,8 +392,7 @@ async function backupSave(gameDir, dir) {
   const src = await resolveSaveDir(gameDir, dir);
   await assertBackupTreeSafe(src);
   const meta = (await readWorldMeta(src)) || { name: path.basename(src) };
-  const backups = await listBackupDir(gameDir);
-  await fsp.mkdir(backups, { recursive: true });
+  const backups = await ensureBackupDir(gameDir);
   const base = safeName(meta.name || path.basename(src));
   let dest = path.join(backups, `${base}-${stamp()}.zip`);
   for (let i = 2; i < 100 && fs.existsSync(dest); i++) dest = path.join(backups, `${base}-${stamp()}-${i}.zip`);
@@ -381,7 +402,9 @@ async function backupSave(gameDir, dir) {
 }
 
 async function listBackups(gameDir) {
-  const dir = await listBackupDir(gameDir);
+  if (!gameDir) return [];
+  // 备份根目录或备份槽被文件/失效软链接占用时明确报错，不再静默显示“还没有备份”
+  const { dir } = await assertBackupRoots(gameDir);
   let names = [];
   try {
     names = await fsp.readdir(dir);
@@ -413,8 +436,13 @@ async function importZip(gameDir, zipFile, opts = {}) {
   const st = await fsp.stat(absZip).catch(() => null);
   if (!st || !st.isFile()) throw new Error('找不到压缩包文件');
   const savesDir = path.join(gameDir, 'saves');
+  // 与列表/备份入口保持同一套校验：saves 被文件或失效软链接占用时直接说明原因，
+  // 不再在 mkdir 时抛出 EEXIST/ENOENT 这类底层错误。
+  await assertDirectoryRoot(savesDir, '存档目录 saves ');
+  const backupsRoot = path.join(gameDir, 'backups');
+  await assertDirectoryRoot(backupsRoot, BACKUP_ROOT_LABEL);
+  const tmp = path.join(backupsRoot, `.import-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
   await fsp.mkdir(savesDir, { recursive: true });
-  const tmp = path.join(gameDir, 'backups', `.import-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
   await fsp.mkdir(tmp, { recursive: true });
   try {
     await extractZip(absZip, tmp);
@@ -447,6 +475,7 @@ module.exports = {
   resolveSaveDir,
   resolveBackupFile,
   listBackupDir,
+  ensureBackupDir,
   saveRoots,
   validateZipEntries,
   GAME_TYPES,

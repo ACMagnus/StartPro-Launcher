@@ -8,7 +8,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const assert = require('assert');
-const { importZip, listSaves, resolveSaveDir, resolveBackupFile, listBackups, backupSave } = require('../core/saves');
+const { importZip, listSaves, resolveSaveDir, resolveBackupFile, listBackups, backupSave, ensureBackupDir } = require('../core/saves');
 
 const table = (() => {
   const t = [];
@@ -319,6 +319,86 @@ function makeZip(file, entries) {
         linkedRootList.length === 1 && linkedRootList[0].folder === '外置世界');
     } else {
       console.log('SKIP 当前系统无创建符号链接权限，跳过 saves 根软链接异常用例');
+    }
+
+    // 12. 存档导入与备份目录异常：导入前校验 saves 根，备份根/备份槽异常给出明确中文错误
+    let importBadSavesErr = null;
+    try { await importZip(badSavesFileGame, good); } catch (e) { importBadSavesErr = e; }
+    ok('顶层 saves 是普通文件时导入存档明确报错而不是抛出 EEXIST',
+      !!importBadSavesErr && /存档目录 saves 不是文件夹/.test(importBadSavesErr.message)
+        && fs.readFileSync(path.join(badSavesFileGame, 'saves'), 'utf8') === 'not-a-directory');
+
+    const badBackupRootGame = path.join(root, 'bad-backup-root-game');
+    const badBackupRootWorld = path.join(badBackupRootGame, 'saves', 'W');
+    fs.mkdirSync(badBackupRootWorld, { recursive: true });
+    fs.writeFileSync(path.join(badBackupRootWorld, 'level.dat'), 'x');
+    fs.writeFileSync(path.join(badBackupRootGame, 'backups'), 'keep-backup-file');
+    const badRootListErr = await listBackups(badBackupRootGame).catch((e) => e);
+    const badRootSaveErr = await backupSave(badBackupRootGame, badBackupRootWorld).catch((e) => e);
+    ok('backups 是普通文件时备份列表与新建备份都明确报错且文件保持不变',
+      badRootListErr instanceof Error && /备份目录 backups 不是文件夹/.test(badRootListErr.message)
+        && badRootSaveErr instanceof Error && /备份目录 backups 不是文件夹/.test(badRootSaveErr.message)
+        && fs.readFileSync(path.join(badBackupRootGame, 'backups'), 'utf8') === 'keep-backup-file');
+
+    const badBackupSlotGame = path.join(root, 'bad-backup-slot-game');
+    const badBackupSlotWorld = path.join(badBackupSlotGame, 'saves', 'W');
+    fs.mkdirSync(badBackupSlotWorld, { recursive: true });
+    fs.writeFileSync(path.join(badBackupSlotWorld, 'level.dat'), 'x');
+    fs.mkdirSync(path.join(badBackupSlotGame, 'backups'), { recursive: true });
+    fs.writeFileSync(path.join(badBackupSlotGame, 'backups', 'saves'), 'keep-slot-file');
+    const badSlotListErr = await listBackups(badBackupSlotGame).catch((e) => e);
+    const badSlotSaveErr = await backupSave(badBackupSlotGame, badBackupSlotWorld).catch((e) => e);
+    const badSlotEnsureErr = await ensureBackupDir(badBackupSlotGame).catch((e) => e);
+    ok('backups/saves 是普通文件时备份列表、新建备份和打开目录都明确报错且文件保持不变',
+      badSlotListErr instanceof Error && /备份目录 backups\/saves 不是文件夹/.test(badSlotListErr.message)
+        && badSlotSaveErr instanceof Error && /备份目录 backups\/saves 不是文件夹/.test(badSlotSaveErr.message)
+        && badSlotEnsureErr instanceof Error && /备份目录 backups\/saves 不是文件夹/.test(badSlotEnsureErr.message)
+        && fs.readFileSync(path.join(badBackupSlotGame, 'backups', 'saves'), 'utf8') === 'keep-slot-file');
+
+    const fileAsGame = path.join(root, 'game-is-file');
+    fs.writeFileSync(fileAsGame, 'not-a-directory');
+    const fileAsGameErr = await listSaves(fileAsGame).catch((e) => e);
+    ok('游戏目录本身是普通文件时明确报上级路径不是文件夹，而不是显示空存档列表',
+      fileAsGameErr instanceof Error && /无法检查存档目录 saves：上级路径不是文件夹/.test(fileAsGameErr.message));
+
+    if (canLink) {
+      const badBackupDeadGame = path.join(root, 'bad-backup-dead-game');
+      fs.mkdirSync(path.join(badBackupDeadGame, 'saves', 'W'), { recursive: true });
+      fs.writeFileSync(path.join(badBackupDeadGame, 'saves', 'W', 'level.dat'), 'x');
+      fs.symlinkSync(path.join(root, 'missing-backups-target'), path.join(badBackupDeadGame, 'backups'), 'dir');
+      const badBackupDeadListErr = await listBackups(badBackupDeadGame).catch((e) => e);
+      const badBackupDeadSaveErr = await backupSave(badBackupDeadGame, path.join(badBackupDeadGame, 'saves', 'W')).catch((e) => e);
+      ok('backups 根目录是失效软链接时备份列表与新建备份明确报错并保留链接',
+        badBackupDeadListErr instanceof Error && /备份目录 backups 是失效的软链接/.test(badBackupDeadListErr.message)
+          && badBackupDeadSaveErr instanceof Error && /备份目录 backups 是失效的软链接/.test(badBackupDeadSaveErr.message)
+          && fs.lstatSync(path.join(badBackupDeadGame, 'backups')).isSymbolicLink());
+
+      const badSlotDeadGame = path.join(root, 'bad-backup-slot-dead-game');
+      fs.mkdirSync(path.join(badSlotDeadGame, 'saves', 'W'), { recursive: true });
+      fs.writeFileSync(path.join(badSlotDeadGame, 'saves', 'W', 'level.dat'), 'x');
+      fs.mkdirSync(path.join(badSlotDeadGame, 'backups'), { recursive: true });
+      fs.symlinkSync(path.join(root, 'missing-backup-slot-target'), path.join(badSlotDeadGame, 'backups', 'saves'), 'dir');
+      const badSlotDeadListErr = await listBackups(badSlotDeadGame).catch((e) => e);
+      const badSlotDeadSaveErr = await backupSave(badSlotDeadGame, path.join(badSlotDeadGame, 'saves', 'W')).catch((e) => e);
+      ok('backups/saves 是失效软链接时备份列表与新建备份明确报错并保留链接',
+        badSlotDeadListErr instanceof Error && /备份目录 backups\/saves 是失效的软链接/.test(badSlotDeadListErr.message)
+          && badSlotDeadSaveErr instanceof Error && /备份目录 backups\/saves 是失效的软链接/.test(badSlotDeadSaveErr.message)
+          && fs.lstatSync(path.join(badSlotDeadGame, 'backups', 'saves')).isSymbolicLink());
+
+      const linkedBackupGame = path.join(root, 'linked-backup-game');
+      const linkedWorld = path.join(linkedBackupGame, 'saves', '外置备份世界');
+      fs.mkdirSync(linkedWorld, { recursive: true });
+      fs.writeFileSync(path.join(linkedWorld, 'level.dat'), 'x');
+      const externalBackupSlot = path.join(root, 'external-backup-slot');
+      fs.mkdirSync(externalBackupSlot, { recursive: true });
+      fs.symlinkSync(externalBackupSlot, path.join(linkedBackupGame, 'backups'), 'dir');
+      const linkedBackup = await backupSave(linkedBackupGame, linkedWorld);
+      const linkedBackupList = await listBackups(linkedBackupGame);
+      ok('整个 backups 目录软链接到其他磁盘时仍可正常备份并列出',
+        linkedBackup.ok && fs.existsSync(path.join(externalBackupSlot, 'saves', linkedBackup.name))
+          && linkedBackupList.some((b) => b.name === linkedBackup.name));
+    } else {
+      console.log('SKIP 当前系统无创建符号链接权限，跳过备份目录软链接异常用例');
     }
 
     console.log(`\n存档导入安全测试：${pass}/${pass} 通过`);
