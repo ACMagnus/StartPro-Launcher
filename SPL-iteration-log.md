@@ -1891,3 +1891,39 @@
   - `crash:analyze` 扫描 `crash-reports`/`logs` 时仍按 `crashDirs` 路径直接读取，尚未在候选收集阶段解析真实路径（上轮遗留继续保留）。
   - 历史遗留同前：ZIP64/分卷/特殊 ZIP、分段 `.tmp` 跨进程恢复、NeoForge/Forge 实机安装、Quilt 镜像回退（BMCLAPI 404）；下载站移动端 390px 布局不在迭代优化范围；外部网络 503/超时偶发（本轮线上更新清单与 Pages 核对均遇过一次瞬时异常并重试成功）。
 - 本轮结束：2026-12-23 08:36（自 2026-12-23 07:59 起实际迭代约 37 分钟）。
+
+### 1.5.62：崩溃分析真实路径边界与普通文件容错
+
+- 起始检查：2026-12-23 08:36 开始；工作区干净，`HEAD=origin/main=7ae357d`（`Log 1.5.61 iteration`），远端无新提交；源码 `package.json` 为 1.5.61；两份迭代日志逐字节一致，末尾为完整 1.5.61 记录（上轮已完成存档/备份/截图真实路径边界，本轮避免重复）。确认上轮遗留之一：`crash:analyze` 扫描 `crash-reports`/`logs` 仍按 `crashDirs` 直接 readdir/stat，未解析真实路径，且同名路径是普通文件时 `readdirSync` 抛 `ENOTDIR`。
+- 确认的问题与旧代码复现：
+  1. **外部软链接日志/报告被崩溃分析读取**：`core/crash.js` 的 `collectCandidates()` 仅遍历 `crashDirs` 词法路径并 `fs.readdirSync/statSync`；`crash-reports` 或 `logs` 若是指向游戏目录外的软链接（或其中报告文件软链到外部），分析会读取外部日志并作为最新崩溃报告展示。同时 `crash:openDir` 已按真实路径拒绝外部目录，导致「能分析到外部日志、点打开崩溃目录却被拒绝」的不一致。
+  2. **同名路径是普通文件时分析中断**：当 `crash-reports` 或 `logs` 是普通文件而不是目录时，`fs.existsSync` 为真，随后 `fs.readdirSync` 抛出 `ENOTDIR`，整个 `crash:analyze` 失败，用户看不到可读提示。
+  - 旧代码复现：把新增的 `scripts/crash-test.js`/`scripts/main-launch-test.js` 复制到使用 1.5.61 基线 `core/crash.js` 的副本 `.spl1562-old`（仅 core/scripts）与 `.spl1562-main-old`（完整源码副本替换旧 crash.js）运行。`spl1562-old-crash.log` RC=1，在「指向游戏目录外部的 logs 符号链接目录不参与崩溃分析并提示已忽略链接」处报 `AssertionError [ERR_ASSERTION]`；`spl1562-old-main.log` RC=1，在新增 IPC 断言「崩溃分析忽略指向游戏目录外的软链接日志，并允许分析游戏目录内软链接的崩溃报告」处报 `AssertionError`（旧代码读取了外部软链接日志）。
+- 本轮改动：
+  - `core/crash.js` 新增内部 `scanCandidates()`：扫描 `crashDirs()` 前先 `fs.realpathSync` 解析游戏目录根与每个候选目录真实路径，目录真实路径必须位于游戏目录真实路径内 `isInsideOrSame(realGame, realDir)`（与 `resolveCrashOpenDir` 使用同一游戏目录边界）；每个候选文件也解析真实路径并要求位于其真实日志目录内，避免目录内单个文件软链逃逸；读取日志时使用已校验的 `realFile`，返回的 `file`/`dir` 仍保持词法路径以兼容界面显示与打开目录。相同真实文件用 `comparePath` 去重；整个游戏目录本身被软链到其他磁盘、或链接指向游戏目录内部时保持可用。
+  - `scanCandidates()` 对同名 `crash-reports`/`logs` 先 `stat.isDirectory()` 判断，普通文件直接跳过（不再抛 `ENOTDIR`），`readdirSync` 异常也会被捕获；`analyze()` 在没有可分析日志且 `blocked > 0` 时，错误提示追加「（已忽略指向游戏目录外的链接）」，界面弹窗正常展示该原因且不提供「打开崩溃目录」按钮。
+  - 测试：`scripts/crash-test.js` 9→14 项，新增「crash-reports 是普通文件时忽略并返回可读提示而不抛异常」「外部 logs 符号链接目录被忽略并提示」「外部崩溃报告文件被忽略仍分析目录内真实日志」「游戏目录内 crash-reports 符号链接仍可分析」「整个游戏目录为符号链接时仍可分析」；`scripts/main-launch-test.js` 131→132 项，新增 IPC 层 `crash:analyze` 外部软链接日志被忽略（提示含忽略/链接且不读取外部秘文）与游戏目录内软链接崩溃报告可分析的联合断言；`scripts/ui-smoke.js` 103→104 步，新增「百宝箱·崩溃分析忽略外部链接时提示原因」验证失败弹窗包含原因文字、没有 `[data-open-dir]`、可关闭。
+  - 版本与文档：`package.json`、`package-lock.json`、`main.js` UA、`core/{accounts,curseforge,diagnostics,modrinth,net}.js`、`renderer/index.html`、`renderer/js/api.js`、`scripts/{diagnostics-report-test,logger-test,log-viewer-test,main-launch-test,ui-smoke}.js`、`运行说明.txt` 从 1.5.61 升至 1.5.62；两份 README 当前版本、新增 `## v1.5.62 修复`、测试脚本说明与 `verify-release` 示例路径更新并同步；`node scripts/build-web.js` 重建 `StartPro-Web.html` 700,361 B（4 处 1.5.62、0 处 1.5.61）。
+- 验证结果（全部在发布前完成）：
+  - 语法：86 个 JS 文件 `node --check` 全部通过（`JS_CHECKED=86 FAIL=0`）；`git diff --check` 通过。
+  - 离线回归：29 组离线回归在源码、asar 解包 `.spl1562-asar-env`（`env -u NODE_PATH`）、源码包解压 `.spl1562-src-unzip` 三环境均 `TOTAL=29 FAIL=0`。本轮计数：crash 14/14、main-launch 132/132，其余 27 组与 1.5.61 一致（content 24、config 43、version 47、net 41、curseforge 29、repair 31、loader 26、servers 25、launch-session 24、accounts 22、packexport 22、logger 21、lan 20、java 19、updater 19、modrinth 19、window-state 19、diagnostics-report 18、log-viewer 17、installer 13、install 7、saves 11、screenshots 8、starmoon 6、authlib 4，launch 与 diagnostics 通过）。注：asar 环境首轮与源码包解压环境并行运行 installer-test 时因测试临时目录冲突出现 1 次失败，单独复跑 13/13 通过并在串行重跑整组 29 组后 `TOTAL=29 FAIL=0`。
+  - 界面冒烟：104 步在 6 个环境全部通过（每份日志 104 个 ` … ok`、尾行「界面冒烟测试通过：无 JS 异常」、RC=0）：源码 `renderer/index.html`（`spl1562-ui-src.log`）、源码 `StartPro-Web.html`（`spl1562-ui-web-src.log`）、asar 解包 `renderer/index.html`（`spl1562-ui-asar.log`）、发行目录 `StartPro-Web.html`（`spl1562-ui-release-web.log`）、源码包解压 `StartPro-Web.html`（`spl1562-ui-src-unzip.log`）、完整包解压 `StartPro-Web.html`（`spl1562-ui-full-unzip.log`）。
+  - 真实网络自检：`node scripts/selftest.js 1.21.4 --full` 通过，用时 8.5 s（`spl1562-selftest.log`）：1.21.4 客户端 27.0 MB SHA-1 与官方一致、classpath 71 项缺失 0 / Java 21、命令行 `-Dminecraft.launcher.version=1.5.62`、Fabric 0.20.1 classpath 79 项、Modrinth 搜索 39 条首条 Sodium、启动链路 OK；使用 `/tmp/pcl2-selftest` 作为游戏目录。
+  - 发行完整性：app.asar 单独 `verify-release` 12/12（1,762,865 B、93 条目、37 个 core 模块、SHA-256 `0f5c128e1d272ff301eaffac9ee849aac89ac2b11eb0b164d1c62bc2fedd7e93`）；发行目录 14/14；完整包解压 14/14（`spl1562-verify-{asar,release,full}.log`）。
+- 发布：是，已发布 v1.5.62（https://github.com/ACMagnus/StartPro-Launcher/releases/tag/v1.5.62 ）。
+  - 功能提交 `d387b152f7ebdefe1cceca0cd9063f2691341c45`（`Release 1.5.62: harden crash analysis real-path boundaries and file-dir tolerance`，21 files changed, 223 insertions(+), 62 deletions(-)）；附注标签 `v1.5.62`（tag 对象 `5cb440581b6149aea5d9edd14314719c2f80a505`）；`git push origin main` 与 `git push origin v1.5.62` 成功。
+  - `gh release create v1.5.62` 成功：非 draft/非 prerelease，`publishedAt=2026-12-23T01:02:55Z`（北京时间 2026-12-23 09:02:55），三附件 state 均为 `uploaded`。
+  - `StartPro-Launcher-1.5.62.zip`（105,506,820 B）SHA-256：`56bd350a5f5d89310015bea2bfc5f423ce794cedfb3bcad913dcebc303897a7c`。
+  - `StartPro-Launcher-1.5.62-source.zip`（1,179,757 B、111 条目）SHA-256：`6f0b66bfb604c8e210b9fbf4390dfdb3a40a10fcbb07e579f71ad62f1da17a36`。
+  - `StartPro-Launcher-1.5.62-SHA256SUMS.txt`（197 B）SHA-256：`80db505b3c166483a23e0165080738180f67d7f5b970cee31797c21e2fc6ec7b`。
+  - 下载站同步提交 `08bfdb79e019e2df930ce02819ae4366e45e5434`（`Sync download site to 1.5.62`，已推送）：`index.html` 387,300 B、导航/首屏/流程说明/下载卡与全部下载链接切到 1.5.62，文案改为「崩溃分析软链接边界与容错」，两包 SHA 更新为实际值，新增 1.5.62 当前日志卡并把 1.5.61 改为「版本回顾」，唯一 `current` 卡片；`update.json` 926 B、version 1.5.62、size 105506820、sha256/url 为实际值、publishedAt `2026-12-23`；`SHA256SUMS.txt` 197 B 与根校验文件逐字节一致。
+- 发布后复核：
+  - Release 附件回下载：`gh release download v1.5.62 -D .spl1562-release-download` 回下载完整包、源码包与校验文件，三份均与本地 `cmp` 逐字节一致，`sha256sum -c StartPro-Launcher-1.5.62-SHA256SUMS.txt` 两包均 OK；完整包直链 `curl -sIL` 经 302 最终 HTTP 200、`content-type: application/octet-stream`、`content-length: 105506820`。
+  - 在线更新链路：仓库源码用 `core/updater.js` 模拟旧版 1.5.61 调用 `check('', '1.5.61')`，识别 1.5.62（`hasUpdate:true`、`size:105506820`、`sha256:56bd350a…`、URL 指向 v1.5.62 完整包）；`stageUpdate` 19.0 s 下载、校验并解压至 `.spl1562-online-stage/staging-1.5.62/StartPro-Launcher-1.5.62`，暂存 `resources/app.asar` 1,762,865 B、SHA-256 `0f5c128e…`，`StartPro-Web.html` 700,361 B、SHA-256 `65b75c1d…`，与发行目录一致；`StartPro Launcher.exe`、`start.bat` 均存在，输出 `ONLINE_UPDATE_CHAIN_OK`（`spl1562-online-update.log`）。
+  - 线上核对：带 cache-busting 轮询（第 1 次 `index.html`/`SHA256SUMS.txt` 遇 503，第 2 次三文件均返回 200 且与仓库逐字节一致）：`index.html` 387,300 B（SHA-256 `f7552672fb692629b406caa10b16ec9c1c39a47887cf14ec23926ceeae82e596`）、`update.json` 926 B（SHA-256 `e99309da45e3f88c27c419ecce0d47e607ddb93a7e04e0c0d1548c326a79e964`，version 1.5.62、size 105506820、sha256/url 为实际值）、`SHA256SUMS.txt` 197 B（SHA-256 `80db505b…`）；证据目录 `.spl1562-online-check/`。
+- 遗留/下轮优先：
+  - 符号链接边界目前只在 Linux 自动化中验证；Windows 实机上的 NTFS junction/符号链接、Electron 实机文件对话框与真实更新替换脚本仍未实机验证，后续可在 Windows 上补测。
+  - 存档备份 `zipDir()`（系统 `zip -r`）与 `readWorldMeta()` 只校验存档目录这一层，未递归扫描合法存档内部指向目录外的文件软链接；本轮聚焦崩溃分析入口，下一轮可评估对存档内部文件软链接的备份/图标读取边界。
+  - `listSaves()` / `listScreenshots()` 仍依赖 `Dirent.isDirectory()/isFile()`，不会把软链接目录或软链接图片列出（路径解析对根内软链接保持允许）；若希望用户主动建立的根内软链条目出现在列表，可评估按真实路径去重后展示。
+  - 历史遗留同前：ZIP64/分卷/特殊 ZIP、分段 `.tmp` 跨进程恢复、NeoForge/Forge 实机安装、Quilt 镜像回退（BMCLAPI 404）；下载站移动端 390px 布局不在迭代优化范围；外部网络 503/超时偶发。
+- 本轮结束：2026-12-23 09:07（自 2026-12-23 08:36 起实际迭代约 31 分钟）。
