@@ -7,6 +7,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const zlib = require('zlib');
 const assert = require('assert');
 const { importZip, listSaves, resolveSaveDir, resolveBackupFile, listBackups, backupSave, ensureBackupDir } = require('../core/saves');
 
@@ -400,6 +401,21 @@ function makeZip(file, entries) {
     } else {
       console.log('SKIP 当前系统无创建符号链接权限，跳过备份目录软链接异常用例');
     }
+
+    // 12.5 level.dat 中 Minecraft 写入的 modified UTF-8 emoji 世界名应正确显示
+    const emojiGame = path.join(root, 'emoji-save-game');
+    const emojiWorld = path.join(emojiGame, 'saves', 'EmojiWorld');
+    fs.mkdirSync(emojiWorld, { recursive: true });
+    const emojiLevelName = Buffer.from('eda0bdedb880e5ad98e6a1a3', 'hex');
+    const levelRaw = Buffer.concat([
+      Buffer.from([0x0a, 0x00, 0x00, 0x08, 0x00, 0x09]), Buffer.from('LevelName'),
+      Buffer.from([(emojiLevelName.length >> 8) & 0xff, emojiLevelName.length & 0xff]), emojiLevelName,
+      Buffer.from([0x00]),
+    ]);
+    fs.writeFileSync(path.join(emojiWorld, 'level.dat'), zlib.gzipSync(levelRaw));
+    const emojiSaves = await listSaves(emojiGame);
+    ok('存档 level.dat 中 Minecraft modified UTF-8 的 emoji 世界名显示正常不乱码',
+      emojiSaves.length === 1 && emojiSaves[0].name === '😀存档' && emojiSaves[0].folder === 'EmojiWorld');
 
     // 13. 版本删除临时目录中的 saves 不应作为幽灵隔离存档出现在列表里
     const ghostGame = path.join(root, 'ghost-save-game');

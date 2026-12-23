@@ -2,7 +2,7 @@
 
 StartPro Launcher（简称 SPL）是以 Plain Craft Launcher 2（PCL2）界面为蓝本的开源 Minecraft 启动器：**布局与配色按 PCL2 实机截图逐页对齐**，底层是真实的 Mojang 下载与启动流程，而不是只有外壳的演示页。
 
-Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.80**。
+Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.81**。
 
 作者：**竹下一刀魂**。
 
@@ -127,7 +127,7 @@ StartPro/
     ├── java-test.js     Java 自动安装、跨平台解压与深层目录探测回归
     ├── accounts-test.js 微软 Xbox/XSTS 登录请求体与账号流程回归
     ├── version-test.js  版本重命名引用同步、版本名校验、回滚、损坏版本 JSON 跳过、继承链加载器识别与删除临时目录清理回归
-    ├── servers-test.js  服务器列表版本隔离、NBT 读写与本地 Ping 回归
+    ├── servers-test.js  服务器列表版本隔离、NBT modified UTF-8 读写与本地 Ping 回归
     ├── packexport-test.js 整合包导出隔离目录与继承链加载器依赖识别回归
     ├── launch-session-test.js 启动并发门闩与取消令牌回归
     ├── main-launch-test.js 主进程启动 IPC 集成回归（Electron/Java/Launch/LAN/Star Moon 桩，含配置导入与彗星端主进程兜底校验）
@@ -189,6 +189,12 @@ npm run dist          # 当前系统出安装包；--win / --mac / --linux 可�
 ```
 
 `package.json` 里已写好 `build` 配置（Windows NSIS、macOS dmg、Linux AppImage）。
+
+## v1.5.81 修复
+
+- NBT 字符串改用 Java modified UTF-8，修复 emoji 服务器名/世界名导致 `servers.dat` 无法被游戏读取的问题：`core/nbt.js` 之前把字符串按标准 UTF-8 写入 16 位长度前缀，emoji 等增补字符只写 4 字节；Minecraft 的 `DataInput.readUTF` 按 modified UTF-8 解析会抛 `UTFDataFormatException`（旧 1.5.80 写出的 emoji 名称在真实 Java `DataInputStream.readUTF` 中报 `malformed input around byte 0`），整个 `servers.dat` 因此可能加载失败。现在写入按 UTF-16 码元编码（U+0000 → `C0 80`、emoji 占 6 字节，`𠀀` 等扩展区汉字同样兼容），读取能正确解析 Minecraft/Java 写入的 modified UTF-8；同时兼容读取旧版启动器写入的标准 4 字节 UTF-8 名称，旧文件不再乱码，重新保存后自动修正为游戏可读格式。存档 `level.dat` 的 emoji 世界名也一并修复。
+- 无校验值的同尺寸残留 `.tmp` 不再被当作已完成下载：`core/net.js` 的 `downloadFile` 在改名落盘前会尝试复用上次中断留下的完整 `.tmp`，但旧逻辑在调用方没有提供 SHA-1/SHA-256 时仅凭 `size` 相等（`reusable = !!size`）就直接改名；分段下载预分配后异常中断可能留下满尺寸空洞文件，或被其他内容占用的同尺寸残片，会被当成下载成功，导致 Mod/资源包/更新包静默损坏。现在只有 SHA-256/SHA-1 校验通过才复用 `.tmp`，没有校验值一律丢弃并重新下载，有校验值的完整残片仍可秒级复用。
+- 回归：`scripts/servers-test.js` 31→35 项（emoji 与扩展区汉字按 modified UTF-8 写入而非标准 UTF-8、写入读回无损、读取 Minecraft/Java 写入的 modified UTF-8 不乱码、兼容读取旧版标准 UTF-8 残片）；`scripts/saves-test.js` 33→34 项（`level.dat` 中 modified UTF-8 的 emoji 世界名正常显示）；`scripts/net-test.js` 41→42 项（无校验值的同尺寸残留 `.tmp` 被丢弃并重新下载，有校验值的复用与校验失败重下保持通过）。新增用例在 1.5.80 旧代码上复现失败（`spl1581-old-servers.log`、`spl1581-old-saves.log`、`spl1581-old-net.log`；旧代码探针 `spl1581-old-repro.log` 显示 emoji 被解码成替换字符、写入为标准 UTF-8、损坏 `.tmp` 被直接复用且未发请求），真实 Java `DataInputStream.readUTF` 对照见 `spl1581-java-read.log`；修复后全部通过，离线回归仍为 32 组。
 
 ## v1.5.80 修复
 
@@ -606,7 +612,7 @@ node scripts/ui-smoke.js          # 界面：无头 Chromium 逐页点击（117 
 node scripts/diagnostics-test.js   # 全面检查：完整版本应通过，缺库版本应报失败；网络检查按当前下载源建议切换到可用的另一边
 node scripts/diagnostics-report-test.js # 诊断与反馈报告：结果规整与评分重算、合并报告结构、日志筛选与二次脱敏、用户/游戏/配置/Java 路径替换、Windows 大小写不敏感、未知 POSIX（中文首段）/Windows（带空格目录与自定义空格目录）/UNC 路径匿名化（18 项）
 node scripts/updater-test.js       # 更新检查：重试、备用源、坏清单处理、更新包 .tmp 校验复用/损坏重下与清单 size 写错自动重探（19 项）
-node scripts/net-test.js           # 下载看门狗、分段回退、断点续传与独立取消信号（41 项）：断流/卡死中断、备用源切换、校验、超时参数透传、分块失败/卡死快速回退、单连接与分段前缀续传、跨进程分段恢复与块哈希校验、identity 编码、完整 .tmp 复用、单连接/分段/fetchJson 独立取消、同目标合并下载按调用方取消与清理等待、全局取消立即移除控制器与旧作用域隔离回归
+node scripts/net-test.js           # 下载看门狗、分段回退、断点续传与独立取消信号（42 项）：断流/卡死中断、备用源切换、校验、超时参数透传、分块失败/卡死快速回退、单连接与分段前缀续传、跨进程分段恢复与块哈希校验、identity 编码、完整 .tmp 校验复用与无校验同尺寸残片重下、单连接/分段/fetchJson 独立取消、同目标合并下载按调用方取消与清理等待、全局取消立即移除控制器与旧作用域隔离回归
 node scripts/launch-test.js        # 启动链路：重复依赖库去重、旧版 natives 分类器检查与安装/修复/启动共用标记及自动解压/修复/缓存、Java 16/17/21 兼容、本地账号 id 的真实 UUID 与 XUID、auth_session 与直连参数、参数行引号解析、UTF-8 拆块与日志行拼接
 node scripts/repair-test.js        # 版本修复：缺失/0 字节/截断客户端 jar 自动补全、继承版本回溯底座 jar、独立有效子 jar 复用、损坏子 jar 不遮蔽底座、自建版本不按体积阈值误判、ZIP 中央目录结构与全量本地文件头校验、natives 共享标记与本地库补回（31 项）
 node scripts/launch-session-test.js # 启动并发门闩与取消令牌：并发启动拒绝、取消幂等、已取消旧流程可安全接管、旧取消不污染新启动、运行进程归属（24 项）
@@ -615,7 +621,7 @@ node scripts/lan-test.js           # 局域网发现：默认/自定义监听端
 node scripts/logger-test.js         # 启动器日志：info/debug 过滤、1 MB 轮转保留 3 份、令牌/API Key/密码/Bearer/JSON 敏感键脱敏、换行压平、不可写目录不抛出、按白名单文件名单独读取轮转文件（21 项）
 node scripts/log-viewer-test.js     # 启动器日志查看辅助：级别识别、问题/仅错误筛选、关键词搜索、统计、日志文件选择与范围、导出头部与二次脱敏（17 项）
 node scripts/window-state-test.js   # 主窗口位置/尺寸持久化：880×560 最小限制、多显示器恢复与夹紧、离屏回退、move/resize 防抖、最大化/全屏/最小化忽略、关闭立即冲刷与释放（19 项）
-NODE_PATH=/tmp/tools/node_modules node scripts/verify-release.js ../../StartPro-Launcher-1.5.80  # 发行包完整性：asar 核心文件、生产依赖（adm-zip）与干净环境模块加载校验
+NODE_PATH=/tmp/tools/node_modules node scripts/verify-release.js ../../StartPro-Launcher-1.5.81  # 发行包完整性：asar 核心文件、生产依赖（adm-zip）与干净环境模块加载校验
 node scripts/starmoon-test.js      # 游玩辅助·彗星端：版本表与别名解析、下载落盘隔离/共享目录、旧包与禁用包替换、下载失败保护（6 项）
 NODE_PATH=/tmp/tools/node_modules node scripts/content-test.js  # 内容管理：带版本号/点号的资源包与光影包文件夹启停删除、Mod 元数据与重复检测、重名与路径校验、批量启停冲突失败记录（24 项）
 node scripts/modrinth-test.js      # Modrinth 安装：资源包/数据包加载器筛选、前置兼容校验、事务式失败回滚、主/前置校验复用、整合包版本/加载器筛选、client-overrides 优先级、版本元数据保护、安装前预检与失败清理新建底座（19 项）
@@ -623,9 +629,9 @@ node scripts/curseforge-test.js    # CurseForge 安装：Search/Server 文件名
 node scripts/accounts-test.js      # 账号：Xbox Live/XSTS/Minecraft 请求体、XUID 采集、设备码轮询、refresh 续期与取消信号、外置登录（22 项）
 node scripts/authlib-test.js       # authlib-injector：SHA-256 校验、缓存复用、下载取消与立即重试不误删（4 项）
 node scripts/version-test.js       # 版本目录：版本名校验、继承依赖查询、重命名同步 inheritsFrom/安装元数据与失败回滚、损坏版本 JSON 跳过与错误提示、继承链加载器识别、删除临时目录清理（63 项）
-node scripts/servers-test.js       # 服务器列表：版本隔离路径、servers.dat 读写与真实路径边界、异常文件类型提示、临时文件安全、异常条目原始索引与增删改、地址校验、MOTD 与本地 Server List Ping（31 项）
+node scripts/servers-test.js       # 服务器列表：版本隔离路径、servers.dat 读写与真实路径边界、异常文件类型提示、临时文件安全、异常条目原始索引与增删改、NBT modified UTF-8 emoji/扩展区汉字读写与旧标准 UTF-8 兼容、地址校验、MOTD 与本地 Server List Ping（35 项）
 NODE_PATH=/tmp/tools/node_modules node scripts/packexport-test.js  # 整合包与版本 ZIP 导出：隔离开关内容目录、继承链加载器依赖识别、排除存档/日志/natives 与符号链接跳过（22 项）
-NODE_PATH=/tmp/tools/node_modules node scripts/saves-test.js  # 存档导入与路径边界：正常导入 / 同名自动改名 / 拒绝路径穿越、绝对路径与符号链接 / 拒绝外部软链接世界并允许整目录迁移 / 存档图标与元数据真实路径边界 / 拒绝备份含外部软链接的存档 / 根内别名与多版本共享目录按真实路径去重、嵌套别名 isAlias 标记、顶层 saves 异常类型报错与整目录迁移、导入前根校验、backups/backups/saves 异常与整目录迁移、过滤删除临时目录幽灵存档（33 项）
+NODE_PATH=/tmp/tools/node_modules node scripts/saves-test.js  # 存档导入与路径边界：正常导入 / 同名自动改名 / 拒绝路径穿越、绝对路径与符号链接 / 拒绝外部软链接世界并允许整目录迁移 / 存档图标与元数据真实路径边界 / 拒绝备份含外部软链接的存档 / 根内别名与多版本共享目录按真实路径去重、嵌套别名 isAlias 标记、顶层 saves 异常类型报错与整目录迁移、导入前根校验、backups/backups/saves 异常与整目录迁移、过滤删除临时目录幽灵存档、Minecraft modified UTF-8 emoji 世界名正常显示（34 项）
 node scripts/screenshots-test.js   # 截图路径边界：正常读取 / 拒绝外部软链接文件与目录 / 允许根内软链接与整目录迁移 / 别名去重、isAlias 标记与多版本共享目录、顶层 screenshots 异常类型报错、打开截图目录校验与创建、隐藏临时目录幽灵截图过滤与路径拒绝（21 项）
 node scripts/cleaner-test.js       # 空间清理安全：正常统计与按分类清理 / 跳过指向外部或存档目录的软链接分类目录 / 忽略目录内软链接 / 版本目录软链清理并去重 / 失效版本软链提示 / 整游戏目录软链兼容 / 忽略版本删除临时与回滚恢复目录（14 项）
 node scripts/trash-test.js         # 本地回收站边界：正常退回移动 / 同名不覆盖 / 拒绝 .spl-trash 指向外部、saves、普通文件或悬空软链接 / 整游戏目录软链兼容 / 别名解析与只移除别名 / 同目标多别名的跨根查找与去重 / 跨磁盘复制后删除（18 项）

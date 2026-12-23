@@ -165,6 +165,32 @@ function statusFrame(obj) {
     try { await servers.listServers(notDir); } catch (e) { notDirErr = e.message; }
     ok('游戏目录不是文件夹时明确报错', /游戏目录不是文件夹/.test(notDirErr));
 
+    // 2.7 NBT 字符串使用 Java modified UTF-8：emoji / 扩展区汉字与标准 UTF-8 互操作
+    const emojiName = '😀起飞服';
+    const emojiMod = Buffer.from('eda0bdedb880e8b5b7e9a39ee69c8d', 'hex');
+    const emojiRaw = zlib.gunzipSync(writeServersNbt([
+      { name: emojiName, ip: 'emoji.example.com', acceptTextures: false },
+      { name: '𠀀世界', ip: 'ext-b.example.com', acceptTextures: true },
+    ]));
+    ok('servers.dat 中 emoji 与扩展区汉字按 Java modified UTF-8 写入而非标准 4 字节 UTF-8',
+      emojiRaw.includes(emojiMod)
+        && emojiRaw.includes(Buffer.from('eda180edb080', 'hex'))
+        && !emojiRaw.includes(Buffer.from('😀', 'utf8'))
+        && !emojiRaw.includes(Buffer.from('𠀀', 'utf8')));
+    const emojiParsed = readNbt(emojiRaw).data.servers;
+    ok('emoji 与扩展区汉字服务器名写入后可无损读回，其他字段保持正确',
+      emojiParsed.length === 2 && emojiParsed[0].name === emojiName && emojiParsed[1].name === '𠀀世界'
+        && emojiParsed[1].acceptTextures === 1);
+    const makeRawServersNbt = (valueBytes) => Buffer.concat([
+      Buffer.from([0x0a, 0x00, 0x00, 0x08, 0x00, 0x07]), Buffer.from('servers'),
+      Buffer.from([(valueBytes.length >> 8) & 0xff, valueBytes.length & 0xff]), valueBytes,
+      Buffer.from([0x00]),
+    ]);
+    ok('能正确读取 Minecraft/Java 写入的 modified UTF-8 emoji 名称，不出现替换字符乱码',
+      readNbt(makeRawServersNbt(emojiMod)).data.servers === emojiName);
+    ok('兼容读取旧版启动器写入的标准 UTF-8 emoji 名称',
+      readNbt(makeRawServersNbt(Buffer.from(emojiName, 'utf8'))).data.servers === emojiName);
+
     // 3. 地址解析与 MOTD 清洗
     const a1 = servers.parseAddress('play.example.com');
     const a2 = servers.parseAddress('play.example.com:25570');

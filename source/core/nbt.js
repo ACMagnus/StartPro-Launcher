@@ -5,6 +5,62 @@
  * 不引入第三方 NBT 依赖，保持启动器体积不变。
  */
 
+/**
+ * NBT 字符串使用 Java DataInput/DataOutput 的 modified UTF-8：
+ * - U+0000 编码为 C0 80（而不是 0x00）；
+ * - BOM 之外的基本平面（含中文、emoji 拆成的代理项）每个 UTF-16 码元按 1~3 字节存储，
+ *   因此 emoji 等增补字符占 6 字节（ed a0 bd ed b8 80），不是标准 UTF-8 的 4 字节。
+ * 写入时必须按该格式，否则 Minecraft 的 DataInput.readUTF 会抛 UTFDataFormatException，
+ * 导致含 emoji 名称的 servers.dat 无法加载；读取时同时兼容旧版启动器写入的标准 UTF-8，避免旧文件乱码。
+ */
+function decodeNbtString(buf) {
+  const bytes = buf || Buffer.alloc(0);
+  let out = '';
+  let i = 0;
+  const cont = (b) => (b & 0xc0) === 0x80;
+  while (i < bytes.length) {
+    const b0 = bytes[i];
+    if (b0 < 0x80) {
+      out += String.fromCharCode(b0);
+      i += 1;
+    } else if ((b0 & 0xe0) === 0xc0 && i + 1 < bytes.length && cont(bytes[i + 1])) {
+      const code = ((b0 & 0x1f) << 6) | (bytes[i + 1] & 0x3f);
+      out += String.fromCharCode(code);
+      i += 2;
+    } else if ((b0 & 0xf0) === 0xe0 && i + 2 < bytes.length && cont(bytes[i + 1]) && cont(bytes[i + 2])) {
+      const code = ((b0 & 0x0f) << 12) | ((bytes[i + 1] & 0x3f) << 6) | (bytes[i + 2] & 0x3f);
+      out += String.fromCharCode(code);
+      i += 3;
+    } else if ((b0 & 0xf8) === 0xf0 && i + 3 < bytes.length && cont(bytes[i + 1]) && cont(bytes[i + 2]) && cont(bytes[i + 3])) {
+      // 兼容旧版启动器用标准 UTF-8 写入的 4 字节增补字符
+      const cp = ((b0 & 0x07) << 18) | ((bytes[i + 1] & 0x3f) << 12) | ((bytes[i + 2] & 0x3f) << 6) | (bytes[i + 3] & 0x3f);
+      out += cp >= 0x10000 && cp <= 0x10ffff ? String.fromCodePoint(cp) : '\ufffd';
+      i += 4;
+    } else {
+      out += '\ufffd';
+      i += 1;
+    }
+  }
+  return out;
+}
+
+/** 把 JS 字符串编码为 Java modified UTF-8（逐 UTF-16 码元，增补字符自动拆成两个 3 字节序列） */
+function encodeNbtString(value) {
+  const str = String(value == null ? '' : value);
+  const out = [];
+  for (let i = 0; i < str.length; i++) {
+    const c = str.charCodeAt(i);
+    if (c >= 0x0001 && c <= 0x007f) {
+      out.push(c);
+    } else if (c <= 0x07ff) {
+      out.push(0xc0 | (c >> 6), 0x80 | (c & 0x3f));
+    } else {
+      out.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 0x3f), 0x80 | (c & 0x3f));
+    }
+  }
+  return Buffer.from(out);
+}
+
 class Reader {
   constructor(buf) {
     this.b = buf;
@@ -61,7 +117,7 @@ class Reader {
   str() {
     const len = this.u16();
     this.need(len);
-    const v = this.b.toString('utf8', this.o, this.o + len);
+    const v = decodeNbtString(this.b.subarray(this.o, this.o + len));
     this.o += len;
     return v;
   }
@@ -154,7 +210,8 @@ class Writer {
     this.parts.push(b);
   }
   str(s) {
-    const data = Buffer.from(String(s == null ? '' : s), 'utf8');
+    const data = encodeNbtString(s);
+    if (data.length > 0xffff) throw new Error('NBT 字符串过长');
     const len = Buffer.allocUnsafe(2);
     len.writeUInt16BE(data.length, 0);
     this.parts.push(len, data);

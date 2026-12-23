@@ -10,7 +10,7 @@ const { pipeline } = require('stream/promises');
 const { AsyncLocalStorage } = require('async_hooks');
 const fsp = fs.promises;
 
-const UA = 'StartPro/1.5.80 (Electron)';
+const UA = 'StartPro/1.5.81 (Electron)';
 
 /* ---------- 任务取消：全局活动控制器 + 每个异步调用链独立的作用域 ---------- */
 const cancelControllers = new Set();
@@ -608,7 +608,9 @@ async function downloadFileImpl(url, dest, opts = {}) {
       let reusable = false;
       if (sha256) reusable = (await sha256File(tmpPath)) === sha256;
       else if (sha1) reusable = (await sha1File(tmpPath)) === sha1;
-      else reusable = !!size;
+      // 没有任何校验值时无法确认同尺寸 .tmp 的内容完整：分段下载预分配后中断会留下满尺寸空洞文件，
+      // 不能仅凭大小把它当成下载完成直接改名，统一丢弃重下。
+      else reusable = false;
       if (reusable) {
         await fsp.rename(tmpPath, dest);
         if (onProgress) onProgress(stTmp0.size, stTmp0.size);

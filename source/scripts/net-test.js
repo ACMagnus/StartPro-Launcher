@@ -416,6 +416,16 @@ async function main() {
     ok('完整 .tmp 校验失败时丢弃并重新下载',
       !r1w.resumed && counts['/ok'] === 1 && fs.readFileSync(p1w).equals(payload) && !fs.existsSync(p1w + '.tmp'));
 
+    // 1.6.1 没有校验值的同尺寸 .tmp 可能是分段预分配中断留下的空洞文件，不能当作已完整下载
+    const p1n = dest('orphan-full-tmp-no-hash.bin');
+    fs.rmSync(p1n, { force: true });
+    fs.writeFileSync(p1n + '.tmp', Buffer.alloc(payload.length, 9));
+    counts['/ok'] = 0;
+    const r1n = await net.downloadFile(`${base}/ok`, p1n, { size: payload.length, retries: 1 });
+    ok('无校验值的同尺寸残留 .tmp 被丢弃并重新下载，不把损坏内容当完成文件',
+      !r1n.resumed && !r1n.cached && counts['/ok'] === 1
+        && fs.readFileSync(p1n).equals(payload) && !fs.existsSync(p1n + '.tmp'));
+
     const p1c = dest('cached-clean.bin');
     fs.writeFileSync(p1c, payload);
     fs.writeFileSync(p1c + '.tmp', 'garbage');
