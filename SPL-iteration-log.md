@@ -1927,3 +1927,39 @@
   - `listSaves()` / `listScreenshots()` 仍依赖 `Dirent.isDirectory()/isFile()`，不会把软链接目录或软链接图片列出（路径解析对根内软链接保持允许）；若希望用户主动建立的根内软链条目出现在列表，可评估按真实路径去重后展示。
   - 历史遗留同前：ZIP64/分卷/特殊 ZIP、分段 `.tmp` 跨进程恢复、NeoForge/Forge 实机安装、Quilt 镜像回退（BMCLAPI 404）；下载站移动端 390px 布局不在迭代优化范围；外部网络 503/超时偶发。
 - 本轮结束：2026-12-23 09:07（自 2026-12-23 08:36 起实际迭代约 31 分钟）。
+
+### 1.5.63：存档内部文件软链接边界与备份保护
+
+- 起始检查：2026-12-23 09:09 开始；工作区干净，`HEAD=origin/main=5ab2271`（`Log 1.5.62 iteration`），远端无新提交；源码 `package.json` 为 1.5.62；两份迭代日志逐字节一致，末尾为完整 1.5.62 记录。确认上轮遗留之一：`core/saves.js` 的 `readWorldMeta()` 直接读取 `level.dat`/`icon.png`，且 `backupSave()` 只校验存档目录这一层，未递归检查存档内部指向目录外的文件软链接。
+- 确认的问题与旧代码复现：
+  1. **外部软链接可被读入存档元数据/缩略图**：`readWorldMeta()` 直接用 `fsp.readFile(path.join(dir, 'level.dat'))` 与 `fsp.stat/readFile(icon.png)`，若存档目录内 `icon.png` 是指向游戏目录外的软链接，会把外部文件内容转成 base64 缩略图展示；若 `level.dat` 指向外部，仍会读取外部文件并把该世界列入存档列表。
+  2. **备份会跟随存档内部软链接打包外部内容**：`resolveSaveDir()` 只校验存档目录本身真实路径，随后 `zipDir()` 调系统 `zip -r` / PowerShell `Compress-Archive` / `AdmZip.addLocalFolder` 会跟随目录树内的文件或目录软链接，可能把存档目录之外的文件打进备份 zip，目录软链接还可能造成递归/环风险。
+  - 旧代码复现：把新增的 `scripts/saves-test.js`、`scripts/main-launch-test.js` 复制到由 1.5.62 基线源码构成的副本 `.spl1563-old` 运行。`spl1563-old-saves.log` RC=1，在「存档内指向外部的图标软链接不会被读取为缩略图」处报 `AssertionError [ERR_ASSERTION]`；`spl1563-old-main.log` RC=1，在「存档列表 IPC 不读取指向存档目录外的图标文件」处报 `AssertionError`（旧代码读取了外部图标内容）。
+- 本轮改动：
+  - `core/saves.js` 新增内部 `isRealChild(rootReal, real)` 与 `assertBackupTreeSafe(dir)`。`readWorldMeta()` 先解析存档目录真实路径，再解析 `level.dat` 与 `icon.png` 的真实路径，只接受真实路径位于当前存档目录内且不是目录本身的文件；`level.dat` 越界或无法解析时返回 `null`（按无效世界跳过），`icon.png` 越界时忽略缩略图并保留默认图标，读取均使用已校验的真实路径。
+  - `backupSave()` 在读取元数据与创建 zip 前调用 `assertBackupTreeSafe()` 递归遍历存档目录树（不跟随符号链接目录）：遇到符号链接时解析真实路径，必须位于当前存档目录真实路径内、不能指向存档根自身，且解析后不能是目录，否则抛出「存档内包含指向存档目录外的符号链接，无法备份」或「存档内包含无法安全跟随的符号链接，无法备份」，不创建半成品 zip；指向同目录普通文件的软链接允许通过，正常世界备份不受影响。
+  - 测试：`scripts/saves-test.js` 11→18 项，新增同目录图标软链接正常展示、外部图标读取被阻止、`level.dat` 指向外部时不收录、正常世界备份成功、外部文件/目录软链接阻止备份且不产生新 zip、内部文件软链接不阻断备份；`scripts/main-launch-test.js` 132→134 项，新增 IPC 层 `saves:list` 不读取外部图标、`saves:backup` 拒绝含外部文件软链接的存档且不生成新备份；`scripts/ui-smoke.js` 104→105 步，新增「百宝箱·存档备份被软链接边界拒绝时提示原因并恢复按钮」验证 toast 展示清理后的具体原因、按钮恢复且无未处理异常。
+  - 版本与文档：`package.json`、`package-lock.json`、`main.js` UA、`core/{accounts,curseforge,diagnostics,modrinth,net}.js`、`renderer/index.html`、`renderer/js/api.js`、`scripts/{diagnostics-report-test,logger-test,log-viewer-test,main-launch-test,ui-smoke}.js`、`运行说明.txt` 从 1.5.62 升至 1.5.63。两份 README 更新当前版本、新增 `## v1.5.63 修复`、更新测试计数与 `verify-release` 示例路径并保持逐字节一致；`node scripts/build-web.js` 重建 `StartPro-Web.html` 700,361 B（4 处 1.5.63、0 处 1.5.62，SHA-256 `1e7707023d537850c9c70f598debdcb8982b86208ade93c916e3c800b077877e`）。
+- 验证结果（全部在发布前完成）：
+  - 语法：86 个 JS 文件 `node --check` 全部通过（`JS_CHECKED=86 FAIL=0`）；`git diff --check` 通过。
+  - 离线回归：29 组离线回归在源码、asar 解包 `.spl1563-asar-env`（`env -u NODE_PATH`）、源码包解压 `.spl1563-src-unzip`（`NODE_PATH`）三环境均 `TOTAL=29 FAIL=0`。本轮计数：saves 18/18、main-launch 134/134，其余 27 组与 1.5.62 一致（content 24、config 43、version 47、net 41、curseforge 29、repair 31、loader 26、servers 25、launch-session 24、accounts 22、packexport 22、logger 21、lan 20、java 19、updater 19、modrinth 19、window-state 19、diagnostics-report 18、log-viewer 17、crash 14、installer 13、install 7、screenshots 8、starmoon 6、authlib 4，launch 与 diagnostics 通过）。
+  - 界面冒烟：105 步在 6 个环境全部通过（每份日志 105 个 ` … ok`、尾行「界面冒烟测试通过：无 JS 异常」、RC=0）：源码 `renderer/index.html`（`spl1563-ui-src.log`）、源码 `StartPro-Web.html`（`spl1563-ui-web-src.log`）、asar 解包 `renderer/index.html`（`spl1563-ui-asar.log`）、发行目录 `StartPro-Web.html`（`spl1563-ui-release-web.log`）、源码包解压 `StartPro-Web.html`（`spl1563-ui-src-unzip.log`）、完整包解压 `StartPro-Web.html`（`spl1563-ui-full-unzip.log`）。
+  - 真实网络自检：`node scripts/selftest.js 1.21.4 --full` 用时 20.1 秒通过（`spl1563-selftest.log`）：1.21.4 客户端 27.0 MB SHA-1 与官方一致、classpath 71 项缺失 0 / Java 21、命令行 `-Dminecraft.launcher.version=1.5.63`、Fabric 0.20.1 classpath 79 项、Modrinth 搜索 39 条首条 Sodium、启动链路 OK。
+  - 发行完整性：app.asar 单独 12/12（1,764,666 B、93 条目、37 core 模块、SHA-256 `65a88119b8c26749f2dd4291c18df3377bc2779d5eedaca7c8a8afbfb54f5663`）；发行目录 14/14；完整包解压 14/14（`spl1563-verify-{asar,release,full}.log`）。
+- 发布：是，已发布 v1.5.63（https://github.com/ACMagnus/StartPro-Launcher/releases/tag/v1.5.63 ）。
+  - 功能提交 `5788cbd8f338a6daa1a39083d39742379c4ee331`（`Release 1.5.63: guard save metadata and backups against internal symlinks`，21 files changed, 208 insertions(+), 57 deletions(-)）；附注标签 `v1.5.63`（tag 对象 `cabc00c6e81fd1e3a4befc8a719ed680efae66fd`）；`git push origin main` 与 `git push origin v1.5.63` 成功。
+  - `gh release create v1.5.63` 成功：非 draft/非 prerelease，`publishedAt=2026-12-23T01:39:29Z`（北京时间 2026-12-23 09:39:29），三附件 state 均为 `uploaded`。
+  - `StartPro-Launcher-1.5.63.zip`（105,507,723 B）SHA-256：`cd5cecc9da52b5571b0ade10b7986d8a8b8e62b0821c0ba48a576c0ca13fa063`。
+  - `StartPro-Launcher-1.5.63-source.zip`（1,182,418 B、111 条目）SHA-256：`8039742b3c3d15ea753866e214f1b5cbee4e61a2a7d87ac35ca223cc267ee3f2`。
+  - `StartPro-Launcher-1.5.63-SHA256SUMS.txt`（197 B）SHA-256：`ac2fa85bfb53a5723bea7e23c1e9fb3a07c2df26de28dfb54807861c1cc43e3a`。
+  - 下载站同步提交 `ede71e712469c213543a683b2a69800209bf4373`（`Sync download site to 1.5.63`，已推送）：`index.html` 388,812 B、导航/首屏/流程说明/下载卡与全部下载链接切到 1.5.63，文案改为「存档内部软链接边界与备份保护」，两包 SHA-256 更新为实际值，新增 1.5.63 当前日志卡并把 1.5.62 改为「版本回顾」，唯一 `current` 卡片；`update.json` 942 B、version 1.5.63、size 105507723、sha256/url 为实际值、publishedAt `2026-12-23`；`SHA256SUMS.txt` 197 B 与根校验文件逐字节一致。
+- 发布后复核：
+  - Release 附件回下载：`gh release download v1.5.63 -D .spl1563-release-download` 回下载完整包、源码包与校验文件，三份均与本地 `cmp` 逐字节一致，`sha256sum -c StartPro-Launcher-1.5.63-SHA256SUMS.txt` 两包均 OK；完整包直链经 302 最终 HTTP 200、`content-type: application/octet-stream`。
+  - 在线更新链路：仓库源码用 `core/updater.js` 模拟旧版 1.5.62（首次检查命中旧清单 1.5.62，重试后识别 1.5.63）调用 `check('', '1.5.62')`，得到 `hasUpdate:true`、`size:105507723`、`sha256:cd5cecc9…`、URL 指向 v1.5.63 完整包；`stageUpdate` 13.6 s 下载、校验并解压至 `.spl1563-online-stage/staging-1.5.63/StartPro-Launcher-1.5.63`，暂存 `resources/app.asar` 1,764,666 B、SHA-256 `65a88119…`，`StartPro-Web.html` 700,361 B、SHA-256 `1e770702…`，与发行目录一致；`StartPro Launcher.exe`、`start.bat` 均存在，输出 `ONLINE_UPDATE_CHAIN_OK`（`spl1563-online-update.log`）。
+  - 线上核对：带 cache-busting 第 1 次即三文件均返回 200 且与仓库逐字节一致：`index.html` 388,812 B（SHA-256 `2a0e5043595863719fbcb43987868be13f91a831a96163aa49327b1f31857dca`）、`update.json` 942 B（SHA-256 `47cc479f3a0f10c673c8430fb02b92fb42f6fcca080c8e6c4d471afd7bda7152`，version 1.5.63、size 105507723、sha256/url 为实际值）、`SHA256SUMS.txt` 197 B（SHA-256 `ac2fa85bfb53a5723bea7e23c1e9fb3a07c2df26de28dfb54807861c1cc43e3a`）。
+- 遗留/下轮优先：
+  - 符号链接边界目前只在 Linux 自动化中验证；Windows 实机上的 NTFS junction/符号链接、Electron 实机文件对话框、PowerShell `Compress-Archive` 路径与真实更新替换脚本仍未实机验证，后续可在 Windows 上补测。
+  - `listSaves()` / `listScreenshots()` 仍依赖 `Dirent.isDirectory()/isFile()`，不会把软链接目录或软链接图片列出（路径解析对根内软链接保持允许）；若希望用户主动建立的根内软链世界/截图出现在列表，需要进一步设计展示与删除语义。
+  - `dirSize()` 仍忽略符号链接条目（不跟随，无越界风险），备份标题 `backupSave()` 在链接检查后仍使用系统 zip/PowerShell/AdmZip 完成压缩；指向同目录普通文件的软链接会被压缩为内容副本或链接，尚未验证 Windows 实机 PowerShell 对根内文件软链接的具体打包形态。
+  - 历史遗留同前：ZIP64/分卷/特殊 ZIP、分段 `.tmp` 跨进程恢复、NeoForge/Forge 实机安装、Quilt 镜像回退（BMCLAPI 404）；下载站移动端 390px 布局不在迭代优化范围；外部网络 503/超时偶发。
+- 本轮结束：2026-12-23 09:43（自 2026-12-23 09:09:25 起实际迭代约 34 分钟）。
