@@ -1999,3 +1999,40 @@
   - 符号链接边界目前只在 Linux 自动化中验证；Windows 实机上的 NTFS junction/符号链接、PowerShell `Compress-Archive` 与更新替换脚本仍未实机验证，后续可在 Windows 上补测。
   - 历史遗留同前：`listSaves()` / `listScreenshots()` 不列出根内软链条目、`dirSize()` 忽略符号链接、ZIP64/分卷/特殊 ZIP、分段 `.tmp` 跨进程恢复、NeoForge/Forge 实机安装、Quilt 镜像回退（BMCLAPI 404）；下载站移动端 390px 布局不在迭代优化范围；外部网络 503/超时偶发。
 - 本轮结束：2026-12-23 10:25（自 2026-12-23 09:54:26 起实际迭代约 30 分钟）。
+
+### 1.5.65：本地回收站重定向保护与版本目录软链清理
+
+- 起始检查：2026-12-23 11:00:38 开始；工作区干净，`HEAD=origin/main=a02b324b7a07e3a16a7a9f8cce7cdf720fdf17e7`（`Log 1.5.64 iteration`），远端无新提交；源码 `package.json` 为 1.5.64；两份迭代日志逐字节一致，末尾为 1.5.64 记录（上轮已处理空间清理分类目录边界）。确认两项遗留的高优先级可用性/边界问题：
+  1. 主进程 `trashOrLocal()` 在系统回收站不可用退回 `.spl-trash` 时只做 `mkdir({ recursive: true })` 与词法路径 `rename`，若 `.spl-trash` 是指向游戏目录外或 `saves` 等目录的符号链接/重定向，删除存档、备份或截图会把文件移动到游戏目录外；
+  2. `core/cleaner.js` 的 `rootDirs()` 只认 `dirent.isDirectory()`，整个 `versions/<id>` 被用户软链接到其他磁盘时其日志、崩溃与本地回收站不会被统计或清理。
+- 旧代码复现：
+  - 将补充后的 `scripts/main-launch-test.js` 放入 1.5.64 基线副本 `.spl1565-old` 运行（`spl1565-old-trash-ipc.log`，RC=1），新增断言「本地回收站 .spl-trash 指向游戏目录外时拒绝删除存档，存档保持原位且外部目录不写入文件」失败，旧代码直接把存档移入外部回收站目录。
+  - 将补充后的 `scripts/cleaner-test.js` 放入旧副本运行（`spl1565-old-cleaner.log`，RC=1），新增断言「版本目录整体为软链接且指向其他磁盘时仍统计其日志与崩溃，并对重定向回根目录的软链接去重」失败，旧代码跳过软链接版本目录。
+- 本轮改动：
+  - 新增 `core/trash.js`：`ensureSafeLocalTrashDir(gameDir)` 要求游戏目录存在且为文件夹，`.spl-trash` 必须是游戏目录下真正的直接子目录（Windows 比较忽略大小写）；对 `.spl-trash` 做 `lstat`，符号链接、悬空软链接、普通文件或 `realpath` 后不在游戏目录内/不是 `.spl-trash` 的重定向统一抛错「本地回收站目录 .spl-trash 被重定向到游戏目录外或不是普通文件夹，已取消移动。请检查或删除该目录后重试」；整个游戏目录本身是软链接（游戏目录迁移到其他磁盘）时仍允许正常创建与移动。`moveToLocalTrash(gameDir, target)` 先确认目标存在，再生成 `${Date.now()}-${随机8位十六进制}-${原名}` 唯一归档名避免同毫秒同名覆盖，`rename` 后返回 `trashPath`。
+  - `main.js` 接入 `lazyModule('./core/trash')`，`trashOrLocal()` 系统回收站失败后改为调用 `trashMod.moveToLocalTrash()`，`saves:delete`、`saves:backupDelete`、`screenshots:delete` 统一获得目录边界保护；失败错误经现有渲染层 `try/catch` 以错误 toast 展示，源文件保持原位。
+  - `core/cleaner.js` 的 `rootDirs()` 现在将 `versions/` 下指向真实目录的符号链接（含 junction）也纳入清理根，按 `realpath` 去重，避免版本软链接指回游戏根目录或多个版本指向同一目录时重复统计/清理；分类目录本身的安全校验沿用上一版规则，被重定向到外部/`saves` 等目录仍跳过并返回 `skipped`。
+  - 测试：新增 `scripts/trash-test.js` 10 项（正常移动与幂等、同毫秒同名不覆盖、`.spl-trash` 指向外部/游戏内 `saves`/普通文件/悬空软链接均拒绝且源文件与外部不变、整游戏目录软链仍可移动、目标不存在或未设置游戏目录报错、单文件备份移动），`package.json` 新增 `test:trash`；`scripts/cleaner-test.js` 8→10 项（版本目录软链指向其他磁盘仍统计与清理、指回游戏根目录去重、保留版本目录其他文件）；`scripts/main-launch-test.js` 134→136 项（桩新增 `shell.trashItem` 可切换失败与调用记录，验证 IPC `saves:delete` 拒绝外部 `.spl-trash` 且不写入外部、正常时退回移动成功且归档路径位于 `.spl-trash` 内）；`scripts/ui-smoke.js` 保持 106 步不变。
+  - 版本与文档：`package.json`、`package-lock.json`、`main.js` UA、`core/{accounts,cleaner,curseforge,diagnostics,modrinth,net,trash}.js`、`renderer/index.html`、`renderer/js/api.js`、`scripts/{cleaner-test,diagnostics-report-test,log-viewer-test,logger-test,main-launch-test,trash-test,ui-smoke}.js`、`运行说明.txt` 升至 1.5.65；两份 README 同步（逐字节一致：当前版本、目录树新增 `core/trash.js` 与 testing 脚本、新增 `## v1.5.65 修复`、测试命令与 main-launch 136 项说明、`verify-release` 示例路径切到 1.5.65）；`node scripts/build-web.js` 重建 `StartPro-Web.html` 700,955 B、4 处 1.5.65、0 处 1.5.64、SHA-256 `f09625666829d6323cab4381be1d1213d38ddda3aa17bc5a9cf0a4743baafaa8`。
+- 验证结果（全部在发布前完成）：
+  - 语法：89 个 JS 文件 `node --check` 全部通过（`JS_CHECKED=89 FAIL=0`）；`git diff --check` 通过。
+  - 离线回归：31 组在源码、asar 解包 `.spl1565-asar-env`（`env -u NODE_PATH`）、源码包解压 `.spl1565-src-unzip` 三环境全部 `TOTAL=31 FAIL=0`（`spl1565-tests-src.log`、`spl1565-tests-asar-serial.log`、`spl1565-tests-src-unzip.log`）。计数：accounts 22、authlib 4、cleaner 10、config 43、content 24、crash 14、curseforge 29、diagnostics-report 18、diagnostics 通过、installer 13、install 7、java 19、lan 20、launch-session 24、launch 通过、loader 26、logger 21、log-viewer 17、main-launch 136、modrinth 19、net 41、packexport 22、repair 31、saves 18、screenshots 8、servers 25、starmoon 6、trash 10、updater 19、version 47、window-state 19。
+  - 界面冒烟：106 步在 6 个环境全部 RC=0，每份日志 106 个 ` … ok`、尾行「界面冒烟测试通过：无 JS 异常」：源码 `renderer/index.html`（`spl1565-ui-src.log`）、源码 `StartPro-Web.html`（`spl1565-ui-web-src.log`）、asar 解包 `renderer/index.html`（`spl1565-ui-asar.log`）、发行目录网页版（`spl1565-ui-release-web.log`）、源码包解压网页版（`spl1565-ui-src-unzip.log`）、完整包解压网页版（`spl1565-ui-full-unzip.log`）。
+  - 真实网络自检：首次 `node scripts/selftest.js 1.21.4 --full` RC=0、56.5 秒，主链路全部通过，但末尾可选「Modrinth 搜索」因外部网络瞬时失败；随后重试 `spl1565-selftest-retry.log` RC=0、7.9 秒全绿：客户端 27.0 MB SHA-1 与官方一致、classpath 71 项缺失 0/Java 21、命令行 `-Dminecraft.launcher.version=1.5.65`、Fabric 0.20.1 classpath 79 项、Modrinth 搜索 39 条首条 Sodium、启动链路 OK。
+  - 发行完整性：app.asar 单独 `verify-release` 12/12（1,771,600 B、94 条目、38 个 core 模块、版本 1.5.65、SHA-256 `e912e1ed72e5aaa27efe56c46ae17943c570bcdf36f925f9f0971f1ede88587e`，`spl1565-verify-asar.log`）；发行目录 14/14（`spl1565-verify-release.log`）；完整包解压 14/14（`spl1565-verify-full.log`）。
+- 发布：是，已发布 v1.5.65（https://github.com/ACMagnus/StartPro-Launcher/releases/tag/v1.5.65 ）。
+  - 功能提交 `df956bc0425895fa6a6f99505fea8aea5b659799`（`Release 1.5.65: guard local trash redirection and clean symlinked versions`，23 files changed，407 insertions(+)，58 deletions(-)）；附注标签 `v1.5.65`（tag 对象 `ef6cbe6f1a484e9909eb2b9a96ed8fbef861fa91`）；`git push origin main` 与 `git push origin v1.5.65` 成功。
+  - `gh release create v1.5.65` 成功：非 draft/非 prerelease，`publishedAt=2026-12-23T03:30:52Z`（北京时间 11:30:52），三附件 state 均为 `uploaded`。
+  - `StartPro-Launcher-1.5.65.zip`（105,511,530 B）SHA-256：`c31bf7587cad024f6886c5b9fa6f64329b5da494e966ac7a8f1ebf58502fd1cd`。
+  - `StartPro-Launcher-1.5.65-source.zip`（1,193,335 B、114 文件）SHA-256：`49346f5e40fc99ada4a9d4d1a184d724c13b8cc18f34cd40e5dac76d68f304f2`。
+  - `StartPro-Launcher-1.5.65-SHA256SUMS.txt`（197 B）SHA-256：`66456b786e63fdf1650b27f6e4a51835776461eecc7b0f93b18719931b5c85dd`。
+  - 下载站同步提交 `e116977bc0e806dbcdc3315dd43b095f3e334fb8`（`Sync download site to 1.5.65`，已推送）：`index.html` 392,265 B（SHA-256 `e261393850332b882e0de052161029babe31e8ad5e12a0a2ffc3f044a4329976`），导航/首屏/流程说明/下载卡与全部下载链接切到 1.5.65，文案改为「本地回收站重定向保护与版本软链清理」，两包 SHA-256 更新为实际值，新增 1.5.65 当前日志卡并把 1.5.64 改为「版本回顾」，唯一 `current` 卡片；`update.json` 1,006 B（SHA-256 `d056a4a9c9571d24d4078f76ca3ada1ab9a0c17d4931422d9772c0543df616d4`）version 1.5.65、size 105511530、sha256/url 为实际值、publishedAt `2026-12-23`；`SHA256SUMS.txt` 197 B（SHA-256 `66456b78…`）与根目录校验文件逐字节一致。
+- 发布后复核：
+  - Release 附件回下载：`gh release download v1.5.65 -R ACMagnus/StartPro-Launcher -D .spl1565-release-download` 回下载完整包、源码包与校验文件，三份均与本地 `cmp` 逐字节一致，`sha256sum -c StartPro-Launcher-1.5.65-SHA256SUMS.txt` 两包均 OK；完整包直链经 302 最终 HTTP 200、`content-type: application/octet-stream`、`content-length: 105511530`。
+  - 在线更新链路（`spl1565-online-update.log`，脚本 `.spl1565-online-update.js`）：`core/updater.js` 调用 `check('', '1.5.64')` 第 1/2 次命中旧缓存清单 1.5.64，第 3 次识别 1.5.65（`hasUpdate:true`、`size:105511530`、`sha256:c31bf758…`、URL 指向 v1.5.65 完整包）；`check('', '1.5.65')` 返回 `hasUpdate:false`；`downloadUpdate` 3,980 ms 下载 105,511,530 B 且 SHA-256 一致；`stageUpdate` 11,317 ms 校验并解压至 `.spl1565-online-stage/staging-1.5.65/StartPro-Launcher-1.5.65`，暂存 `resources/app.asar` 1,771,600 B（SHA-256 `e912e1ed…`）、`StartPro-Web.html` 700,955 B（SHA-256 `f0962566…`）、`StartPro Launcher.exe` 188,856,832 B、`start.bat` 2,690 B 均存在，输出 `ONLINE_UPDATE_CHAIN_OK`。
+  - 线上核对（带 cache-busting 轮询）：第 1 次 `index.html` 与 `update.json` 已与仓库逐字节一致、`SHA256SUMS.txt` 返回 503；第 2 次三文件均 HTTP 200 且与仓库逐字节一致：`index.html` 392,265 B（`e2613938…`）、`update.json` 1,006 B（`d056a4a9…`）、`SHA256SUMS.txt` 197 B（`66456b78…`）；GitHub `main` 分支原始 `update.json` 与本地哈希一致，远端 `main=e116977…`、`refs/tags/v1.5.65=ef6cbe6…`。
+- 遗留/下轮优先：
+  - 符号链接/junction 边界目前只在 Linux 自动化中验证；Windows 实机上的 NTFS junction、Electron `shell.trashItem` 失败后的本地回收站行为、PowerShell `Compress-Archive` 与真实更新替换脚本仍未实机验证，后续可在 Windows 上补测。
+  - `listSaves()` / `listScreenshots()` 仍不列出根内软链接条目；`dirSize()` 忽略符号链接；`versions/<id>` 为悬空或指向普通文件的软链接会被清理器跳过（不误删），无异常提示。
+  - 历史遗留同前：ZIP64/分卷/特殊 ZIP、分段 `.tmp` 跨进程恢复、NeoForge/Forge 实机安装、Quilt 镜像回退（BMCLAPI 404）；下载站移动端 390px 布局不在迭代优化范围；外部网络 503/超时偶发。
+- 本轮结束：2026-12-23 11:33（自 2026-12-23 11:00:38 起实际迭代约 33 分钟）。
