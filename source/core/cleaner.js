@@ -5,6 +5,7 @@
 const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
+const { realpathOrNull } = require('./path-safety');
 
 const CATEGORIES = [
   {
@@ -27,6 +28,28 @@ const CATEGORIES = [
   },
 ];
 
+async function safeCategoryDir(root, sub) {
+  const realRoot = await realpathOrNull(root);
+  if (!realRoot) return { dir: null, reason: '' };
+  const dir = path.join(root, sub);
+  const realDir = await realpathOrNull(dir);
+  if (!realDir) return { dir: null, reason: '' };
+  let st = null;
+  try {
+    st = await fsp.stat(realDir);
+  } catch {}
+  if (!st || !st.isDirectory()) return { dir: null, reason: '' };
+  // 只允许真正的直接子目录：logs -> 外部目录或 ../saves 等重定向一律跳过，
+  // 避免清理时顺着软链接删掉游戏目录外或其他重要目录里的文件。
+  const rel = path.relative(realRoot, realDir);
+  const expected = process.platform === 'win32' ? sub.toLowerCase() : sub;
+  const actual = process.platform === 'win32' ? rel.toLowerCase() : rel;
+  if (rel === '' || rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel) || actual !== expected) {
+    return { dir: null, reason: '目录指向游戏目录外或被重定向，已跳过清理' };
+  }
+  return { dir, reason: '' };
+}
+
 async function walkFiles(dir) {
   const out = [];
   async function walk(cur) {
@@ -37,6 +60,7 @@ async function walkFiles(dir) {
       return;
     }
     for (const e of entries) {
+      if (e.isSymbolicLink()) continue;
       const full = path.join(cur, e.name);
       if (e.isDirectory()) {
         await walk(full);
@@ -68,6 +92,8 @@ async function scan(gameDir) {
   if (!gameDir) throw new Error('还没有设置游戏目录');
   const roots = await rootDirs(gameDir);
   const categories = [];
+  const skipped = [];
+  const skippedSeen = new Set();
   let totalBytes = 0;
   let totalFiles = 0;
   for (const cat of CATEGORIES) {
@@ -75,8 +101,17 @@ async function scan(gameDir) {
     let files = 0;
     for (const root of roots) {
       for (const sub of cat.subdirs) {
-        const dir = path.join(root, sub);
-        const list = await walkFiles(dir);
+        const safe = await safeCategoryDir(root, sub);
+        if (safe.reason) {
+          const sig = `${cat.key}|${root}|${sub}`;
+          if (!skippedSeen.has(sig)) {
+            skippedSeen.add(sig);
+            skipped.push({ key: cat.key, label: cat.label, reason: safe.reason });
+          }
+          continue;
+        }
+        if (!safe.dir) continue;
+        const list = await walkFiles(safe.dir);
         for (const f of list) {
           bytes += f.size;
           files++;
@@ -87,7 +122,7 @@ async function scan(gameDir) {
     totalFiles += files;
     categories.push({ key: cat.key, label: cat.label, desc: cat.desc, files, bytes });
   }
-  return { ok: true, gameDir, totalBytes, totalFiles, categories };
+  return { ok: true, gameDir, totalBytes, totalFiles, categories, skipped };
 }
 
 async function clean(gameDir, keys) {
@@ -97,14 +132,23 @@ async function clean(gameDir, keys) {
   let freedBytes = 0;
   let removedFiles = 0;
   const errors = [];
+  const skipped = [];
+  const skippedSeen = new Set();
   for (const cat of CATEGORIES) {
     if (!wanted.has(cat.key)) continue;
     for (const root of roots) {
       for (const sub of cat.subdirs) {
-        const dir = path.resolve(root, sub);
-        // 安全检查：必须位于游戏目录之下
-        if (!dir.startsWith(path.resolve(gameDir) + path.sep)) continue;
-        const list = await walkFiles(dir);
+        const safe = await safeCategoryDir(root, sub);
+        if (safe.reason) {
+          const sig = `${cat.key}|${root}|${sub}`;
+          if (!skippedSeen.has(sig)) {
+            skippedSeen.add(sig);
+            skipped.push({ key: cat.key, label: cat.label, reason: safe.reason });
+          }
+          continue;
+        }
+        if (!safe.dir) continue;
+        const list = await walkFiles(safe.dir);
         for (const f of list) {
           try {
             await fsp.unlink(f.path);
@@ -117,7 +161,7 @@ async function clean(gameDir, keys) {
       }
     }
   }
-  return { ok: true, freedBytes, removedFiles, errors };
+  return { ok: true, freedBytes, removedFiles, errors, skipped };
 }
 
 module.exports = { CATEGORIES, scan, clean };

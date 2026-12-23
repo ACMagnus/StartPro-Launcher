@@ -1152,6 +1152,12 @@
             run.disabled = true;
             return;
           }
+          const skipped = Array.isArray(data.skipped) ? data.skipped : [];
+          const skippedHtml = skipped.length
+            ? `<div class="tiny mt-8" style="color:#b45309">已跳过 ${skipped.length} 个异常清理目录：${PCL.esc(
+                [...new Set(skipped.map((x) => `${x.label || x.key || '清理目录'}（${x.reason || '目录已被重定向'}）`))].join('；')
+              )}</div>`
+            : '';
           body.innerHTML =
             cats
               .map(
@@ -1164,7 +1170,8 @@
                 </label>`
               )
               .join('') +
-            `<div class="clean-total">共可释放 <b>${PCL.fmtSize(data.totalBytes)}</b>（${data.totalFiles} 个文件）</div>`;
+            `<div class="clean-total">共可释放 <b>${PCL.fmtSize(data.totalBytes)}</b>（${data.totalFiles} 个文件）</div>` +
+            skippedHtml;
           run.disabled = data.totalFiles === 0;
         };
         const doScan = async () => {
@@ -1184,6 +1191,7 @@
           try {
             const r = await API.cleaner.clean(keys);
             PCL.toast(`已清理 ${r.removedFiles} 个文件，释放 ${PCL.fmtSize(r.freedBytes)}`, 'success', 3200);
+            if (r.skipped && r.skipped.length) PCL.toast(`已跳过 ${r.skipped.length} 个被重定向的清理目录`, 'error', 3600);
             if (r.errors && r.errors.length) PCL.toast(`${r.errors.length} 个文件无法删除，可能正被占用`, 'error', 3600);
             await doScan();
           } catch (e) {

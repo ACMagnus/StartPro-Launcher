@@ -1,0 +1,143 @@
+'use strict';
+/**
+ * 空间清理离线测试：正常统计/清理、软链接目录边界、重定向到存档目录保护与整目录软链兼容。
+ * 运行：node scripts/cleaner-test.js
+ */
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const assert = require('assert');
+const { scan, clean } = require('../core/cleaner');
+
+(async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'spl-cleaner-test-'));
+  let pass = 0;
+  const ok = (name, cond) => {
+    assert(cond, name);
+    pass++;
+    console.log('PASS', name);
+  };
+  try {
+    const game = path.join(root, 'game');
+    const mk = (rel, data = 'x') => {
+      const file = path.join(game, rel);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, data);
+      return file;
+    };
+    mk('logs/a.log', '12345');
+    mk('logs/sub/b.log', '1234567');
+    mk('crash-reports/c.txt', '123');
+    mk('.spl-trash/t.txt', '1');
+    mk('versions/1.21.4/logs/v.log', 'abcd');
+    mk('versions/1.21.4/crash-reports/vc.txt', 'yy');
+
+    const s1 = await scan(game);
+    const cat = (res, key) => res.categories.find((c) => c.key === key);
+    ok('正常扫描统计全局与版本目录中的日志、崩溃和回收站文件',
+      s1.totalFiles === 6 && s1.totalBytes === 22 &&
+      cat(s1, 'logs').files === 3 && cat(s1, 'logs').bytes === 16 &&
+      cat(s1, 'crash').files === 2 && cat(s1, 'crash').bytes === 5 &&
+      cat(s1, 'trash').files === 1 && cat(s1, 'trash').bytes === 1 &&
+      s1.skipped.length === 0);
+
+    const c1 = await clean(game, ['logs']);
+    ok('只清理选中的日志分类并准确统计释放空间',
+      c1.removedFiles === 3 && c1.freedBytes === 16 && c1.errors.length === 0 && c1.skipped.length === 0 &&
+      !fs.existsSync(path.join(game, 'logs/a.log')) &&
+      !fs.existsSync(path.join(game, 'logs/sub/b.log')) &&
+      !fs.existsSync(path.join(game, 'versions/1.21.4/logs/v.log')) &&
+      fs.existsSync(path.join(game, 'crash-reports/c.txt')) &&
+      fs.existsSync(path.join(game, '.spl-trash/t.txt')));
+    const s2 = await scan(game);
+    ok('清理后未选中的崩溃与回收站文件保持不变',
+      cat(s2, 'logs').files === 0 && cat(s2, 'crash').files === 2 && cat(s2, 'trash').files === 1);
+
+    let canLink = false;
+    try {
+      fs.symlinkSync(path.join(root, 'probe-target'), path.join(root, 'probe-link'), 'dir');
+      fs.unlinkSync(path.join(root, 'probe-link'));
+      canLink = true;
+    } catch (e) {
+      if (!e || (e.code !== 'EPERM' && e.code !== 'EACCES')) throw e;
+    }
+
+    if (canLink) {
+      const game2 = path.join(root, 'game2');
+      const outsideLogs = path.join(root, 'outside-logs');
+      const outsideCrash = path.join(root, 'outside-crash');
+      const outsideTrash = path.join(root, 'outside-trash');
+      for (const d of [game2, outsideLogs, outsideCrash, outsideTrash]) fs.mkdirSync(d, { recursive: true });
+      fs.writeFileSync(path.join(outsideLogs, 'ext.log'), 'EXT_LOG');
+      fs.writeFileSync(path.join(outsideCrash, 'ext-crash.txt'), 'EXT_CRASH');
+      fs.writeFileSync(path.join(outsideTrash, 'ext-trash.txt'), 'EXT_TRASH');
+      fs.mkdirSync(path.join(game2, 'saves'), { recursive: true });
+      fs.writeFileSync(path.join(game2, 'saves', 'keep.dat'), 'SAVE');
+      fs.symlinkSync(outsideLogs, path.join(game2, 'logs'), 'dir');
+      fs.symlinkSync(path.join(game2, 'saves'), path.join(game2, 'crash-reports'), 'dir');
+      fs.symlinkSync(outsideTrash, path.join(game2, '.spl-trash'), 'dir');
+      fs.mkdirSync(path.join(game2, 'versions', '1.21.4', 'crash-reports'), { recursive: true });
+      fs.writeFileSync(path.join(game2, 'versions', '1.21.4', 'crash-reports', 'vc.txt'), 'V');
+      fs.symlinkSync(outsideLogs, path.join(game2, 'versions', '1.21.4', 'logs'), 'dir');
+
+      const s3 = await scan(game2);
+      ok('扫描跳过指向外部或存档目录的软链接分类目录并报告原因',
+        s3.skipped.length === 4 &&
+        s3.skipped.every((x) => /已跳过清理/.test(x.reason)) &&
+        new Set(s3.skipped.map((x) => x.key)).size === 3 &&
+        cat(s3, 'logs').files === 0 && cat(s3, 'logs').bytes === 0 &&
+        cat(s3, 'crash').files === 1 && cat(s3, 'crash').bytes === 1 &&
+        cat(s3, 'trash').files === 0 && s3.totalFiles === 1 && s3.totalBytes === 1);
+
+      const c2 = await clean(game2, ['logs', 'crash', 'trash']);
+      ok('清理不跟随软链接删除外部文件或存档目录文件',
+        c2.removedFiles === 1 && c2.freedBytes === 1 && c2.skipped.length === 4 &&
+        fs.existsSync(path.join(outsideLogs, 'ext.log')) &&
+        fs.existsSync(path.join(outsideCrash, 'ext-crash.txt')) &&
+        fs.existsSync(path.join(outsideTrash, 'ext-trash.txt')) &&
+        fs.existsSync(path.join(game2, 'saves', 'keep.dat')) &&
+        !fs.existsSync(path.join(game2, 'versions', '1.21.4', 'crash-reports', 'vc.txt')));
+
+      const game3 = path.join(root, 'game3');
+      const outsideDir = path.join(root, 'outside-inner');
+      fs.mkdirSync(path.join(game3, 'logs'), { recursive: true });
+      fs.mkdirSync(outsideDir, { recursive: true });
+      fs.writeFileSync(path.join(game3, 'logs', 'real.log'), '123456');
+      const secret = path.join(root, 'outside-secret.txt');
+      fs.writeFileSync(secret, 'TOP_SECRET');
+      const secret2 = path.join(outsideDir, 'secret2.txt');
+      fs.writeFileSync(secret2, 'TOP_SECRET_2');
+      fs.symlinkSync(secret, path.join(game3, 'logs', 'link.txt'), 'file');
+      fs.symlinkSync(outsideDir, path.join(game3, 'logs', 'dirlink'), 'dir');
+
+      const s4 = await scan(game3);
+      ok('目录内部的文件/目录软链接不被统计',
+        cat(s4, 'logs').files === 1 && cat(s4, 'logs').bytes === 6 && s4.skipped.length === 0);
+      const c3 = await clean(game3, ['logs']);
+      ok('清理只删除真实日志文件且保留软链接指向的外部内容',
+        c3.removedFiles === 1 && c3.freedBytes === 6 &&
+        !fs.existsSync(path.join(game3, 'logs', 'real.log')) &&
+        fs.existsSync(secret) && fs.existsSync(secret2));
+
+      const realGame = path.join(root, 'real-game');
+      fs.mkdirSync(path.join(realGame, 'logs'), { recursive: true });
+      fs.writeFileSync(path.join(realGame, 'logs', 'root.log'), '1234');
+      const linkedGame = path.join(root, 'linked-game');
+      fs.symlinkSync(realGame, linkedGame, 'dir');
+      const s5 = await scan(linkedGame);
+      const c4 = await clean(linkedGame, ['logs']);
+      ok('整个游戏目录通过软链接放到其他磁盘时仍可正常清理日志',
+        s5.skipped.length === 0 && cat(s5, 'logs').files === 1 && cat(s5, 'logs').bytes === 4 &&
+        c4.removedFiles === 1 && c4.freedBytes === 4 && !fs.existsSync(path.join(realGame, 'logs', 'root.log')));
+    } else {
+      console.log('SKIP 当前系统无创建符号链接权限，跳过软链接边界用例');
+    }
+
+    console.log(`\n空间清理安全测试：${pass}/${pass} 组通过`);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+})().catch((e) => {
+  console.error('FAIL', e && e.stack ? e.stack : e);
+  process.exit(1);
+});
