@@ -1245,7 +1245,7 @@ async function main() {
     checks: [
       {
         group: 'runtime', id: 'runtime', title: '运行环境', status: 'pass',
-        detail: `StartPro 1.5.74 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
+        detail: `StartPro 1.5.75 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
       },
       {
         group: 'java', id: 'match', title: 'Java 版本匹配', status: 'warn', detail: '当前版本需要 Java 21',
@@ -1260,7 +1260,7 @@ async function main() {
     'diagnostics:copyReport 重算评分并把脱敏诊断与全部启动器日志写入剪贴板',
     diagCopy && diagCopy.ok === true && diagCopy.score === 92 && diagCopy.lines >= 3 && diagCopy.selectedFile === 'all'
       && diagCopy.scopeLabel === '全部日志（含轮转历史）' && diagCopy.bytes === Buffer.byteLength(diagClip, 'utf8')
-      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.74')
+      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.75')
       && diagClip.includes('综合评分: 92 / 100（通过 1 · 警告 1 · 失败 0 · 提示 0）')
       && diagClip.includes('检查结论: 发现 1 个建议优化项')
       && diagClip.includes('日志范围: 全部日志（含轮转历史）') && diagClip.includes('附带日志行数: ')
@@ -2422,6 +2422,50 @@ async function main() {
     versionIsolation: !!prevCrashSettings.versionIsolation,
     gameDir: prevCrashSettings.gameDir || gameDir,
   });
+
+  // 12.x 运行时 IPC 保存同样清洗非法主题色/全局枚举/版本设置，非法版本枚举直接拒绝且不破坏已有设置
+  const beforeRuntimeEnums = await call('settings:get');
+  const runtimeEnumSet = await call('settings:set', {
+    themeColor: '#D6A12B',
+    mirror: 'broken-mirror', windowMode: 'broken', skinModel: 'broken', titleBar: 'broken',
+    launcherVisibility: 'broken', processPriority: 'broken', aiProvider: 'broken',
+    versionSettings: {
+      EnumCheck: { isolation: 'on', memoryMode: 'custom', maxMemory: 2048, windowMode: 'custom', optimizeMem: 'bad', loginMode: 'bad', fullscreen: 'bad', serverAddress: 'bad:bad:bad' },
+      BadVersionCfg: 'not-an-object',
+    },
+  });
+  const diskRuntimeEnums = JSON.parse(fs.readFileSync(path.join(paths.userData, 'config.json'), 'utf8'));
+  const enumCheckCfg = (runtimeEnumSet.versionSettings || {}).EnumCheck || {};
+  ok(
+    'settings:set 规范化非法主题色/全局枚举，并逐项清洗版本设置后一致落盘',
+    runtimeEnumSet.themeColor === '#d6a12b'
+      && runtimeEnumSet.mirror === 'bmclapi' && runtimeEnumSet.windowMode === 'default'
+      && runtimeEnumSet.skinModel === 'random' && runtimeEnumSet.titleBar === 'default'
+      && runtimeEnumSet.launcherVisibility === 'keep' && runtimeEnumSet.processPriority === 'normal'
+      && runtimeEnumSet.aiProvider === 'custom'
+      && enumCheckCfg.isolation === 'on' && enumCheckCfg.memoryMode === 'custom' && enumCheckCfg.maxMemory === 2048
+      && enumCheckCfg.windowMode === 'custom' && !('optimizeMem' in enumCheckCfg) && !('loginMode' in enumCheckCfg)
+      && !('fullscreen' in enumCheckCfg) && !('serverAddress' in enumCheckCfg)
+      && !('BadVersionCfg' in (runtimeEnumSet.versionSettings || {}))
+      && diskRuntimeEnums.themeColor === '#d6a12b' && diskRuntimeEnums.mirror === 'bmclapi'
+      && diskRuntimeEnums.versionSettings.EnumCheck.windowMode === 'custom'
+      && !('BadVersionCfg' in diskRuntimeEnums.versionSettings)
+  );
+  const badEnumVersion = await settle(Promise.resolve().then(() => call('versions:settings:set', 'EnumCheck', { isolation: 'weird', loginMode: 'weird' })));
+  const badEnumVersionAfter = await call('versions:settings:get', 'EnumCheck');
+  ok(
+    'versions:settings:set 拒绝非法版本枚举值且保持已有合法设置不变',
+    !!badEnumVersion.error && /版本设置 isolation 取值无效/.test(badEnumVersion.error.message || '')
+      && badEnumVersionAfter.isolation === 'on' && badEnumVersionAfter.windowMode === 'custom'
+      && badEnumVersionAfter.memoryMode === 'custom' && badEnumVersionAfter.maxMemory === 2048
+  );
+  try {
+    await call('settings:set', {
+      themeColor: beforeRuntimeEnums.themeColor || '#1e6fd9',
+      mirror: beforeRuntimeEnums.mirror || 'bmclapi',
+      versionSettings: beforeRuntimeEnums.versionSettings || {},
+    });
+  } catch {}
 
   console.log(`\n主进程启动 IPC 集成回归：${pass}/${pass} 通过`);
 }

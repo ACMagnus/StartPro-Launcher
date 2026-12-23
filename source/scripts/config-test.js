@@ -8,7 +8,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const assert = require('assert');
-const { Config, DEFAULTS, normalizeGameDimension, normalizeMemoryLimit, normalizeWindowOpacity, GAME_MEMORY_MIN, GAME_MEMORY_MAX, WINDOW_OPACITY_MIN, WINDOW_OPACITY_MAX } = require('../core/config');
+const { Config, DEFAULTS, normalizeThemeColor, normalizeGameDimension, normalizeMemoryLimit, normalizeWindowOpacity, GAME_MEMORY_MIN, GAME_MEMORY_MAX, WINDOW_OPACITY_MIN, WINDOW_OPACITY_MAX } = require('../core/config');
 const { buildBackup, sanitizeImported } = require('../core/configbackup');
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'spl-config-test-'));
@@ -363,6 +363,80 @@ try {
       && normalizeWindowOpacity('', 100) === 100 && normalizeWindowOpacity('  ', 100) === 100
       && normalizeWindowOpacity('abc', 100) === 100 && normalizeWindowOpacity(true, 100) === 100
       && normalizeWindowOpacity(NaN, 100) === 100 && normalizeWindowOpacity(Infinity, 100) === 100);
+
+  // 13. 全局枚举与主题色：旧配置/手工编辑/外部 IPC 的非法值在加载与保存时统一回退默认值
+  const d19 = dir('repair-global-enums');
+  fs.writeFileSync(path.join(d19, 'config.json'), JSON.stringify({
+    themeColor: ' #C94B4B ',
+    mirror: 'weird-mirror',
+    windowMode: 'weird-window',
+    skinModel: 'weird-skin',
+    titleBar: 'weird-title',
+    launcherVisibility: 'weird-visibility',
+    processPriority: 'weird-priority',
+    aiProvider: 'weird-ai',
+  }), 'utf8');
+  const enumLoaded = new Config(d19);
+  ok('加载旧配置时非法全局枚举回退默认值，带空白的合法主题色规范为小写',
+    enumLoaded.get('themeColor') === '#c94b4b'
+      && enumLoaded.get('mirror') === DEFAULTS.mirror && enumLoaded.get('windowMode') === DEFAULTS.windowMode
+      && enumLoaded.get('skinModel') === DEFAULTS.skinModel && enumLoaded.get('titleBar') === DEFAULTS.titleBar
+      && enumLoaded.get('launcherVisibility') === DEFAULTS.launcherVisibility
+      && enumLoaded.get('processPriority') === DEFAULTS.processPriority && enumLoaded.get('aiProvider') === DEFAULTS.aiProvider);
+
+  const d20 = dir('set-global-enums');
+  const enumSet = new Config(d20);
+  enumSet.set({
+    themeColor: '#2E9E6B',
+    mirror: 'gone', windowMode: 'gone', skinModel: 'gone', titleBar: 'gone',
+    launcherVisibility: 'gone', processPriority: 'gone', aiProvider: 'gone',
+    versionSettings: {
+      keep: { isolation: 'on', memoryMode: 'global', windowMode: 'default', serverAddress: 'bad:bad:bad', maxMemory: 10 },
+      junk: { isolation: 'weird', memoryMode: 'weird', windowMode: 'weird', optimizeMem: 'weird', loginMode: 'weird', fullscreen: 'weird', serverAddress: 'foo:bar:baz' },
+      notObject: 'oops',
+    },
+  });
+  const enumSetKeep = enumSet.get('versionSettings').keep || {};
+  const enumSetDisk = JSON.parse(fs.readFileSync(path.join(d20, 'config.json'), 'utf8'));
+  ok('Config.set 将非法全局枚举回退默认、主题色规范为小写并落盘一致',
+    enumSet.get('themeColor') === '#2e9e6b' && enumSet.get('mirror') === DEFAULTS.mirror
+      && enumSet.get('windowMode') === DEFAULTS.windowMode && enumSet.get('skinModel') === DEFAULTS.skinModel
+      && enumSet.get('titleBar') === DEFAULTS.titleBar && enumSet.get('launcherVisibility') === DEFAULTS.launcherVisibility
+      && enumSet.get('processPriority') === DEFAULTS.processPriority && enumSet.get('aiProvider') === DEFAULTS.aiProvider
+      && enumSetDisk.themeColor === '#2e9e6b' && enumSetDisk.mirror === DEFAULTS.mirror);
+  ok('Config.set 逐项清洗版本设置：非法直连地址与枚举值被剔除，同一条目合法字段保留，全非法条目整条移除',
+    enumSetKeep.isolation === 'on' && enumSetKeep.memoryMode === 'global' && enumSetKeep.windowMode === 'default'
+      && enumSetKeep.maxMemory === 512 && !('serverAddress' in enumSetKeep)
+      && !('junk' in enumSet.get('versionSettings')) && !('notObject' in enumSet.get('versionSettings')));
+
+  // 14. 版本级设置：加载时剔除非法枚举/直连地址，保留合法 IPv6 与其它数值设置，非法条目整条忽略
+  const d21 = dir('repair-version-settings');
+  fs.writeFileSync(path.join(d21, 'config.json'), JSON.stringify({
+    versionSettings: {
+      good: { isolation: 'on', memoryMode: 'custom', maxMemory: 1024, windowMode: 'custom', windowWidth: 800, optimizeMem: 'off', loginMode: 'offline', fullscreen: 'on', serverAddress: '  [2001:db8::1]:25566  ', javaPath: '/java' },
+      partial: { isolation: 'weird', memoryMode: 'bogus', windowMode: 'weird', optimizeMem: 'weird', loginMode: 'weird', fullscreen: 'weird', serverAddress: 'foo:bar:baz', maxMemory: -1, windowWidth: -2 },
+      plain: { isolation: 'off', serverAddress: '  play.example.com  ' },
+      emptyAddr: { serverAddress: '   ' },
+      badEntry: 'oops',
+      badArray: [1, 2],
+    },
+  }), 'utf8');
+  const versClean = new Config(d21).get('versionSettings');
+  ok('加载旧配置时保留合法版本设置与 IPv6 直连地址（去空白），非法枚举/地址/非对象条目整条或逐项剔除',
+    versClean.good && versClean.good.isolation === 'on' && versClean.good.memoryMode === 'custom'
+      && versClean.good.maxMemory === 1024 && versClean.good.windowMode === 'custom' && versClean.good.windowWidth === 800
+      && versClean.good.optimizeMem === 'off' && versClean.good.loginMode === 'offline' && versClean.good.fullscreen === 'on'
+      && versClean.good.serverAddress === '[2001:db8::1]:25566' && versClean.good.javaPath === '/java'
+      && versClean.partial && versClean.partial.maxMemory === 0 && versClean.partial.windowWidth === 854
+      && !('isolation' in versClean.partial) && !('memoryMode' in versClean.partial) && !('windowMode' in versClean.partial)
+      && !('optimizeMem' in versClean.partial) && !('loginMode' in versClean.partial) && !('fullscreen' in versClean.partial)
+      && !('serverAddress' in versClean.partial)
+      && versClean.plain && versClean.plain.isolation === 'off' && versClean.plain.serverAddress === 'play.example.com'
+      && !('emptyAddr' in versClean) && !('badEntry' in versClean) && !('badArray' in versClean));
+  ok('normalizeThemeColor 边界：合法大小写/空白归一为小写，非法类型与取值回退默认 #1e6fd9',
+    normalizeThemeColor(' #AABBCC ') === '#aabbcc' && normalizeThemeColor('#c94b4b') === '#c94b4b'
+      && normalizeThemeColor('red') === '#1e6fd9' && normalizeThemeColor('#12345') === '#1e6fd9'
+      && normalizeThemeColor(123) === '#1e6fd9' && normalizeThemeColor('') === '#1e6fd9' && normalizeThemeColor(null) === '#1e6fd9');
 
   console.log(`\n配置持久化与备份测试：${pass}/${pass} 通过`);
 } finally {

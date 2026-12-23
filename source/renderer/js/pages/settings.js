@@ -546,7 +546,7 @@
   }
 
   function personalHtml(state, s) {
-    const cur = s.themeColor || '#1e6fd9';
+    const cur = (PCL.normalizeThemeColor ? PCL.normalizeThemeColor(s.themeColor) : (s.themeColor || '#1e6fd9'));
     const opacity = PCL.normalizeWindowOpacity(s.windowOpacity, 100);
     const themeRow = THEMES.map(([n, c]) => themeOption(n, c, cur === c, false)).join('');
     const hiddenTop = Array.from({ length: 5 }, () => themeOption('???', '#ccc', false, true)).join('');

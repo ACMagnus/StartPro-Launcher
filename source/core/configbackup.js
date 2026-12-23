@@ -3,7 +3,7 @@
  * 启动器配置备份 / 恢复：
  * 只导出界面与游戏偏好，不包含账号令牌、API Key、Client ID 等敏感信息，也不包含机器相关路径。
  */
-const { DEFAULTS, sanitizeConfigValue: safeValue } = require('./config');
+const { DEFAULTS, ENUM_SETTINGS, THEME_COLOR_RE, sanitizeConfigValue: safeValue } = require('./config');
 
 const SECRET_KEYS = new Set([
   'accounts',
@@ -25,18 +25,6 @@ const SECRET_KEYS = new Set([
 const BACKUP_KEYS = Object.keys(DEFAULTS).filter((k) => !SECRET_KEYS.has(k));
 const OBJECT_KEYS = new Set(['versionSettings']);
 const ARRAY_KEYS = new Set(['starredVersions']);
-// 与设置页控件/启动逻辑实际支持的取值保持一致：备份可能来自旧版本或被手工修改，非法字符串不能原样落盘
-const ENUM_SETTINGS = {
-  mirror: ['official', 'bmclapi'],
-  windowMode: ['default', 'custom'],
-  skinModel: ['random', 'steve', 'alex', 'msa', 'custom'],
-  titleBar: ['none', 'default', 'text', 'image'],
-  launcherVisibility: ['keep', 'minimize', 'close'],
-  processPriority: ['low', 'normal', 'high'],
-  aiProvider: ['custom', 'deepseek', 'openai', 'ollama'],
-};
-const THEME_COLOR_RE = /^#[0-9a-f]{6}$/i;
-
 function isPlainObject(v) {
   return !!v && typeof v === 'object' && !Array.isArray(v);
 }

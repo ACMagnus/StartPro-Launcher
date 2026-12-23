@@ -33,7 +33,7 @@ function getAdmZip() {
   return _AdmZip;
 }
 
-const { Config, MIRROR_HOSTS, normalizeGameDimension, normalizeMemoryLimit, normalizeWindowOpacity } = require('./core/config');
+const { Config, MIRROR_HOSTS, VERSION_ENUM_SETTINGS, normalizeGameDimension, normalizeMemoryLimit, normalizeWindowOpacity } = require('./core/config');
 const { createLogger, normalizeLogLevel, redactText } = require('./core/logger');
 const { normalizeFilter, filterLogLines, summarizeLines, normalizeLogFile, describeLogFile, buildLogReport } = require('./core/log-viewer');
 const { normalizeDiagnosticsResult, buildDiagnosticsReport } = require('./core/diagnostics-report');
@@ -842,14 +842,7 @@ function registerIpc() {
       patch = { ...patch, windowOpacity: normalizeWindowOpacity(patch.windowOpacity, 100) };
     }
     // versionSettings 中的直连地址与枚举值同样来自外部备份：逐项校验，非法项只剔除该字段，保留同一条目的其它合法设置
-    const versionEnumAllowed = {
-      isolation: ['on', 'off'],
-      memoryMode: ['', 'global', 'auto', 'custom'],
-      windowMode: ['', 'default', 'custom'],
-      optimizeMem: ['', 'on', 'off'],
-      loginMode: ['', 'online', 'offline'],
-      fullscreen: ['', 'on', 'off'],
-    };
+    const versionEnumAllowed = VERSION_ENUM_SETTINGS;
     if (Object.prototype.hasOwnProperty.call(patch, 'versionSettings') && patch.versionSettings && typeof patch.versionSettings === 'object' && !Array.isArray(patch.versionSettings)) {
       const originalMap = patch.versionSettings;
       const hadEntries = Object.keys(originalMap).length > 0;
@@ -1309,6 +1302,12 @@ function registerIpc() {
 
   handle('versions:settings:set', (e, id, patch) => {
     const clean = patch && typeof patch === 'object' && !Array.isArray(patch) ? { ...patch } : {};
+    for (const [key, allowed] of Object.entries(VERSION_ENUM_SETTINGS)) {
+      if (!Object.prototype.hasOwnProperty.call(clean, key)) continue;
+      if (typeof clean[key] !== 'string' || !allowed.includes(clean[key])) {
+        throw new Error(`版本设置 ${key} 取值无效`);
+      }
+    }
     if (Object.prototype.hasOwnProperty.call(clean, 'serverAddress')) {
       const raw = typeof clean.serverAddress === 'string' ? clean.serverAddress.trim() : '';
       // 与启动时的地址解析保持一致：非法地址在保存版本设置时就明确拒绝，不再等到启动游戏才失败
@@ -1447,7 +1446,7 @@ function registerIpc() {
     if (!acc || acc.type !== 'msa' || !acc.accessToken) return { ok: false };
     try {
       const res = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.74' },
+        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.75' },
         signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) return { ok: false };

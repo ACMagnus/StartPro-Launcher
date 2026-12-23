@@ -11,6 +11,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { parseServerAddress } = require('./server-address');
 
 const DEFAULTS = {
   // 启动器设置（对应 PCL2 「设置」页）
@@ -70,6 +71,26 @@ const DEFAULTS = {
 
 const GAME_WINDOW_SIZE_MAX = 16384;
 const GAME_MEMORY_MIN = 512;
+// 界面控件与启动逻辑实际支持的枚举取值；配置加载/保存与备份导入共用同一套白名单
+const ENUM_SETTINGS = {
+  mirror: ['official', 'bmclapi'],
+  windowMode: ['default', 'custom'],
+  skinModel: ['random', 'steve', 'alex', 'msa', 'custom'],
+  titleBar: ['none', 'default', 'text', 'image'],
+  launcherVisibility: ['keep', 'minimize', 'close'],
+  processPriority: ['low', 'normal', 'high'],
+  aiProvider: ['custom', 'deepseek', 'openai', 'ollama'],
+};
+const VERSION_ENUM_SETTINGS = {
+  isolation: ['on', 'off'],
+  memoryMode: ['', 'global', 'auto', 'custom'],
+  windowMode: ['', 'default', 'custom'],
+  optimizeMem: ['', 'on', 'off'],
+  loginMode: ['', 'online', 'offline'],
+  fullscreen: ['', 'on', 'off'],
+};
+const THEME_COLOR_RE = /^#[0-9a-f]{6}$/i;
+const DEFAULT_THEME_COLOR = DEFAULTS.themeColor;
 const GAME_MEMORY_MAX = 1048576; // 1 TB，防止导入/旧配置残留负数或天文数字导致启动 JVM 参数异常
 const WINDOW_OPACITY_MIN = 50;
 const WINDOW_OPACITY_MAX = 100;
@@ -102,17 +123,50 @@ function normalizeWindowOpacity(value, fallback = 100) {
   return Math.max(WINDOW_OPACITY_MIN, Math.min(WINDOW_OPACITY_MAX, n));
 }
 
-/** 版本级窗口设置与全局共用同一套范围校验。 */
+/** 主题色：#RRGGBB（大小写均可），去除首尾空白后统一为小写；空值/非法值回退默认主题蓝。 */
+function normalizeThemeColor(value, fallback = DEFAULT_THEME_COLOR) {
+  const text = typeof value === 'string' ? value.trim() : '';
+  return THEME_COLOR_RE.test(text) ? text.toLowerCase() : fallback;
+}
+
+/** 全局枚举与主题色：旧配置/手工编辑/外部 IPC 留下的非法值在加载与保存时统一回退默认值。 */
+function normalizeGlobalSettings(data) {
+  for (const [key, allowed] of Object.entries(ENUM_SETTINGS)) {
+    if (!allowed.includes(data[key])) data[key] = DEFAULTS[key];
+  }
+  data.themeColor = normalizeThemeColor(data.themeColor);
+  return data;
+}
+
+/** 版本级设置：数值与枚举共用白名单校验；非法项只剔除该字段，非对象条目整条忽略。 */
 function normalizeVersionSettingsMap(map) {
   if (!isPlainConfigObject(map)) return {};
   const out = {};
   for (const id of Object.keys(map)) {
     const cfg = map[id];
-    if (!isPlainConfigObject(cfg)) {
-      out[id] = cfg;
-      continue;
-    }
+    if (!isPlainConfigObject(cfg)) continue;
     const copy = { ...cfg };
+    for (const [key, allowed] of Object.entries(VERSION_ENUM_SETTINGS)) {
+      if (!Object.prototype.hasOwnProperty.call(copy, key)) continue;
+      if (typeof copy[key] !== 'string' || !allowed.includes(copy[key])) delete copy[key];
+    }
+    if (Object.prototype.hasOwnProperty.call(copy, 'serverAddress')) {
+      if (typeof copy.serverAddress !== 'string') {
+        delete copy.serverAddress;
+      } else {
+        const raw = copy.serverAddress.trim();
+        if (!raw) {
+          delete copy.serverAddress;
+        } else {
+          try {
+            parseServerAddress(raw);
+            copy.serverAddress = raw;
+          } catch {
+            delete copy.serverAddress;
+          }
+        }
+      }
+    }
     if (Object.prototype.hasOwnProperty.call(copy, 'windowWidth')) {
       copy.windowWidth = normalizeGameDimension(copy.windowWidth, DEFAULTS.gameWidth);
     }
@@ -124,7 +178,7 @@ function normalizeVersionSettingsMap(map) {
       // 自定义模式却没有有效内存（0/负数/非法旧值）时回到自动，避免界面显示“自定义”却按全局内存启动
       if (copy.memoryMode === 'custom' && !(copy.maxMemory > 0)) copy.memoryMode = 'auto';
     }
-    out[id] = copy;
+    if (Object.keys(copy).length) out[id] = copy;
   }
   return out;
 }
@@ -203,6 +257,7 @@ class Config {
     out.gameHeight = normalizeGameDimension(out.gameHeight, DEFAULTS.gameHeight);
     out.maxMemory = normalizeMemoryLimit(out.maxMemory, DEFAULTS.maxMemory);
     out.windowOpacity = normalizeWindowOpacity(out.windowOpacity, DEFAULTS.windowOpacity);
+    normalizeGlobalSettings(out);
     const validDir = (v) => typeof v === 'string' && !!v.trim() && !v.includes('\0');
     // 修复历史版本可能写入的空/非法 gameDir（清空设置页输入框遗留）：优先沿用文件夹列表中的首个有效目录，
     // 否则回退默认 .minecraft，避免启动后版本列表为空、存档与下载落到相对路径。
@@ -364,6 +419,7 @@ class Config {
       // 先保留上一份内存配置：磁盘写入失败时回滚，避免 IPC 返回未落盘的“假成功”状态
       const previous = JSON.parse(JSON.stringify(this.data));
       Object.assign(this.data, clean);
+      normalizeGlobalSettings(this.data);
       // 保持「当前游戏目录一定在文件夹列表中」的不变量，避免切换目录后左侧列表缺少当前目录
       if (this.data.gameDir && Array.isArray(this.data.gameFolders) && !this.data.gameFolders.includes(this.data.gameDir)) {
         this.data.gameFolders.unshift(this.data.gameDir);
@@ -388,4 +444,4 @@ class Config {
   }
 }
 
-module.exports = { Config, DEFAULTS, MIRROR_HOSTS, sanitizeConfigValue, normalizeGameDimension, normalizeMemoryLimit, normalizeWindowOpacity, GAME_MEMORY_MIN, GAME_MEMORY_MAX, WINDOW_OPACITY_MIN, WINDOW_OPACITY_MAX };
+module.exports = { Config, DEFAULTS, MIRROR_HOSTS, ENUM_SETTINGS, VERSION_ENUM_SETTINGS, THEME_COLOR_RE, normalizeThemeColor, sanitizeConfigValue, normalizeGameDimension, normalizeMemoryLimit, normalizeWindowOpacity, GAME_MEMORY_MIN, GAME_MEMORY_MAX, WINDOW_OPACITY_MIN, WINDOW_OPACITY_MAX };

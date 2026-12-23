@@ -3,10 +3,8 @@
   const origInit = PCL.init;
   PCL.init = async function () {
     await origInit.apply(this, arguments);
-    // 应用主题色
-    if (PCL.state.settings.themeColor) {
-      document.documentElement.style.setProperty('--accent', PCL.state.settings.themeColor);
-    }
+    // 应用主题色：非法旧值回退默认蓝，避免把无效 CSS 变量写入根节点
+    document.documentElement.style.setProperty('--accent', PCL.normalizeThemeColor(PCL.state.settings.themeColor));
     // 版本号：直接复用首屏并发拉取到的 appInfo，不再多发一次 IPC
     try {
       const info = PCL.state.pageData.appInfo || {};

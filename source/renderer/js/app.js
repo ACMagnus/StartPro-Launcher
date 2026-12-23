@@ -616,6 +616,11 @@
   PCL.isLanPruneRunning = () => !!lanPruneTimer;
 
   /* ------------------------------ 个性化应用 ------------------------------ */
+  // 主题色只接受 #RRGGBB：旧配置/预览缓存里的非法值不能让 --accent 变成无效 CSS 变量导致整页主色失效
+  PCL.normalizeThemeColor = (value, fallback = '#1e6fd9') => {
+    const text = typeof value === 'string' ? value.trim() : '';
+    return /^#[0-9a-f]{6}$/i.test(text) ? text.toLowerCase() : fallback;
+  };
   function hexToRgb(hex) {
     const m = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(String(hex || ''));
     return m ? [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)] : [30, 111, 217];
@@ -668,9 +673,10 @@
     const seq = (PCL.personalSeq = (PCL.personalSeq || 0) + 1);
     const s = (PCL.state && PCL.state.settings) || {};
     const root = document.documentElement;
-    root.style.setProperty('--accent', s.themeColor || '#1e6fd9');
-    root.style.setProperty('--accent-soft', rgba(s.themeColor || '#1e6fd9', 0.12));
-    root.style.setProperty('--accent-border', rgba(s.themeColor || '#1e6fd9', 0.35));
+    const accent = PCL.normalizeThemeColor(s.themeColor);
+    root.style.setProperty('--accent', accent);
+    root.style.setProperty('--accent-soft', rgba(accent, 0.12));
+    root.style.setProperty('--accent-border', rgba(accent, 0.35));
     const tb = document.getElementById('titlebar');
     if (tb) {
       tb.classList.toggle('tb-none', (s.titleBar || 'default') === 'none');
