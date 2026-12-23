@@ -193,7 +193,7 @@ fs.writeFileSync(path.join(gameDir, 'libraries', 'com', 'example', 'a', '1.0', '
       && JSON.stringify(serverLaunchArgs('[2001:db8::1]', '2021-01-01T00:00:00+00:00')) === JSON.stringify(['--server', '2001:db8::1', '--port', '25565'])
       && JSON.stringify(serverLaunchArgs('2001:db8::1', '2024-06-13T00:00:00+00:00')) === JSON.stringify(['--quickPlayMultiplayer', '[2001:db8::1]:25565']));
   check('空服务器地址不生成参数', serverLaunchArgs('', '2024-01-01').length === 0 && serverLaunchArgs('   ', '2024-01-01').length === 0);
-  for (const badAddr of ['host:70000', 'host:0', 'host:abc', '[::1', '[::1]:99999', 'bad host', 'http://host', 'host/evil', ':25565']) {
+  for (const badAddr of ['host:70000', 'host:0', 'host:abc', '[::1', '[::1]:99999', 'bad host', 'http://host', 'host/evil', ':25565', 'foo:bar:baz', '[not-ipv6]:25565', '[1:2]:25565', 'foo]:25565', '2001:db8:::1', 'host]:25565']) {
     let threw = false;
     try { parseServerAddress(badAddr); } catch { threw = true; }
     check(`非法服务器地址被拒绝：${badAddr}`, threw);

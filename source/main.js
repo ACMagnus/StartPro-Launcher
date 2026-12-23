@@ -1166,14 +1166,16 @@ function registerIpc() {
     if (isVersionBusy(id)) throw new Error('该版本正在启动或运行中，请先结束游戏');
     const gameDir = config.get('gameDir');
     const name = String(newName || '').trim();
-    const r = await versionMod.renameVersionOnDisk(gameDir, id, name);
     const vs = { ...(config.get('versionSettings') || {}) };
     if (vs[id]) { vs[name] = { ...vs[id] }; delete vs[id]; }
     const vl = (config.get('versionList') || []).map((v) => (v.id === id ? { ...v, id: name } : v));
     const starred = (config.get('starredVersions') || []).map((v) => (v === id ? name : v));
     const patch = { versionSettings: vs, versionList: vl, starredVersions: starred };
     if (config.get('version') === id) patch.version = name;
-    saveConfigPatch(patch);
+    // 配置保存作为磁盘改名之后的提交步骤：保存失败会回滚版本目录、JSON/jar 与子版本引用，避免两边状态不一致
+    const r = await versionMod.renameVersionOnDisk(gameDir, id, name, {
+      beforeCommit: () => saveConfigPatch(patch),
+    });
     return { ok: true, id: name, oldId: id, updatedDependents: r.updatedDependents || [] };
   });
 
@@ -1219,6 +1221,12 @@ function registerIpc() {
 
   handle('versions:settings:set', (e, id, patch) => {
     const clean = patch && typeof patch === 'object' && !Array.isArray(patch) ? { ...patch } : {};
+    if (Object.prototype.hasOwnProperty.call(clean, 'serverAddress')) {
+      const raw = typeof clean.serverAddress === 'string' ? clean.serverAddress.trim() : '';
+      // 与启动时的地址解析保持一致：非法地址在保存版本设置时就明确拒绝，不再等到启动游戏才失败
+      if (raw) launchMod.parseServerAddress(raw);
+      clean.serverAddress = raw;
+    }
     if (Object.prototype.hasOwnProperty.call(clean, 'windowWidth')) {
       clean.windowWidth = normalizeGameDimension(clean.windowWidth, 854);
     }
@@ -1351,7 +1359,7 @@ function registerIpc() {
     if (!acc || acc.type !== 'msa' || !acc.accessToken) return { ok: false };
     try {
       const res = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.71' },
+        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.72' },
         signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) return { ok: false };

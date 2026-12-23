@@ -5,6 +5,7 @@
 const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
+const net = require('net');
 const os = require('os');
 const crypto = require('crypto');
 const { spawn, execFile } = require('child_process');
@@ -129,6 +130,7 @@ function parseServerAddress(raw) {
     const m = /^\[([^\]]+)\](?::(\d+))?$/.exec(text);
     if (!m) throw bad();
     host = m[1].trim();
+    if (net.isIP(host) !== 6) throw bad();
     if (m[2] !== undefined) port = Number(m[2]);
   } else {
     const colons = (text.match(/:/g) || []).length;
@@ -142,10 +144,11 @@ function parseServerAddress(raw) {
       port = Number(ps);
     } else {
       // 未加方括号的 IPv6 字面量：默认端口；显式端口请写成 [::1]:25565
+      if (net.isIP(text) !== 6) throw bad();
       host = text;
     }
   }
-  if (!host || /[\s/@\\]/.test(host)) throw bad();
+  if (!host || /[\s/@\\\[\]]/.test(host)) throw bad();
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw bad();
   const ipv6 = host.includes(':');
   return { host, port, address: ipv6 ? `[${host}]:${port}` : `${host}:${port}` };

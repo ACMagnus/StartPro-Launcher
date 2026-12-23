@@ -126,6 +126,77 @@ function makeVersion(gameDir, id, json, jar = 'jar') {
       console.log('SKIP 当前为 root，跳过权限型回滚测试');
     }
 
+    // 6.1 重命名入口边界：非目录源、缺少/损坏版本 JSON、失效目标软链接都在改名之前拒绝
+    const gGuard = path.join(root, 'game-rename-guards');
+    const guardGood = makeVersion(gGuard, 'good', { type: 'release' });
+    const guardFile = path.join(gGuard, 'versions', 'plain-file');
+    fs.writeFileSync(guardFile, 'not a directory', 'utf8');
+    let guardFileErr = '';
+    try { await renameVersionOnDisk(gGuard, 'plain-file', 'plain-file-new'); } catch (e) { guardFileErr = e.message; }
+    ok('重命名源路径是普通文件时拒绝且不创建目标',
+      /版本目录不是文件夹，无法重命名/.test(guardFileErr) && fs.existsSync(guardFile) && !fs.existsSync(path.join(gGuard, 'versions', 'plain-file-new')));
+
+    const guardNoJson = path.join(gGuard, 'versions', 'no-json');
+    fs.mkdirSync(guardNoJson, { recursive: true });
+    fs.writeFileSync(path.join(guardNoJson, 'marker.txt'), 'keep-me', 'utf8');
+    let guardNoJsonErr = '';
+    try { await renameVersionOnDisk(gGuard, 'no-json', 'no-json-new'); } catch (e) { guardNoJsonErr = e.message; }
+    ok('重命名缺少版本 JSON 的目录时拒绝且保留原目录',
+      /版本缺少版本 JSON，无法重命名/.test(guardNoJsonErr)
+        && fs.existsSync(path.join(guardNoJson, 'marker.txt')) && !fs.existsSync(path.join(gGuard, 'versions', 'no-json-new')));
+
+    const guardBadDir = makeVersion(gGuard, 'bad-json', { type: 'release' });
+    fs.writeFileSync(path.join(guardBadDir, 'bad-json.json'), '{broken', 'utf8');
+    let guardBadErr = '';
+    try { await renameVersionOnDisk(gGuard, 'bad-json', 'bad-json-new'); } catch (e) { guardBadErr = e.message; }
+    ok('重命名版本 JSON 损坏时在改名之前报错并保留原目录',
+      /版本 JSON 解析失败，无法重命名/.test(guardBadErr)
+        && fs.existsSync(path.join(guardBadDir, 'bad-json.json')) && !fs.existsSync(path.join(gGuard, 'versions', 'bad-json-new')));
+
+    const guardDangleSrc = makeVersion(gGuard, 'dangle-src', { type: 'release' });
+    const guardDangleDst = path.join(gGuard, 'versions', 'dangle-dst');
+    let guardDangleReady = false;
+    try {
+      fs.symlinkSync(path.join(root, 'rename-missing-target'), guardDangleDst, process.platform === 'win32' ? 'junction' : 'dir');
+      guardDangleReady = true;
+    } catch {}
+    if (guardDangleReady) {
+      let guardDangleErr = '';
+      try { await renameVersionOnDisk(gGuard, 'dangle-src', 'dangle-dst'); } catch (e) { guardDangleErr = e.message; }
+      ok('目标位置是失效软链接时按同名版本已存在拒绝且不改动链接与原版本',
+        /同名版本已存在/.test(guardDangleErr) && fs.lstatSync(guardDangleDst).isSymbolicLink()
+          && fs.existsSync(path.join(guardDangleSrc, 'dangle-src.json')) && fs.existsSync(path.join(guardDangleSrc, 'dangle-src.jar')));
+      try { fs.unlinkSync(guardDangleDst); } catch {}
+    } else {
+      console.log('SKIP 当前平台无法创建目录符号链接，跳过失效目标软链接重命名断言');
+    }
+
+    // 6.2 提交回调失败（例如配置落盘失败）：目录、JSON/jar 与子版本引用全部回滚
+    const gCommit = path.join(root, 'game-rename-commit');
+    const commitADir = makeVersion(gCommit, 'commit-a', { type: 'release' });
+    const commitChildDir = makeVersion(gCommit, 'commit-child', { type: 'fabric', inheritsFrom: 'commit-a' });
+    writeJson(path.join(commitChildDir, '.pcl2_install.json'), { source: 'fabric', parentId: 'commit-a', loaderVersion: '0.16.10' });
+    let commitErr = '';
+    let commitInfo = null;
+    try {
+      await renameVersionOnDisk(gCommit, 'commit-a', 'commit-a2', {
+        beforeCommit: async (info) => {
+          commitInfo = info;
+          throw new Error('保存配置失败：模拟只读目录');
+        },
+      });
+    } catch (e) { commitErr = e.message; }
+    const commitChildJson = JSON.parse(fs.readFileSync(path.join(commitChildDir, 'commit-child.json'), 'utf8'));
+    const commitChildMeta = JSON.parse(fs.readFileSync(path.join(commitChildDir, '.pcl2_install.json'), 'utf8'));
+    ok('提交回调收到新名称与受影响子版本信息',
+      !!commitInfo && commitInfo.id === 'commit-a2' && commitInfo.oldId === 'commit-a' && JSON.stringify(commitInfo.updatedDependents) === JSON.stringify(['commit-child']));
+    ok('提交回调失败时完整回滚目录名、JSON/jar 与子版本 inheritsFrom/parentId',
+      /保存配置失败/.test(commitErr)
+        && !fs.existsSync(path.join(gCommit, 'versions', 'commit-a2'))
+        && fs.existsSync(path.join(commitADir, 'commit-a.json')) && fs.existsSync(path.join(commitADir, 'commit-a.jar'))
+        && JSON.parse(fs.readFileSync(path.join(commitADir, 'commit-a.json'), 'utf8')).id === 'commit-a'
+        && commitChildJson.inheritsFrom === 'commit-a' && commitChildMeta.parentId === 'commit-a');
+
     // 7. 加载器识别沿 inheritsFrom 链解析：自定义名称父版本可识别、modpack 展示名不误判、循环/缺失安全
     const g3 = path.join(root, 'game-chain');
     makeVersion(g3, '1.21.4', { type: 'release', mainClass: 'net.minecraft.client.main.Main' });

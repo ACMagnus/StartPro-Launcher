@@ -227,6 +227,7 @@ const launchStub = {
   detectJavaList: async () => scenario.detectedJavaPaths.map((p) => ({ path: p, major: 21 })),
   javaFits: () => false,
   offlineUuid: () => '00000000-0000-0000-0000-000000000000',
+  parseServerAddress: require('../core/launch').parseServerAddress,
 };
 const javaStub = {
   pickJavaFor: async () => {
@@ -680,6 +681,114 @@ async function main() {
   fs.rmSync(noJsonDir, { recursive: true, force: true });
   fs.rmSync(badJsonDir, { recursive: true, force: true });
 
+  // 4.2 版本重命名：配置提交失败回滚磁盘，目标失效软链接拦截，成功后同步配置与继承引用
+  const renameRoot = path.join(copyRoot);
+  const renameSrcName = 'rename-src';
+  const renameChildName = 'rename-child';
+  const renameSrcDir = path.join(renameRoot, renameSrcName);
+  const renameChildDir = path.join(renameRoot, renameChildName);
+  fs.mkdirSync(renameSrcDir, { recursive: true });
+  fs.writeFileSync(path.join(renameSrcDir, `${renameSrcName}.json`),
+    JSON.stringify({ id: renameSrcName, type: 'release', mainClass: 'net.minecraft.client.main.Main' }), 'utf8');
+  fs.writeFileSync(path.join(renameSrcDir, `${renameSrcName}.jar`), 'rename-jar-content', 'utf8');
+  fs.mkdirSync(renameChildDir, { recursive: true });
+  fs.writeFileSync(path.join(renameChildDir, `${renameChildName}.json`),
+    JSON.stringify({ id: renameChildName, type: 'fabric', inheritsFrom: renameSrcName, mainClass: 'net.fabricmc.loader.impl.launch.knot.KnotClient' }), 'utf8');
+  fs.writeFileSync(path.join(renameChildDir, '.pcl2_install.json'),
+    JSON.stringify({ source: 'fabric', parentId: renameSrcName, loaderVersion: '0.16.10' }, null, 2) + '\n', 'utf8');
+  await call('settings:set', {
+    version: renameSrcName,
+    starredVersions: [renameSrcName],
+    versionList: [{ id: renameSrcName, at: Date.now() }],
+  });
+  await call('versions:settings:set', renameSrcName, { windowMode: 'custom', windowWidth: 1111, windowHeight: 777 });
+
+  const renameCfgKeep = cfgFile + '.rename-keep';
+  fs.renameSync(cfgFile, renameCfgKeep);
+  fs.mkdirSync(cfgFile);
+  let renameCfgFailRes;
+  try {
+    renameCfgFailRes = await settle(call('versions:rename', renameSrcName, 'rename-new'));
+  } finally {
+    fs.rmdirSync(cfgFile);
+    fs.renameSync(renameCfgKeep, cfgFile);
+  }
+  const renameChildJsonAfterFail = JSON.parse(fs.readFileSync(path.join(renameChildDir, `${renameChildName}.json`), 'utf8'));
+  const renameChildMetaAfterFail = JSON.parse(fs.readFileSync(path.join(renameChildDir, '.pcl2_install.json'), 'utf8'));
+  const renameSrcJsonAfterFail = JSON.parse(fs.readFileSync(path.join(renameSrcDir, `${renameSrcName}.json`), 'utf8'));
+  const renameCfgAfterFail = await call('settings:get');
+  const renameSettingsAfterFail = await call('versions:settings:get', renameSrcName);
+  const renameNewSettingsAfterFail = await call('versions:settings:get', 'rename-new');
+  ok('版本重命名后保存配置失败会回滚目录、JSON/jar 与子版本引用',
+    !!renameCfgFailRes.error && /保存配置失败/.test(renameCfgFailRes.error.message || '')
+      && fs.existsSync(renameSrcDir) && !fs.existsSync(path.join(renameRoot, 'rename-new'))
+      && fs.existsSync(path.join(renameSrcDir, `${renameSrcName}.jar`))
+      && renameSrcJsonAfterFail.id === renameSrcName
+      && renameChildJsonAfterFail.inheritsFrom === renameSrcName
+      && renameChildMetaAfterFail.parentId === renameSrcName);
+  ok('版本重命名配置保存失败后当前版本、收藏、最近列表与版本设置保持旧值',
+    renameCfgAfterFail.version === renameSrcName
+      && renameCfgAfterFail.starredVersions.includes(renameSrcName) && !renameCfgAfterFail.starredVersions.includes('rename-new')
+      && renameCfgAfterFail.versionList.some((v) => v.id === renameSrcName) && !renameCfgAfterFail.versionList.some((v) => v.id === 'rename-new')
+      && renameSettingsAfterFail.windowWidth === 1111 && renameNewSettingsAfterFail.windowWidth === undefined);
+
+  const renameOkRes = await settle(call('versions:rename', renameSrcName, 'rename-ok'));
+  const renameOkDir = path.join(renameRoot, 'rename-ok');
+  const renameCfgOk = await call('settings:get');
+  const renameSettingsOk = await call('versions:settings:get', 'rename-ok');
+  const renameSettingsOld = await call('versions:settings:get', renameSrcName);
+  const renameChildJsonOk = JSON.parse(fs.readFileSync(path.join(renameChildDir, `${renameChildName}.json`), 'utf8'));
+  const renameChildMetaOk = JSON.parse(fs.readFileSync(path.join(renameChildDir, '.pcl2_install.json'), 'utf8'));
+  ok('版本重命名成功会同步配置中的当前版本、收藏、最近列表、版本设置与子版本引用',
+    !!renameOkRes.value && renameOkRes.value.ok === true && renameOkRes.value.id === 'rename-ok'
+      && renameOkRes.value.updatedDependents.includes(renameChildName)
+      && fs.existsSync(path.join(renameOkDir, 'rename-ok.json')) && fs.existsSync(path.join(renameOkDir, 'rename-ok.jar'))
+      && !fs.existsSync(renameSrcDir)
+      && renameCfgOk.version === 'rename-ok'
+      && renameCfgOk.starredVersions.includes('rename-ok') && !renameCfgOk.starredVersions.includes(renameSrcName)
+      && renameCfgOk.versionList.some((v) => v.id === 'rename-ok') && !renameCfgOk.versionList.some((v) => v.id === renameSrcName)
+      && renameSettingsOk.windowWidth === 1111 && renameSettingsOld.windowWidth === undefined
+      && renameChildJsonOk.inheritsFrom === 'rename-ok' && renameChildMetaOk.parentId === 'rename-ok');
+
+  const renameDangleSrcName = 'rename-dangle-src';
+  const renameDangleDstName = 'rename-dangle-dst';
+  const renameDangleSrcDir = path.join(renameRoot, renameDangleSrcName);
+  const renameDangleDstPath = path.join(renameRoot, renameDangleDstName);
+  fs.mkdirSync(renameDangleSrcDir, { recursive: true });
+  fs.writeFileSync(path.join(renameDangleSrcDir, `${renameDangleSrcName}.json`),
+    JSON.stringify({ id: renameDangleSrcName, type: 'release', mainClass: 'net.minecraft.client.main.Main' }), 'utf8');
+  let renameDangleReady = false;
+  try {
+    fs.symlinkSync(path.join(tmp, 'rename-missing-target'), renameDangleDstPath, process.platform === 'win32' ? 'junction' : 'dir');
+    renameDangleReady = true;
+  } catch {}
+  if (renameDangleReady) {
+    const renameDangleRes = await settle(call('versions:rename', renameDangleSrcName, renameDangleDstName));
+    ok('版本重命名目标为失效软链接时按同名版本已存在拒绝且不改动原版本',
+      !!renameDangleRes.error && /同名版本已存在/.test(renameDangleRes.error.message || '')
+        && fs.lstatSync(renameDangleDstPath).isSymbolicLink()
+        && fs.existsSync(path.join(renameDangleSrcDir, `${renameDangleSrcName}.json`)));
+    try { fs.unlinkSync(renameDangleDstPath); } catch {}
+  } else {
+    console.log('SKIP 当前平台无法创建目录符号链接，跳过失效目标软链接重命名断言');
+  }
+  await call('settings:set', { version: '1.0', starredVersions: [], versionList: [] });
+  await call('versions:delete', renameChildName);
+  await call('versions:delete', 'rename-ok');
+  await call('versions:delete', renameDangleSrcName);
+
+  // 4.3 版本设置里的直连服务器地址：保存时校验 IPv6/端口，非法地址不落盘
+  const badServerRes = await settle(Promise.resolve().then(() => call('versions:settings:set', '1.0', { serverAddress: 'foo:bar:baz' })));
+  const afterBadServer = await call('versions:settings:get', '1.0');
+  ok('versions:settings:set 拒绝非法直连服务器地址并保持旧设置',
+    !!badServerRes.error && /直连服务器地址格式不正确/.test(badServerRes.error.message || '')
+      && !afterBadServer.serverAddress);
+  const goodServerRes = await call('versions:settings:set', '1.0', { serverAddress: '  [2001:db8::1]:25566  ' });
+  const afterGoodServer = await call('versions:settings:get', '1.0');
+  ok('versions:settings:set 去除首尾空白并保存合法的 IPv6 直连地址',
+    goodServerRes.serverAddress === '[2001:db8::1]:25566' && afterGoodServer.serverAddress === '[2001:db8::1]:25566');
+  await call('versions:settings:set', '1.0', { serverAddress: '' });
+
   // 4.5 微软账号续期请求接入启动取消信号：取消后无需等待旧流程收尾即可重启
   await call('settings:set', {
     accounts: [{ id: 'msa-1', name: 'Steve', type: 'msa', accessToken: 'expired-token', msRefreshToken: 'refresh-1', expiresAt: 0 }],
@@ -1046,7 +1155,7 @@ async function main() {
     checks: [
       {
         group: 'runtime', id: 'runtime', title: '运行环境', status: 'pass',
-        detail: `StartPro 1.5.71 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
+        detail: `StartPro 1.5.72 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
       },
       {
         group: 'java', id: 'match', title: 'Java 版本匹配', status: 'warn', detail: '当前版本需要 Java 21',
@@ -1061,7 +1170,7 @@ async function main() {
     'diagnostics:copyReport 重算评分并把脱敏诊断与全部启动器日志写入剪贴板',
     diagCopy && diagCopy.ok === true && diagCopy.score === 92 && diagCopy.lines >= 3 && diagCopy.selectedFile === 'all'
       && diagCopy.scopeLabel === '全部日志（含轮转历史）' && diagCopy.bytes === Buffer.byteLength(diagClip, 'utf8')
-      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.71')
+      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.72')
       && diagClip.includes('综合评分: 92 / 100（通过 1 · 警告 1 · 失败 0 · 提示 0）')
       && diagClip.includes('检查结论: 发现 1 个建议优化项')
       && diagClip.includes('日志范围: 全部日志（含轮转历史）') && diagClip.includes('附带日志行数: ')

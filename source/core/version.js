@@ -310,15 +310,61 @@ async function findDependentVersions(gameDir, parentId) {
  * 重命名版本目录并同步更新所有直接继承它的版本 JSON / 安装元数据；
  * 任一步失败自动回滚（目录名、json/jar 文件名、已改写的引用内容）。
  */
-async function renameVersionOnDisk(gameDir, id, newName) {
+async function renameVersionOnDisk(gameDir, id, newName, opts = {}) {
   const name = String(newName == null ? '' : newName).trim();
   const invalid = validateVersionName(name);
   if (invalid) throw new Error(invalid);
   if (name === id) throw new Error('新名称和原版本相同');
   const src = versionDir(gameDir, id);
   const dst = versionDir(gameDir, name);
-  if (!fs.existsSync(src)) throw new Error('版本不存在');
-  if (fs.existsSync(dst)) throw new Error('同名版本已存在');
+  const errMsg = (e) => String((e && e.message) || e || '未知错误');
+  let srcEntry = null;
+  try {
+    srcEntry = await fsp.lstat(src);
+  } catch (e) {
+    if (!e || e.code !== 'ENOENT') throw new Error('无法访问版本目录：' + errMsg(e));
+  }
+  if (!srcEntry) throw new Error('版本不存在');
+  let srcStat = null;
+  try {
+    srcStat = await fsp.stat(src);
+  } catch (e) {
+    if (srcEntry.isSymbolicLink()) throw new Error('版本目录是失效的软链接，无法重命名');
+    throw new Error('无法访问版本目录：' + errMsg(e));
+  }
+  if (!srcStat.isDirectory()) throw new Error('版本目录不是文件夹，无法重命名');
+
+  // 目标位置用 lstat：普通目录、文件以及失效/有效软链接都算已存在，避免把同名链接覆盖或误报底层错误
+  let dstEntry = null;
+  try {
+    dstEntry = await fsp.lstat(dst);
+  } catch (e) {
+    if (!e || e.code !== 'ENOENT') throw new Error('无法检查目标版本目录：' + errMsg(e));
+  }
+  if (dstEntry) throw new Error('同名版本已存在');
+
+  const oldJsonFile = path.join(src, `${id}.json`);
+  let oldJsonEntry = null;
+  try {
+    oldJsonEntry = await fsp.lstat(oldJsonFile);
+  } catch (e) {
+    if (!e || e.code !== 'ENOENT') throw new Error('无法读取版本 JSON：' + errMsg(e));
+  }
+  if (!oldJsonEntry) throw new Error('版本缺少版本 JSON，无法重命名');
+  if (!oldJsonEntry.isFile()) throw new Error('版本 JSON 不是普通文件，无法重命名');
+  let oldJsonRaw = '';
+  try {
+    oldJsonRaw = await fsp.readFile(oldJsonFile, 'utf8');
+  } catch (e) {
+    throw new Error('无法读取版本 JSON：' + errMsg(e));
+  }
+  let oldJson = null;
+  try {
+    oldJson = JSON.parse(oldJsonRaw);
+  } catch (e) {
+    throw new Error(`版本 JSON 解析失败，无法重命名：${errMsg(e)}`);
+  }
+  if (!oldJson || typeof oldJson !== 'object' || Array.isArray(oldJson)) throw new Error('版本 JSON 格式不正确，无法重命名');
 
   const dependents = await findDependentVersions(gameDir, id);
   const depSnapshots = [];
@@ -331,9 +377,6 @@ async function renameVersionOnDisk(gameDir, id, newName) {
     try { installRaw = await fsp.readFile(installFile, 'utf8'); } catch {}
     depSnapshots.push({ depId, mainFile, mainRaw, installFile, installRaw });
   }
-  const oldJsonFile = path.join(src, `${id}.json`);
-  let oldJsonRaw = null;
-  try { oldJsonRaw = await fsp.readFile(oldJsonFile, 'utf8'); } catch {}
 
   const rollbacks = [];
   try {
@@ -349,12 +392,9 @@ async function renameVersionOnDisk(gameDir, id, newName) {
       }
     }
     const newJsonFile = path.join(dst, `${name}.json`);
-    if (oldJsonRaw != null) {
-      const j = JSON.parse(oldJsonRaw);
-      j.id = name;
-      await fsp.writeFile(newJsonFile, JSON.stringify(j, null, 4) + '\n', 'utf8');
-      rollbacks.push(async () => { try { await fsp.writeFile(newJsonFile, oldJsonRaw, 'utf8'); } catch {} });
-    }
+    const nextJson = { ...oldJson, id: name };
+    await fsp.writeFile(newJsonFile, JSON.stringify(nextJson, null, 4) + '\n', 'utf8');
+    rollbacks.push(async () => { try { await fsp.writeFile(newJsonFile, oldJsonRaw, 'utf8'); } catch {} });
     for (const snap of depSnapshots) {
       const j = JSON.parse(snap.mainRaw);
       j.inheritsFrom = name;
@@ -370,6 +410,11 @@ async function renameVersionOnDisk(gameDir, id, newName) {
           }
         } catch {}
       }
+    }
+    // 调用方可在磁盘操作全部完成后提交关联状态（如主进程保存配置）；
+    // 提交失败时和磁盘中途失败一样回滚目录、文件名与继承引用，避免磁盘已改名而配置仍指向旧名称。
+    if (typeof opts.beforeCommit === 'function') {
+      await opts.beforeCommit({ id: name, oldId: id, updatedDependents: dependents });
     }
   } catch (err) {
     for (let i = rollbacks.length - 1; i >= 0; i--) await rollbacks[i]();
