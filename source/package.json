@@ -1,6 +1,6 @@
 {
   "name": "startpro-launcher",
-  "version": "1.5.62",
+  "version": "1.5.63",
   "description": "StartPro Launcher (SPL) - an Electron Minecraft launcher",
   "main": "main.js",
   "scripts": {

@@ -901,7 +901,7 @@ async function main() {
     checks: [
       {
         group: 'runtime', id: 'runtime', title: '运行环境', status: 'pass',
-        detail: `StartPro 1.5.62 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
+        detail: `StartPro 1.5.63 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
       },
       {
         group: 'java', id: 'match', title: 'Java 版本匹配', status: 'warn', detail: '当前版本需要 Java 21',
@@ -916,7 +916,7 @@ async function main() {
     'diagnostics:copyReport 重算评分并把脱敏诊断与全部启动器日志写入剪贴板',
     diagCopy && diagCopy.ok === true && diagCopy.score === 92 && diagCopy.lines >= 3 && diagCopy.selectedFile === 'all'
       && diagCopy.scopeLabel === '全部日志（含轮转历史）' && diagCopy.bytes === Buffer.byteLength(diagClip, 'utf8')
-      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.62')
+      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.63')
       && diagClip.includes('综合评分: 92 / 100（通过 1 · 警告 1 · 失败 0 · 提示 0）')
       && diagClip.includes('检查结论: 发现 1 个建议优化项')
       && diagClip.includes('日志范围: 全部日志（含轮转历史）') && diagClip.includes('附带日志行数: ')
@@ -1291,6 +1291,33 @@ async function main() {
       && openBackupDir && openBackupDir.ok === true && openBackupDir.dir === backupDir
       && fs.existsSync(backupDir) && fs.statSync(backupDir).isDirectory()
       && scenario.openedPaths.includes(backupDir)
+  );
+
+  // 9.91 存档内部软链接：IPC 列表不读取外部图标，备份拒绝打包指向存档目录外的文件
+  const ipcMetaWorld = path.join(gameDir, 'saves', 'IPC边界世界');
+  fs.mkdirSync(ipcMetaWorld, { recursive: true });
+  fs.writeFileSync(path.join(ipcMetaWorld, 'level.dat'), 'ipc-level');
+  const ipcSecretIcon = path.join(tmp, 'ipc-secret-icon.png');
+  fs.writeFileSync(ipcSecretIcon, 'IPC_TOP_SECRET_ICON');
+  fs.symlinkSync(ipcSecretIcon, path.join(ipcMetaWorld, 'icon.png'), 'file');
+  const ipcSaveList = await call('saves:list');
+  const ipcWorldEntry = ipcSaveList.find((s) => s.folder === 'IPC边界世界');
+  ok(
+    '存档列表 IPC 不读取指向存档目录外的图标文件',
+    !!ipcWorldEntry && ipcWorldEntry.icon === null
+      && !JSON.stringify(ipcWorldEntry).includes(Buffer.from('IPC_TOP_SECRET_ICON').toString('base64'))
+  );
+  const ipcSecretFile = path.join(tmp, 'ipc-secret.txt');
+  fs.writeFileSync(ipcSecretFile, 'IPC_TOP_SECRET_BACKUP');
+  fs.symlinkSync(ipcSecretFile, path.join(ipcMetaWorld, '外链.txt'), 'file');
+  const ipcBackupBefore = await call('saves:backups');
+  const ipcBackupFailed = await settle(call('saves:backup', ipcMetaWorld));
+  const ipcBackupAfter = await call('saves:backups');
+  ok(
+    '存档备份 IPC 拒绝包含外部文件软链接的世界且不生成新备份',
+    !!(ipcBackupFailed.error && /指向存档目录外/.test(ipcBackupFailed.error.message || ''))
+      && ipcBackupAfter.length === ipcBackupBefore.length
+      && !ipcBackupAfter.some((b) => b.name.startsWith('IPC边界世界-'))
   );
   await call('settings:set', { version: '1.0', versionIsolation: true });
 

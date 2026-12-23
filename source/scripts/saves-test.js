@@ -8,7 +8,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const assert = require('assert');
-const { importZip, listSaves, resolveSaveDir, resolveBackupFile, listBackups } = require('../core/saves');
+const { importZip, listSaves, resolveSaveDir, resolveBackupFile, listBackups, backupSave } = require('../core/saves');
 
 const table = (() => {
   const t = [];
@@ -175,6 +175,70 @@ function makeZip(file, entries) {
       fs.symlinkSync(realSaves, path.join(game2, 'saves'), 'dir');
       const movedRootResolved = await resolveSaveDir(game2, path.join(game2, 'saves', '外置世界'));
       ok('整个 saves 目录软链到外部磁盘时仍可正常识别存档', movedRootResolved === path.join(game2, 'saves', '外置世界'));
+
+      // 6. 存档内部文件软链接边界：元数据/图标与备份都不得跟随链接读取或打包存档目录外内容
+      const metaWorld = path.join(gameDir, 'saves', '边界世界');
+      fs.mkdirSync(metaWorld, { recursive: true });
+      fs.writeFileSync(path.join(metaWorld, 'level.dat'), 'fake-level');
+      fs.writeFileSync(path.join(metaWorld, 'region.mca'), 'region-data');
+      fs.writeFileSync(path.join(metaWorld, 'real-icon.png'), Buffer.from('INNER_ICON'));
+      fs.symlinkSync('real-icon.png', path.join(metaWorld, 'icon.png'), 'file');
+      const metaListInner = await listSaves(gameDir);
+      const listedInnerWorld = metaListInner.find((s) => s.folder === '边界世界');
+      ok('存档内指向同目录的图标软链接仍可正常展示',
+        !!listedInnerWorld && listedInnerWorld.icon === `data:image/png;base64,${Buffer.from('INNER_ICON').toString('base64')}`);
+
+      const outsideIcon = path.join(root, 'outside-secret-icon.png');
+      fs.writeFileSync(outsideIcon, 'TOP_SECRET_ICON');
+      fs.unlinkSync(path.join(metaWorld, 'icon.png'));
+      fs.symlinkSync(outsideIcon, path.join(metaWorld, 'icon.png'), 'file');
+      const metaListNoIcon = await listSaves(gameDir);
+      const noIconWorld = metaListNoIcon.find((s) => s.folder === '边界世界');
+      ok('存档内指向外部的图标软链接不会被读取为缩略图',
+        !!noIconWorld && noIconWorld.icon === null && !JSON.stringify(noIconWorld).includes(Buffer.from('TOP_SECRET_ICON').toString('base64')));
+
+      const outsideLevel = path.join(root, 'outside-level.dat');
+      fs.writeFileSync(outsideLevel, 'EXTERNAL_LEVEL');
+      const leakMetaWorld = path.join(gameDir, 'saves', '外链元数据世界');
+      fs.mkdirSync(leakMetaWorld, { recursive: true });
+      fs.symlinkSync(outsideLevel, path.join(leakMetaWorld, 'level.dat'), 'file');
+      const metaListLeak = await listSaves(gameDir);
+      ok('level.dat 指向存档目录外时不收录该世界也不读取外部文件',
+        !metaListLeak.some((s) => s.folder === '外链元数据世界'));
+
+      const cleanBackupWorld = path.join(gameDir, 'saves', '备份世界');
+      fs.mkdirSync(cleanBackupWorld, { recursive: true });
+      fs.writeFileSync(path.join(cleanBackupWorld, 'level.dat'), 'backup-level');
+      fs.writeFileSync(path.join(cleanBackupWorld, 'data.txt'), 'backup-data');
+      const firstBackup = await backupSave(gameDir, cleanBackupWorld);
+      const backupsBefore = await listBackups(gameDir);
+      ok('正常世界仍可完成 zip 备份并出现在备份列表',
+        firstBackup.ok && fs.existsSync(firstBackup.file) && backupsBefore.some((b) => b.name === firstBackup.name));
+
+      const outsideSecret = path.join(root, 'outside-secret.txt');
+      fs.writeFileSync(outsideSecret, 'TOP_SECRET_BACKUP');
+      const extFileLink = path.join(cleanBackupWorld, '外链文件.txt');
+      fs.symlinkSync(outsideSecret, extFileLink, 'file');
+      await assert.rejects(() => backupSave(gameDir, cleanBackupWorld), /指向存档目录外/);
+      const backupsAfterFile = await listBackups(gameDir);
+      ok('存档内指向外部的文件软链接会阻止备份且不产生新 zip',
+        backupsAfterFile.length === backupsBefore.length && !backupsAfterFile.some((b) => b.name !== firstBackup.name && b.name.startsWith('备份世界-')));
+
+      fs.unlinkSync(extFileLink);
+      const outsideDirForBackup = path.join(root, 'outside-backup-dir');
+      fs.mkdirSync(outsideDirForBackup, { recursive: true });
+      fs.writeFileSync(path.join(outsideDirForBackup, 'secret.txt'), 'TOP_SECRET_DIR');
+      const extDirLink = path.join(cleanBackupWorld, '外链目录');
+      fs.symlinkSync(outsideDirForBackup, extDirLink, 'dir');
+      await assert.rejects(() => backupSave(gameDir, cleanBackupWorld), /指向存档目录外/);
+      fs.unlinkSync(extDirLink);
+      ok('存档内指向外部的目录软链接同样会阻止备份', true);
+
+      const innerFileLink = path.join(cleanBackupWorld, '内部文件别名.txt');
+      fs.symlinkSync('data.txt', innerFileLink, 'file');
+      const innerBackup = await backupSave(gameDir, cleanBackupWorld);
+      ok('存档内指向同目录文件的软链接不阻断正常备份',
+        innerBackup.ok && fs.existsSync(innerBackup.file) && fs.statSync(innerBackup.file).size > 0);
 
       const backupDir = path.join(gameDir, 'backups', 'saves');
       fs.mkdirSync(backupDir, { recursive: true });

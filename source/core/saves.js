@@ -77,11 +77,20 @@ async function dirSize(dir) {
   return total;
 }
 
+function isRealChild(rootReal, real) {
+  return !!real && real !== rootReal && inside(rootReal, real);
+}
+
 async function readWorldMeta(dir) {
+  const realDir = await realpathOrNull(dir);
+  if (!realDir) return null;
   const levelPath = path.join(dir, 'level.dat');
+  // 只读取仍位于当前存档目录内的 level.dat；文件软链接指向外部时视为无效世界
+  const levelReal = await realpathOrNull(levelPath);
+  if (!isRealChild(realDir, levelReal)) return null;
   let raw;
   try {
-    raw = await fsp.readFile(levelPath);
+    raw = await fsp.readFile(levelReal);
   } catch {
     return null;
   }
@@ -100,9 +109,12 @@ async function readWorldMeta(dir) {
   let icon = null;
   try {
     const iconPath = path.join(dir, 'icon.png');
-    const st = await fsp.stat(iconPath);
-    if (st.isFile() && st.size > 0 && st.size <= 512 * 1024) {
-      icon = `data:image/png;base64,${(await fsp.readFile(iconPath)).toString('base64')}`;
+    const iconReal = await realpathOrNull(iconPath);
+    if (isRealChild(realDir, iconReal)) {
+      const st = await fsp.stat(iconReal);
+      if (st.isFile() && st.size > 0 && st.size <= 512 * 1024) {
+        icon = `data:image/png;base64,${(await fsp.readFile(iconReal)).toString('base64')}`;
+      }
     }
   } catch {}
   return { name, lastPlayed, gameType, gameTypeLabel: GAME_TYPES[gameType] || '未知模式', versionName, icon };
@@ -295,9 +307,46 @@ async function uniqueDir(parent, base) {
   return { name: name2, target: path.join(parent, name2) };
 }
 
+/**
+ * 备份前扫描存档目录树：不允许通过符号链接读取或打包存档目录外的内容，
+ * 也不跟随目录软链接，避免 zip 递归进入外部目录或形成环。
+ */
+async function assertBackupTreeSafe(dir) {
+  const realRoot = await realpathOrNull(dir);
+  if (!realRoot) throw new Error('存档不存在或已被移动');
+  let stack = [dir];
+  let guard = 0;
+  while (stack.length) {
+    const cur = stack.pop();
+    let entries;
+    try {
+      entries = await fsp.readdir(cur, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const ent of entries) {
+      guard++;
+      if (guard > 200000) throw new Error('存档目录文件数量异常，无法备份');
+      const p = path.join(cur, ent.name);
+      if (ent.isSymbolicLink()) {
+        const real = await realpathOrNull(p);
+        if (!isRealChild(realRoot, real)) throw new Error('存档内包含指向存档目录外的符号链接，无法备份');
+        let st = null;
+        try {
+          st = await fsp.stat(real);
+        } catch {}
+        if (!st || st.isDirectory()) throw new Error('存档内包含无法安全跟随的符号链接，无法备份');
+      } else if (ent.isDirectory()) {
+        stack.push(p);
+      }
+    }
+  }
+}
+
 /** 把指定存档备份为 zip（不修改原存档） */
 async function backupSave(gameDir, dir) {
   const src = await resolveSaveDir(gameDir, dir);
+  await assertBackupTreeSafe(src);
   const meta = (await readWorldMeta(src)) || { name: path.basename(src) };
   const backups = await listBackupDir(gameDir);
   await fsp.mkdir(backups, { recursive: true });
