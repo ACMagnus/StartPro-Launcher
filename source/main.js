@@ -807,6 +807,8 @@ function registerIpc() {
     }
     if (!parsed.applied) return { ok: false, error: '备份里没有可用的启动器配置' };
     let patch = parsed.patch;
+    let invalidFields = parsed.skipped || 0;
+    let versionSettingsIgnored = 0;
     let skipped = parsed.skipped || 0;
     let ignoredVersion = '';
     // 备份可能来自另一台电脑：记录里的当前版本在本机不存在时保留本机当前选择，避免导入后启动悬空版本
@@ -839,9 +841,66 @@ function registerIpc() {
     if (Object.prototype.hasOwnProperty.call(patch, 'windowOpacity')) {
       patch = { ...patch, windowOpacity: normalizeWindowOpacity(patch.windowOpacity, 100) };
     }
+    // versionSettings 中的直连地址与枚举值同样来自外部备份：逐项校验，非法项只剔除该字段，保留同一条目的其它合法设置
+    const versionEnumAllowed = {
+      isolation: ['on', 'off'],
+      memoryMode: ['', 'global', 'auto', 'custom'],
+      windowMode: ['', 'default', 'custom'],
+      optimizeMem: ['', 'on', 'off'],
+      loginMode: ['', 'online', 'offline'],
+      fullscreen: ['', 'on', 'off'],
+    };
+    if (Object.prototype.hasOwnProperty.call(patch, 'versionSettings') && patch.versionSettings && typeof patch.versionSettings === 'object' && !Array.isArray(patch.versionSettings)) {
+      const originalMap = patch.versionSettings;
+      const hadEntries = Object.keys(originalMap).length > 0;
+      const cleanedMap = {};
+      for (const [versionId, rawCfg] of Object.entries(originalMap)) {
+        if (!rawCfg || typeof rawCfg !== 'object' || Array.isArray(rawCfg)) {
+          versionSettingsIgnored++;
+          continue;
+        }
+        const cfg = { ...rawCfg };
+        for (const [key, allowed] of Object.entries(versionEnumAllowed)) {
+          if (!Object.prototype.hasOwnProperty.call(cfg, key)) continue;
+          if (typeof cfg[key] !== 'string' || !allowed.includes(cfg[key])) {
+            delete cfg[key];
+            versionSettingsIgnored++;
+          }
+        }
+        if (Object.prototype.hasOwnProperty.call(cfg, 'serverAddress')) {
+          const value = cfg.serverAddress;
+          if (typeof value !== 'string') {
+            delete cfg.serverAddress;
+            versionSettingsIgnored++;
+          } else {
+            const addr = value.trim();
+            if (!addr) {
+              delete cfg.serverAddress;
+            } else {
+              try {
+                launchMod.parseServerAddress(addr);
+                cfg.serverAddress = addr;
+              } catch {
+                delete cfg.serverAddress;
+                versionSettingsIgnored++;
+              }
+            }
+          }
+        }
+        if (Object.keys(cfg).length) cleanedMap[versionId] = cfg;
+      }
+      if (hadEntries && !Object.keys(cleanedMap).length) {
+        const { versionSettings: _ignoredSettings, ...rest } = patch;
+        patch = rest;
+      } else {
+        patch = { ...patch, versionSettings: cleanedMap };
+      }
+      invalidFields += versionSettingsIgnored;
+      skipped += versionSettingsIgnored;
+    }
     const applied = Object.keys(patch).length;
     if (!applied) {
-      return { ok: false, error: '备份里的设置都已跳过，没有可导入的内容', skipped, ignoredVersion };
+      return { ok: false, error: '备份里的设置都已跳过，没有可导入的内容', skipped, ignoredVersion, invalidFields, versionSettingsIgnored };
     }
     saveConfigPatch(patch);
     if (Object.prototype.hasOwnProperty.call(patch, 'logLevel') && launcherLog) {
@@ -862,11 +921,13 @@ function registerIpc() {
       try { lanScanner.close(); } catch {}
       lanScanner = null;
     }
-    logInfo('settings', '导入启动器配置备份', { applied, skipped, ignoredVersion: ignoredVersion || undefined });
+    logInfo('settings', '导入启动器配置备份', { applied, skipped, invalidFields, versionSettingsIgnored, ignoredVersion: ignoredVersion || undefined });
     return {
       ok: true,
       applied,
       skipped,
+      invalidFields,
+      versionSettingsIgnored,
       ignoredVersion,
       versionKept: String(config.get('version') || ''),
       path: r.filePaths[0],
@@ -1386,7 +1447,7 @@ function registerIpc() {
     if (!acc || acc.type !== 'msa' || !acc.accessToken) return { ok: false };
     try {
       const res = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.73' },
+        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.74' },
         signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) return { ok: false };

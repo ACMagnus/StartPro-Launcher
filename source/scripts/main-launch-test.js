@@ -1245,7 +1245,7 @@ async function main() {
     checks: [
       {
         group: 'runtime', id: 'runtime', title: '运行环境', status: 'pass',
-        detail: `StartPro 1.5.73 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
+        detail: `StartPro 1.5.74 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
       },
       {
         group: 'java', id: 'match', title: 'Java 版本匹配', status: 'warn', detail: '当前版本需要 Java 21',
@@ -1260,7 +1260,7 @@ async function main() {
     'diagnostics:copyReport 重算评分并把脱敏诊断与全部启动器日志写入剪贴板',
     diagCopy && diagCopy.ok === true && diagCopy.score === 92 && diagCopy.lines >= 3 && diagCopy.selectedFile === 'all'
       && diagCopy.scopeLabel === '全部日志（含轮转历史）' && diagCopy.bytes === Buffer.byteLength(diagClip, 'utf8')
-      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.73')
+      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.74')
       && diagClip.includes('综合评分: 92 / 100（通过 1 · 警告 1 · 失败 0 · 提示 0）')
       && diagClip.includes('检查结论: 发现 1 个建议优化项')
       && diagClip.includes('日志范围: 全部日志（含轮转历史）') && diagClip.includes('附带日志行数: ')
@@ -1533,6 +1533,99 @@ async function main() {
   const importMissing = await call('settings:import');
   ok('配置导入读取不存在的备份文件时返回可读错误而不改设置',
     importMissing.ok === false && /JSON|读取|配置/.test(importMissing.error || ''));
+  delete scenario.openDialogPath;
+
+  // 9e-ter. 配置导入：版本级直连地址与枚举值必须逐项校验，非法字段不能原样落盘或清空本机版本设置
+  const badSettingsBackup = path.join(tmp, 'backup-bad-version-settings.json');
+  fs.writeFileSync(badSettingsBackup, JSON.stringify({
+    data: {
+      versionSettings: {
+        '1.21.4-Fabric': {
+          serverAddress: 'foo:bar:baz',
+          isolation: 'on',
+          memoryMode: 'weird-memory-mode',
+          maxMemory: 2048,
+          jvmArgs: '-XX:+UseG1GC',
+          customInfo: 'KeepMe',
+        },
+        '1.20.1': {
+          serverAddress: '  [2001:db8::1]:25565  ',
+          isolation: 'off',
+          loginMode: 'online',
+          optimizeMem: 'off',
+          fullscreen: 'on',
+        },
+      },
+    },
+  }));
+  scenario.openDialogPath = badSettingsBackup;
+  const importBadSettings = await call('settings:import');
+  const badSettingsFabric = await call('versions:settings:get', '1.21.4-Fabric');
+  const badSettingsForge = await call('versions:settings:get', '1.20.1');
+  ok(
+    '配置导入逐项剔除非法版本直连地址与枚举值，并保留同一条目其它合法设置',
+    importBadSettings.ok === true && importBadSettings.applied === 1
+      && importBadSettings.invalidFields === 2 && importBadSettings.versionSettingsIgnored === 2
+      && importBadSettings.skipped === 2
+      && !('serverAddress' in badSettingsFabric) && !('memoryMode' in badSettingsFabric)
+      && badSettingsFabric.isolation === 'on' && badSettingsFabric.maxMemory === 2048
+      && badSettingsFabric.jvmArgs === '-XX:+UseG1GC' && badSettingsFabric.customInfo === 'KeepMe'
+      && badSettingsForge.serverAddress === '[2001:db8::1]:25565' && badSettingsForge.isolation === 'off'
+      && badSettingsForge.loginMode === 'online' && badSettingsForge.optimizeMem === 'off'
+      && badSettingsForge.fullscreen === 'on'
+  );
+  const badGlobalBefore = await call('settings:get');
+  const badGlobalBackup = path.join(tmp, 'backup-bad-global-settings.json');
+  fs.writeFileSync(badGlobalBackup, JSON.stringify({
+    data: {
+      customInfo: 'ValidatedBackup',
+      themeColor: 'not-a-color',
+      mirror: 'weird-mirror',
+      windowMode: 'weird-window',
+      skinModel: 'weird-skin',
+      titleBar: 'weird-title',
+      launcherVisibility: 'weird-visibility',
+      processPriority: 'weird-priority',
+      aiProvider: 'weird-ai',
+    },
+  }));
+  scenario.openDialogPath = badGlobalBackup;
+  const importBadGlobal = await call('settings:import');
+  const badGlobalAfter = await call('settings:get');
+  ok(
+    '配置导入拒绝非法主题色/枚举字段并保留其他合法设置',
+    importBadGlobal.ok === true && importBadGlobal.applied === 1
+      && importBadGlobal.invalidFields === 8 && importBadGlobal.skipped === 8
+      && badGlobalAfter.customInfo === 'ValidatedBackup'
+      && badGlobalAfter.themeColor === badGlobalBefore.themeColor
+      && badGlobalAfter.mirror === badGlobalBefore.mirror
+      && badGlobalAfter.windowMode === badGlobalBefore.windowMode
+      && badGlobalAfter.skinModel === badGlobalBefore.skinModel
+      && badGlobalAfter.titleBar === badGlobalBefore.titleBar
+      && badGlobalAfter.launcherVisibility === badGlobalBefore.launcherVisibility
+      && badGlobalAfter.processPriority === badGlobalBefore.processPriority
+      && badGlobalAfter.aiProvider === badGlobalBefore.aiProvider
+  );
+  await call('settings:set', { customInfo: badGlobalBefore.customInfo || '' });
+  await call('versions:settings:set', 'ImportWipeCheck', { serverAddress: 'play.example.com:25565', isolation: 'on' });
+  const wipedVersionBackup = path.join(tmp, 'backup-all-invalid-version-settings.json');
+  fs.writeFileSync(wipedVersionBackup, JSON.stringify({
+    data: {
+      versionSettings: {
+        ImportWipeCheck: { serverAddress: 'bad:bad:bad', isolation: 'weird' },
+      },
+    },
+  }));
+  scenario.openDialogPath = wipedVersionBackup;
+  const importAllBadVersion = await call('settings:import');
+  const wipeCheckAfter = await call('versions:settings:get', 'ImportWipeCheck');
+  ok(
+    '配置导入的版本设置全部无效时整体跳过，不清空本机已有版本设置',
+    importAllBadVersion.ok === false && /都已跳过/.test(importAllBadVersion.error || '')
+      && importAllBadVersion.invalidFields === 2 && importAllBadVersion.versionSettingsIgnored === 2
+      && importAllBadVersion.skipped === 2
+      && wipeCheckAfter.serverAddress === 'play.example.com:25565' && wipeCheckAfter.isolation === 'on'
+  );
   delete scenario.openDialogPath;
 
   // 9e-bis. 个性化背景：清除后不能被背景目录回退扫描复活；目录回退按修改时间取最新文件

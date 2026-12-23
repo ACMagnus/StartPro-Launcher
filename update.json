@@ -1,8 +1,8 @@
 {
-  "version": "1.5.73",
-  "notes": "修复版本删除事务与残留清理提示：删除版本时先构建当前版本、收藏、最近列表与版本设置清理补丁，将版本目录改名为同盘临时位置，主配置保存成功后才递归清理；保存失败原样回滚目录并保留全部引用，配置已提交但临时目录清理失败时返回警告并在版本管理与版本选择页明确提示。main-launch-test 161→164、ui-smoke 112→114；31 组离线回归三环境、六环境 114 步界面冒烟、1.21.4 真实网络自检与发行完整性校验 12/12、14/14 全部通过。",
-  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.73/StartPro-Launcher-1.5.73.zip",
-  "sha256": "f40dd79f6369b0a615c448d226474a6cb2de180ce4de045f3bc4be6bca7efbb6",
-  "size": 105523516,
+  "version": "1.5.74",
+  "notes": "修复配置备份导入校验与无效字段提示：导入备份时逐项校验主题色、全局枚举与版本级直连服务器地址/枚举，非法字段不再原样落盘；合法版本直连地址去除首尾空白，同一条目其它合法设置保留，整份 versionSettings 均无效时整体跳过以免清空本机设置；设置页在恢复结果与 toast 中提示“已跳过 N 项无效设置”。config-test 43→45、main-launch-test 164→167、ui-smoke 114→115；31 组离线回归三环境、六环境 115 步界面冒烟、1.21.4 真实网络自检与发行完整性校验 12/12、14/14 全部通过。",
+  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.74/StartPro-Launcher-1.5.74.zip",
+  "sha256": "f7e71c9651aa09aeba4d6be68331eba6d1f3355e2551b0912ad83715c2d8cae9",
+  "size": 105525629,
   "publishedAt": "2026-12-23"
 }

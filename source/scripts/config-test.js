@@ -190,6 +190,37 @@ try {
       && vs.v1.nested.ok === 2 && vs.v1.nested.bad === null
       && Object.getPrototypeOf(vs.v1.nested) === Object.prototype && ({}).polluted === undefined);
   ok('导入备份同样剔除版本级 javaPath 路径', !('javaPath' in vs.v1));
+  const badEnumImport = sanitizeImported({
+    customInfo: 'Keep',
+    themeColor: 'not-a-color',
+    mirror: 'weird-mirror',
+    windowMode: 'weird-window',
+    skinModel: 'weird-skin',
+    titleBar: 'weird-title',
+    launcherVisibility: 'weird-visibility',
+    processPriority: 'weird-priority',
+    aiProvider: 'weird-ai',
+  });
+  ok('导入备份拒绝非法主题色与枚举字符串并保留合法字段',
+    badEnumImport.patch.customInfo === 'Keep' && badEnumImport.applied === 1 && badEnumImport.skipped === 8
+      && ['themeColor', 'mirror', 'windowMode', 'skinModel', 'titleBar', 'launcherVisibility', 'processPriority', 'aiProvider']
+        .every((key) => !(key in badEnumImport.patch)));
+  const goodEnumImport = sanitizeImported({
+    themeColor: '#C94B4B',
+    mirror: 'official',
+    windowMode: 'custom',
+    skinModel: 'msa',
+    titleBar: 'image',
+    launcherVisibility: 'close',
+    processPriority: 'high',
+    aiProvider: 'deepseek',
+  });
+  ok('导入备份接受合法主题色与全部枚举值',
+    goodEnumImport.skipped === 0 && goodEnumImport.applied === 8
+      && goodEnumImport.patch.themeColor === '#C94B4B' && goodEnumImport.patch.mirror === 'official'
+      && goodEnumImport.patch.windowMode === 'custom' && goodEnumImport.patch.skinModel === 'msa'
+      && goodEnumImport.patch.titleBar === 'image' && goodEnumImport.patch.launcherVisibility === 'close'
+      && goodEnumImport.patch.processPriority === 'high' && goodEnumImport.patch.aiProvider === 'deepseek');
 
   // 8. 主配置加载与运行时 set 同样剔除原型污染键，避免手工编辑/外部 IPC 注入
   const d8 = dir('main-sanitize');

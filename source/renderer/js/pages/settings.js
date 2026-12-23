@@ -987,10 +987,12 @@
         }
         if (PCL.applyPersonal) await PCL.applyPersonal();
         const ignored = r.ignoredVersion ? `；已忽略本机不存在的版本「${r.ignoredVersion}」` : '';
-        const msg = `已恢复 ${r.applied} 项设置${ignored}`;
+        const invalid = Number(r.invalidFields) > 0 ? `；已跳过 ${r.invalidFields} 项无效设置` : '';
+        const suffix = `${ignored}${invalid}`;
+        const msg = `已恢复 ${r.applied} 项设置${suffix}`;
         // 结果保存在页面状态中，PCL.render() 与异步个性化刷新重绘后仍能保留提示
         PCL.state.pageData.configBackupMsg = msg;
-        PCL.toast(`已导入 ${r.applied} 项启动器配置${ignored}`, 'success', r.ignoredVersion ? 3400 : 2600);
+        PCL.toast(`已导入 ${r.applied} 项启动器配置${suffix}`, 'success', (r.ignoredVersion || Number(r.invalidFields) > 0) ? 3400 : 2600);
         PCL.render();
         const freshOut = PCL.$('#configBackupResult');
         if (freshOut) freshOut.textContent = msg;

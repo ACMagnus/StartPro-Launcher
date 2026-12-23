@@ -25,9 +25,27 @@ const SECRET_KEYS = new Set([
 const BACKUP_KEYS = Object.keys(DEFAULTS).filter((k) => !SECRET_KEYS.has(k));
 const OBJECT_KEYS = new Set(['versionSettings']);
 const ARRAY_KEYS = new Set(['starredVersions']);
+// 与设置页控件/启动逻辑实际支持的取值保持一致：备份可能来自旧版本或被手工修改，非法字符串不能原样落盘
+const ENUM_SETTINGS = {
+  mirror: ['official', 'bmclapi'],
+  windowMode: ['default', 'custom'],
+  skinModel: ['random', 'steve', 'alex', 'msa', 'custom'],
+  titleBar: ['none', 'default', 'text', 'image'],
+  launcherVisibility: ['keep', 'minimize', 'close'],
+  processPriority: ['low', 'normal', 'high'],
+  aiProvider: ['custom', 'deepseek', 'openai', 'ollama'],
+};
+const THEME_COLOR_RE = /^#[0-9a-f]{6}$/i;
 
 function isPlainObject(v) {
   return !!v && typeof v === 'object' && !Array.isArray(v);
+}
+
+function isValidStringSetting(key, value) {
+  if (typeof value !== 'string') return false;
+  if (ENUM_SETTINGS[key] && !ENUM_SETTINGS[key].includes(value)) return false;
+  if (key === 'themeColor' && !THEME_COLOR_RE.test(value)) return false;
+  return true;
 }
 
 /** 版本级设置里可能带有指定 Java 路径，同样属于本机路径，备份/导入时剔除 */
@@ -87,7 +105,7 @@ function sanitizeImported(raw) {
       if (typeof v === 'boolean') out[key] = v;
       else skipped++;
     } else if (typeof def === 'string') {
-      if (typeof v === 'string') out[key] = v;
+      if (isValidStringSetting(key, v)) out[key] = v;
       else skipped++;
     }
   }
