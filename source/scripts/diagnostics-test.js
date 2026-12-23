@@ -108,6 +108,32 @@ fs.writeFileSync(path.join(nativeMissingDir, '1.8.9-diag.jar'), validJar);
   const authBadWarn = (authBad.checks.find((c) => c.id === 'authlib') || {}).status === 'warn';
   console.log('外置账号诊断：', authGoodWarn ? '误报' : '正常', authBadWarn ? '缺地址告警正常' : '缺地址漏报');
 
+  // 网络检查：按当前实际使用的下载源给出正确方向的切换建议，不能无论哪边挂了都只建议切 BMCLAPI
+  const netCase = async (mirror, failKinds) => {
+    const origFetch = global.fetch;
+    global.fetch = async (url) => {
+      const u = String(url);
+      const kind = u.includes('launchermeta.mojang.com') ? 'official' : u.includes('bmclapi2.bangbang93.com') ? 'bmcl' : u.includes('api.modrinth.com') ? 'modrinth' : 'other';
+      if (failKinds.includes(kind)) throw new Error(kind + ' down');
+      return { ok: true, status: 200, body: { cancel: async () => {} } };
+    };
+    try {
+      return await runDiagnostics({ ...common, skipNetwork: false, mirror, versionId: '1.21.4' });
+    } finally {
+      global.fetch = origFetch;
+    }
+  };
+  const netBmclDown = await netCase('bmclapi', ['bmcl']);
+  const netBmclCheck = netBmclDown.checks.find((c) => c.id === 'manifest');
+  const netOfficialDown = await netCase('official', ['official']);
+  const netOfficialCheck = netOfficialDown.checks.find((c) => c.id === 'manifest');
+  const netBothDown = await netCase('bmclapi', ['official', 'bmcl']);
+  const netBothCheck = netBothDown.checks.find((c) => c.id === 'manifest');
+  const netChosenOk = await netCase('bmclapi', ['official']);
+  const netChosenCheck = netChosenOk.checks.find((c) => c.id === 'manifest');
+  console.log('网络镜像诊断：', netBmclCheck && netBmclCheck.fix && netBmclCheck.fix.label,
+    netOfficialCheck && netOfficialCheck.fix && netOfficialCheck.fix.label, netBothCheck && netBothCheck.fix && netBothCheck.fix.label);
+
   let failed = 0;
   if (!good.ok) { console.error('完整版本不应失败'); failed++; }
   if (goodFail.length) { console.error('完整版本存在失败项'); failed++; }
@@ -124,6 +150,22 @@ fs.writeFileSync(path.join(nativeMissingDir, '1.8.9-diag.jar'), validJar);
   }
   if (authGoodWarn) { console.error('合法的外置账号被误报缺少验证服务器地址'); failed++; }
   if (!authBadWarn) { console.error('缺少验证服务器地址的外置账号未被警告'); failed++; }
+  if (!netBmclCheck || netBmclCheck.status !== 'warn' || !netBmclCheck.fix || netBmclCheck.fix.label !== '切换官方源' || netBmclCheck.fix.mirror !== 'official') {
+    console.error('BMCLAPI 不可用而官方源可用时，未建议切换官方源：', netBmclCheck);
+    failed++;
+  }
+  if (!netOfficialCheck || netOfficialCheck.status !== 'warn' || !netOfficialCheck.fix || netOfficialCheck.fix.label !== '切换 BMCLAPI' || netOfficialCheck.fix.mirror !== 'bmclapi') {
+    console.error('官方源不可用而 BMCLAPI 可用时，未建议切换 BMCLAPI：', netOfficialCheck);
+    failed++;
+  }
+  if (!netBothCheck || netBothCheck.status !== 'fail' || !netBothCheck.fix || netBothCheck.fix.act !== 'settings' || netBothCheck.fix.mirror) {
+    console.error('两个源均失败时提示异常：', netBothCheck);
+    failed++;
+  }
+  if (!netChosenCheck || netChosenCheck.status !== 'pass' || netChosenCheck.fix) {
+    console.error('当前源可用时不应误报或出现修复按钮：', netChosenCheck);
+    failed++;
+  }
   fs.rmSync(root, { recursive: true, force: true });
   if (failed) process.exit(1);
   console.log('全面检查引擎测试通过');

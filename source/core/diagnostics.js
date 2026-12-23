@@ -40,7 +40,7 @@ async function checkDisk(dir) {
 async function ping(url) {
   const started = Date.now();
   try {
-    const res = await fetch(url, { headers: { 'User-Agent': 'StartPro/1.5.79' }, signal: AbortSignal.timeout(6000) });
+    const res = await fetch(url, { headers: { 'User-Agent': 'StartPro/1.5.80' }, signal: AbortSignal.timeout(6000) });
     try { if (res.body && res.body.cancel) await res.body.cancel(); } catch {}
     return { ok: res.ok, status: res.status, ms: Date.now() - started };
   } catch (e) {
@@ -253,11 +253,20 @@ async function runDiagnostics(opts = {}) {
       ping('https://bmclapi2.bangbang93.com/mc/game/version_manifest_v2.json'),
       ping('https://api.modrinth.com/v2/search?limit=1'),
     ]);
-    const chosen = String(opts.mirror || 'bmclapi') === 'official' ? official : bmcl;
+    const chosenName = String(opts.mirror || 'bmclapi') === 'official' ? 'official' : 'bmclapi';
+    const chosen = chosenName === 'official' ? official : bmcl;
+    const otherName = chosenName === 'official' ? 'bmclapi' : 'official';
+    const other = chosenName === 'official' ? bmcl : official;
     if (chosen.ok) {
       add('network', 'manifest', '版本清单', 'pass', `当前下载源可用，耗时 ${chosen.ms} ms。`);
-    } else if (bmcl.ok || official.ok) {
-      add('network', 'manifest', '版本清单', 'warn', `当前下载源不可用，但备用源可用。建议切换镜像。`, { label: '切换 BMCLAPI', act: 'mirror' });
+    } else if (other.ok) {
+      const chosenLabel = chosenName === 'official' ? '官方源' : 'BMCLAPI 镜像';
+      const otherLabel = otherName === 'official' ? '官方源' : 'BMCLAPI 镜像';
+      add('network', 'manifest', '版本清单', 'warn', `当前下载源（${chosenLabel}）不可用，${otherLabel}可用。建议切换下载源。`, {
+        label: otherName === 'bmclapi' ? '切换 BMCLAPI' : '切换官方源',
+        act: 'mirror',
+        mirror: otherName,
+      });
     } else {
       add('network', 'manifest', '版本清单', 'fail', `官方和 BMCLAPI 均连接失败（${official.status || official.error} / ${bmcl.status || bmcl.error}）。`, { label: '检查网络', act: 'settings', tab: 'launcher' });
     }

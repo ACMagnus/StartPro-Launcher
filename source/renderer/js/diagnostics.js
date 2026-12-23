@@ -335,10 +335,13 @@
   async function applyFix(fix, wrap) {
     if (!fix) return;
     if (fix.act === 'mirror') {
+      const target = fix.mirror === 'official' ? 'official' : 'bmclapi';
+      const label = target === 'official' ? '官方源' : 'BMCLAPI 镜像';
+      const doneMsg = target === 'official' ? '已切换到官方源' : `已切换到 ${label}`;
       try {
-        await API.settings.set({ mirror: 'bmclapi' });
-        PCL.state.settings.mirror = 'bmclapi';
-        PCL.toast('已切换到 BMCLAPI 镜像', 'success', 2200);
+        await API.settings.set({ mirror: target });
+        PCL.state.settings.mirror = target;
+        PCL.toast(doneMsg, 'success', 2200);
         await run(wrap);
       } catch (e) {
         PCL.toast('切换失败：' + (e.message || e), 'error', 3000);

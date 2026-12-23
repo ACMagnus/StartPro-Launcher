@@ -1,8 +1,8 @@
 {
-  "version": "1.5.79",
-  "notes": "修复幽灵隔离截图、清理临时目录与版本复制竞态：core/screenshots.js 的 shotRoots() 与 core/cleaner.js 的 rootDirs() 跳过 versions 下 .spl-deleting-* / .spl-recover-* 临时与回滚保留目录，百宝箱不再列出其中的隔离截图、路径校验拒绝读取，空间清理也不再统计或清理这些目录中的日志、崩溃报告与 .spl-trash；versions:copy 改为 mkdir 排他创建目标目录，仅创建成功后才标记回滚清理，目标并发出现时返回“同名版本已存在”并保留已有目录内容，最终失败仍只清理本次创建的副本。screenshots-test 19→21、cleaner-test 12→14、main-launch-test 174→176，新增用例在 1.5.78 旧代码复现失败；修复后 32 组离线回归三环境、六环境 116 步界面冒烟、1.21.4 真实网络自检与 verify-release 12/12、14/14 全部通过。",
-  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.79/StartPro-Launcher-1.5.79.zip",
-  "sha256": "e32b1cc9ab74f59609fbd22a0e29f449d5aec1f6bf84b121aaed3d51c14cde07",
-  "size": 105532800,
+  "version": "1.5.80",
+  "notes": "修复下载源回退与全面检查修复方向：main.js 的 installMirror() 在版本清单回退成功后优先沿用实际成功的 manifestMirror，后续客户端/依赖库/资源下载与体检不再每个请求先撞不可用的镜像；core/diagnostics.js 按当前下载源与被测备用源动态给出“切换官方源 / 切换 BMCLAPI”建议并携带 mirror 目标，双源失败仍转设置，当前源可用不误报；renderer/js/diagnostics.js 的一键修复按目标源切换并同步状态提示后重查，修复 BMCLAPI 不可用时仍切回 BMCLAPI 的死循环。diagnostics-test 新增 4 个网络镜像场景、main-launch-test 176→178 项、ui-smoke 116→117 步，新增用例在 1.5.79 旧代码上复现失败；修复后 32 组离线回归三环境、六环境 117 步界面冒烟、1.21.4 真实网络自检与 verify-release 12/12、14/14 全部通过。",
+  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.80/StartPro-Launcher-1.5.80.zip",
+  "sha256": "a95765405953e1d3828b4ab26a9cbe867bf82da57bd8146099d7613196279e7d",
+  "size": 105533899,
   "publishedAt": "2026-12-24"
 }

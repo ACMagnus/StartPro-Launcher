@@ -1391,7 +1391,7 @@ async function main() {
     checks: [
       {
         group: 'runtime', id: 'runtime', title: '运行环境', status: 'pass',
-        detail: `StartPro 1.5.79 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
+        detail: `StartPro 1.5.80 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
       },
       {
         group: 'java', id: 'match', title: 'Java 版本匹配', status: 'warn', detail: '当前版本需要 Java 21',
@@ -1406,7 +1406,7 @@ async function main() {
     'diagnostics:copyReport 重算评分并把脱敏诊断与全部启动器日志写入剪贴板',
     diagCopy && diagCopy.ok === true && diagCopy.score === 92 && diagCopy.lines >= 3 && diagCopy.selectedFile === 'all'
       && diagCopy.scopeLabel === '全部日志（含轮转历史）' && diagCopy.bytes === Buffer.byteLength(diagClip, 'utf8')
-      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.79')
+      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.80')
       && diagClip.includes('综合评分: 92 / 100（通过 1 · 警告 1 · 失败 0 · 提示 0）')
       && diagClip.includes('检查结论: 发现 1 个建议优化项')
       && diagClip.includes('日志范围: 全部日志（含轮转历史）') && diagClip.includes('附带日志行数: ')
@@ -1516,6 +1516,61 @@ async function main() {
     );
   } finally {
     global.fetch = origFetch;
+  }
+
+  // 9c-bis. 下载源回退：清单实际走备用源成功后，后续安装镜像与体检必须沿用该源；诊断修复按钮方向随当前源变化
+  {
+    const origFetchMirror = global.fetch;
+    const manifestPayload = { versions: [{ id: '1.21.4', type: 'release', url: 'https://piston-meta.mojang.com/v1/packages/fake/1.21.4.json' }] };
+    const jsonFetch = (obj) => ({ ok: true, status: 200, json: async () => obj, text: async () => JSON.stringify(obj), body: { cancel: async () => {} } });
+    const stub = (officialDown, bmclDown) => async (url) => {
+      const u = String(url);
+      if (u.includes('launchermeta.mojang.com/mc/game/version_manifest_v2.json')) {
+        if (officialDown) throw new Error('official manifest down');
+        return jsonFetch(manifestPayload);
+      }
+      if (u.includes('bmclapi2.bangbang93.com/mc/game/version_manifest_v2.json')) {
+        if (bmclDown) throw new Error('bmcl manifest down');
+        return jsonFetch(manifestPayload);
+      }
+      if (u.includes('api.modrinth.com')) return { ok: true, status: 200, body: { cancel: async () => {} } };
+      throw new Error('unexpected fetch ' + u);
+    };
+    const autoDiag = async () => {
+      const r = await call('diagnostics:run', []);
+      const checks = (r && r.checks) || [];
+      return { manifest: checks.find((c) => c.id === 'manifest'), mirror: checks.find((c) => c.id === 'mirror') };
+    };
+    try {
+      await call('settings:set', { mirror: 'bmclapi' });
+      global.fetch = stub(false, true);
+      const d0 = await autoDiag();
+      const mf1 = await call('manifest:get');
+      const d1 = await autoDiag();
+      ok(
+        'BMCLAPI 清单失败回退官方源后，后续下载镜像与体检沿用官方源，并在回退前建议切换官方源',
+        d0.manifest && d0.manifest.status === 'warn' && d0.manifest.fix && d0.manifest.fix.label === '切换官方源' && d0.manifest.fix.mirror === 'official'
+          && mf1 && Array.isArray(mf1.versions) && mf1.versions.length === 1
+          && d1.manifest && d1.manifest.status === 'pass'
+          && d1.mirror && d1.mirror.detail.includes('官方源') && !d1.mirror.detail.includes('BMCLAPI')
+      );
+
+      await call('settings:set', { mirror: 'official' });
+      global.fetch = stub(true, false);
+      const d2 = await autoDiag();
+      const mf2 = await call('manifest:get');
+      const d3 = await autoDiag();
+      ok(
+        '官方源清单失败回退 BMCLAPI 后，后续下载镜像与体检沿用 BMCLAPI，且当前源不可用时建议切回 BMCLAPI',
+        d2.manifest && d2.manifest.status === 'warn' && d2.manifest.fix && d2.manifest.fix.label === '切换 BMCLAPI' && d2.manifest.fix.mirror === 'bmclapi'
+          && mf2 && Array.isArray(mf2.versions) && mf2.versions.length === 1
+          && d3.manifest && d3.manifest.status === 'pass'
+          && d3.mirror && d3.mirror.detail.includes('BMCLAPI') && !d3.mirror.detail.includes('官方源')
+      );
+    } finally {
+      global.fetch = origFetchMirror;
+      try { call('settings:set', { mirror: 'bmclapi' }); } catch {}
+    }
   }
 
   // 9d. 报告脱敏覆盖自定义游戏文件夹列表、配置的 Java 路径与自动探测到的 Java 路径

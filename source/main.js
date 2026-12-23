@@ -1501,7 +1501,7 @@ function registerIpc() {
     if (!acc || acc.type !== 'msa' || !acc.accessToken) return { ok: false };
     try {
       const res = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.79' },
+        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.80' },
         signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) return { ok: false };
@@ -1639,10 +1639,11 @@ function registerIpc() {
     if (manifestCache && now - manifestCache.at < 24 * 60 * 60 * 1000) return manifestCache.data;
     throw new Error(`获取版本列表失败：${errors.join('；')}`);
   }
-  // 清单走 BMCLAPI 回退成功时，后续下载也必须用 BMCLAPI，否则会出现“列表能看、安装失败”
+  // 清单实际由哪个源返回，后续下载就沿用哪个源：
+  // 例如默认 BMCLAPI 清单失败而回退官方源成功后，不能继续让每个依赖/资源都先撞一次不可用的 BMCLAPI。
+  // 用户在设置里切换下载源时会同时清空 manifestMirror，因此不会停留在旧源。
   function installMirror() {
-    const configured = config.get('mirror');
-    if (configured === 'bmclapi') return 'bmclapi';
+    const configured = config.get('mirror') === 'bmclapi' ? 'bmclapi' : 'official';
     return manifestMirror || configured;
   }
 
