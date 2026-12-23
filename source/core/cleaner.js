@@ -77,12 +77,30 @@ async function walkFiles(dir) {
 }
 
 async function rootDirs(gameDir) {
-  const dirs = [path.resolve(gameDir)];
-  const versionsRoot = path.join(gameDir, 'versions');
+  const dirs = [];
+  const seen = new Set();
+  const addRoot = async (root) => {
+    const real = await realpathOrNull(root);
+    if (!real) return;
+    let st = null;
+    try {
+      st = await fsp.stat(real);
+    } catch {}
+    if (!st || !st.isDirectory()) return;
+    const key = process.platform === 'win32' ? real.toLowerCase() : real;
+    if (seen.has(key)) return;
+    seen.add(key);
+    dirs.push(root);
+  };
+  const base = path.resolve(gameDir);
+  await addRoot(base);
+  const versionsRoot = path.join(base, 'versions');
   try {
     const vs = await fsp.readdir(versionsRoot, { withFileTypes: true });
     for (const v of vs) {
-      if (v.isDirectory()) dirs.push(path.join(versionsRoot, v.name));
+      // 整个版本目录被用户软链到其他磁盘时仍纳入清理范围（path-safety 同样允许）；
+      // 按真实路径去重，避免版本软链接指回游戏根目录或同一目标时重复统计与清理。
+      if (v.isDirectory() || v.isSymbolicLink()) await addRoot(path.join(versionsRoot, v.name));
     }
   } catch {}
   return dirs;

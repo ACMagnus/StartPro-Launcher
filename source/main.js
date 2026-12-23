@@ -46,6 +46,7 @@ const installMod = lazyModule('./core/install');
 const launchMod = lazyModule('./core/launch');
 const configBackup = lazyModule('./core/configbackup');
 const cleanerMod = lazyModule('./core/cleaner');
+const trashMod = lazyModule('./core/trash');
 const java = lazyModule('./core/java');
 const fabric = lazyModule('./core/fabric');
 const forge = lazyModule('./core/forge');
@@ -1329,7 +1330,7 @@ function registerIpc() {
     if (!acc || acc.type !== 'msa' || !acc.accessToken) return { ok: false };
     try {
       const res = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.64' },
+        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.65' },
         signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) return { ok: false };
@@ -2676,11 +2677,8 @@ function registerIpc() {
       await shell.trashItem(target);
       return { ok: true, trashed: true };
     } catch (e) {
-      const trashRoot = path.join(saveGameDir(), '.spl-trash');
-      await fsp.mkdir(trashRoot, { recursive: true });
-      const dest = path.join(trashRoot, `${Date.now()}-${path.basename(target)}`);
-      await fsp.rename(target, dest);
-      return { ok: true, trashed: false, trashPath: dest };
+      const moved = await trashMod.moveToLocalTrash(saveGameDir(), target);
+      return { ok: true, trashed: false, trashPath: moved.trashPath };
     }
   };
   handle('saves:list', async () => saves.listSaves(saveGameDir()));

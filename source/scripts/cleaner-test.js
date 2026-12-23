@@ -119,6 +119,30 @@ const { scan, clean } = require('../core/cleaner');
         !fs.existsSync(path.join(game3, 'logs', 'real.log')) &&
         fs.existsSync(secret) && fs.existsSync(secret2));
 
+      const game4 = path.join(root, 'game4');
+      const realVersion = path.join(root, 'real-version-disk');
+      fs.mkdirSync(path.join(game4, 'versions'), { recursive: true });
+      fs.mkdirSync(path.join(realVersion, 'logs'), { recursive: true });
+      fs.mkdirSync(path.join(realVersion, 'crash-reports'), { recursive: true });
+      fs.writeFileSync(path.join(realVersion, 'logs', 'link-v.log'), '12345');
+      fs.writeFileSync(path.join(realVersion, 'crash-reports', 'link-vc.txt'), '12');
+      fs.writeFileSync(path.join(realVersion, 'keep.dat'), 'KEEP');
+      fs.symlinkSync(realVersion, path.join(game4, 'versions', 'linked-version'), 'dir');
+      fs.symlinkSync(game4, path.join(game4, 'versions', 'self-root'), 'dir');
+      fs.mkdirSync(path.join(game4, 'logs'), { recursive: true });
+      fs.writeFileSync(path.join(game4, 'logs', 'global.log'), '1234');
+      const s6 = await scan(game4);
+      ok('版本目录整体为软链接且指向其他磁盘时仍统计其日志与崩溃，并对重定向回根目录的软链接去重',
+        s6.skipped.length === 0 && cat(s6, 'logs').files === 2 && cat(s6, 'logs').bytes === 9 &&
+        cat(s6, 'crash').files === 1 && cat(s6, 'crash').bytes === 2 && s6.totalFiles === 3);
+      const c5 = await clean(game4, ['logs', 'crash']);
+      ok('清理版本目录软链接指向磁盘中的日志与崩溃但保留同目录其他文件，且不重复清理根日志',
+        c5.removedFiles === 3 && c5.freedBytes === 11 && c5.errors.length === 0 &&
+        !fs.existsSync(path.join(realVersion, 'logs', 'link-v.log')) &&
+        !fs.existsSync(path.join(realVersion, 'crash-reports', 'link-vc.txt')) &&
+        fs.existsSync(path.join(realVersion, 'keep.dat')) &&
+        !fs.existsSync(path.join(game4, 'logs', 'global.log')));
+
       const realGame = path.join(root, 'real-game');
       fs.mkdirSync(path.join(realGame, 'logs'), { recursive: true });
       fs.writeFileSync(path.join(realGame, 'logs', 'root.log'), '1234');

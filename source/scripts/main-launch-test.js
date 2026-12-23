@@ -60,6 +60,8 @@ const scenario = {
   openPathError: '',
   openedExternal: [],
   openExternalError: '',
+  trashFail: false,
+  trashCalls: [],
 };
 
 class FakeWebContents {
@@ -176,6 +178,10 @@ const electronStub = {
       if (scenario.openExternalError) throw new Error(scenario.openExternalError);
     },
     openPath: async (p) => { scenario.openedPaths.push(p); return scenario.openPathError || ''; },
+    trashItem: async (p) => {
+      scenario.trashCalls.push(p);
+      if (scenario.trashFail) throw new Error('系统回收站不可用');
+    },
   },
   dialog: {
     showSaveDialog: async () => (scenario.saveDialogPath ? { canceled: false, filePath: scenario.saveDialogPath } : { canceled: true }),
@@ -901,7 +907,7 @@ async function main() {
     checks: [
       {
         group: 'runtime', id: 'runtime', title: '运行环境', status: 'pass',
-        detail: `StartPro 1.5.64 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
+        detail: `StartPro 1.5.65 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
       },
       {
         group: 'java', id: 'match', title: 'Java 版本匹配', status: 'warn', detail: '当前版本需要 Java 21',
@@ -916,7 +922,7 @@ async function main() {
     'diagnostics:copyReport 重算评分并把脱敏诊断与全部启动器日志写入剪贴板',
     diagCopy && diagCopy.ok === true && diagCopy.score === 92 && diagCopy.lines >= 3 && diagCopy.selectedFile === 'all'
       && diagCopy.scopeLabel === '全部日志（含轮转历史）' && diagCopy.bytes === Buffer.byteLength(diagClip, 'utf8')
-      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.64')
+      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.65')
       && diagClip.includes('综合评分: 92 / 100（通过 1 · 警告 1 · 失败 0 · 提示 0）')
       && diagClip.includes('检查结论: 发现 1 个建议优化项')
       && diagClip.includes('日志范围: 全部日志（含轮转历史）') && diagClip.includes('附带日志行数: ')
@@ -1320,6 +1326,44 @@ async function main() {
       && !ipcBackupAfter.some((b) => b.name.startsWith('IPC边界世界-'))
   );
   await call('settings:set', { version: '1.0', versionIsolation: true });
+
+  // 9.92 本地回收站边界：.spl-trash 被重定向时必须拒绝移动，源目录保持原位且外部不落文件
+  const outsideTrashDir = path.join(tmp, '外部回收站目录');
+  fs.mkdirSync(outsideTrashDir, { recursive: true });
+  const trashProbeWorld = path.join(gameDir, 'saves', '回收站边界世界');
+  fs.mkdirSync(trashProbeWorld, { recursive: true });
+  fs.writeFileSync(path.join(trashProbeWorld, 'level.dat'), 'trash-boundary');
+  const trashLinkPath = path.join(gameDir, '.spl-trash');
+  fs.rmSync(trashLinkPath, { recursive: true, force: true });
+  fs.symlinkSync(outsideTrashDir, trashLinkPath, process.platform === 'win32' ? 'junction' : 'dir');
+  scenario.trashFail = true;
+  scenario.trashCalls.length = 0;
+  const blockedTrash = await settle(call('saves:delete', trashProbeWorld));
+  const blockedTrashMessage = blockedTrash.error ? String(blockedTrash.error.message || blockedTrash.error) : '';
+  ok(
+    '本地回收站 .spl-trash 指向游戏目录外时拒绝删除存档，存档保持原位且外部目录不写入文件',
+    !!blockedTrash.error && /回收站/.test(blockedTrashMessage) && /(重定向|游戏目录外)/.test(blockedTrashMessage)
+      && scenario.trashCalls.length === 1 && fs.existsSync(trashProbeWorld)
+      && fs.readdirSync(outsideTrashDir).length === 0
+  );
+  if (process.platform === 'win32') {
+    try { fs.rmdirSync(trashLinkPath); } catch {}
+  } else {
+    fs.unlinkSync(trashLinkPath);
+  }
+  const localMoved = await call('saves:delete', trashProbeWorld);
+  const localMovedPath = localMoved && localMoved.trashPath ? path.resolve(localMoved.trashPath) : '';
+  const localTrashRoot = path.join(gameDir, '.spl-trash');
+  ok(
+    '本地回收站目录正常时退回移动成功并保留源名称，返回的归档路径位于 .spl-trash 内',
+    localMoved && localMoved.ok === true && localMoved.trashed === false
+      && !fs.existsSync(trashProbeWorld) && !!localMovedPath
+      && path.dirname(localMovedPath) === path.resolve(localTrashRoot)
+      && /回收站边界世界$/.test(path.basename(localMovedPath)) && fs.existsSync(localMovedPath)
+  );
+  scenario.trashFail = false;
+  fs.rmSync(localTrashRoot, { recursive: true, force: true });
+  fs.rmSync(outsideTrashDir, { recursive: true, force: true });
 
   // 10. 主窗口位置与尺寸持久化：主屏居中、防抖保存、最小尺寸、最大化忽略、关闭冲刷、恢复与离屏回退
   const mainWin = scenario.windows[0];
