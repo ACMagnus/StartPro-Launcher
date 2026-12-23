@@ -2,7 +2,7 @@
 
 StartPro Launcher（简称 SPL）是以 Plain Craft Launcher 2（PCL2）界面为蓝本的开源 Minecraft 启动器：**布局与配色按 PCL2 实机截图逐页对齐**，底层是真实的 Mojang 下载与启动流程，而不是只有外壳的演示页。
 
-Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.81**。
+Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.82**。
 
 作者：**竹下一刀魂**。
 
@@ -58,7 +58,7 @@ npm run selftest     # 命令行跑真实下载链路自检（不启动界面）
 | 崩溃分析 | ✅ | 读取 `crash-reports` / `logs/latest.log`，提取 Description、Suspected Mods、Caused by 并给出排查建议 |
 | 百宝箱 | ✅ | 新增存档管理（备份为 zip、还原为新世界不覆盖原存档、导入 zip 前校验条目并拒绝 ../ 路径穿越 / 绝对路径 / 符号链接、重复导入自动改名不覆盖、移入回收站）、截图管理（本地生成缩略图、大图预览、打开位置、删除）与服务器列表（读写 `servers.dat`，Minecraft Server List Ping 测速、MOTD、版本、在线人数，支持 SRV 解析与增删改，异常条目被忽略时仍保留 `servers.dat` 原始索引，后续修改/删除不会误伤其他服务器；读写 `servers.dat` 前校验真实路径边界，拒绝指向游戏目录之外、悬空或非普通文件的条目，并用全新临时文件原子保存；顶层 `saves` / `screenshots` 目录是文件、失效软链接或指向文件时直接给出明确错误而不是显示空列表；导入存档与打开截图目录前同样校验对应根目录；备份目录 `backups` / `backups/saves` 异常时备份列表、新建备份、打开目录与解析备份都给出明确错误而不是空列表或底层异常；删除存档/截图时同步清理普通根与版本隔离根下指向同一真实目标的残留别名）；切换版本或游戏目录后自动刷新服务器、存档与截图列表，不再残留旧目录数据；并新增空间清理（日志 / 崩溃报告 / 回收站）与启动器日志查看（在启动器内只读查看最近 1000 行日志，可在全部日志（含轮转历史）、当前 launcher.log 与历史轮转文件之间切换，按全部 / 问题 / 仅错误筛选、关键词搜索、复制当前结果、按当前文件导出脱敏日志文件或打开日志目录），同时保留崩溃分析、检查更新、全面检查、启动参数预览等入口 |
 | 自动更新 | ✅ Windows | 启动 5 秒后自动检查官方 `update.json`，检查时自带 3 次重试，GitHub Pages 偶发 503/超时时自动回退到仓库 main 分支的 raw 清单；发现新版本可一键下载、SHA-256 校验（GitHub 直连失败自动走 gh-proxy 镜像重试），清单可携带更新包大小，下载时跳过大小探测并把大小与 SHA-256 交给下载层，完整 `.tmp` 校验后直接复用、未完成残片从断点续传；若清单 `size` 与实际包大小不一致会自动去掉大小提示重新探测并重下一次（仍强制校验 SHA-256），不会因清单字段写错而无法更新；退出旧进程后自动替换并重启。配置与存档在 `%APPDATA%`，不会被覆盖；也在「更多 → 检查更新」手动触发 |
-| 全面检查 | ✅ | 一键检查运行环境、游戏目录读写、磁盘余量、版本 JSON/jar/依赖库/资源索引、Java 匹配（与启动选择规则一致：1.17–1.20.4 可用 Java 21）、内存、账号、Mojang/BMCLAPI/Modrinth 连通性、最近日志异常；重复依赖库按唯一项统计；分通过/警告/失败三级，并给出可点击修复动作；结果页支持先「预览报告…」确认内容，再一键「复制反馈信息」或「导出报告…」，自动附带最近 5000 行脱敏启动器日志（含轮转历史）、按检查项重算评分并标注日志范围；预览长日志时默认折叠正文，可展开核对，复制/导出仍使用完整快照 |
+| 全面检查 | ✅ | 一键检查运行环境、游戏目录读写、磁盘余量、版本 JSON/jar/依赖库/资源索引、Java 匹配（与启动选择规则一致：1.17–1.20.4 可用 Java 21/25，1.20.5+ 可由 Java 25 等更高版本运行）、内存、账号、Mojang/BMCLAPI/Modrinth 连通性、最近日志异常；重复依赖库按唯一项统计；分通过/警告/失败三级，并给出可点击修复动作；结果页支持先「预览报告…」确认内容，再一键「复制反馈信息」或「导出报告…」，自动附带最近 5000 行脱敏启动器日志（含轮转历史）、按检查项重算评分并标注日志范围；预览长日志时默认折叠正文，可展开核对，复制/导出仍使用完整快照 |
 | 问题反馈 | ✅ | 更多 → 反馈：可先预览只读报告确认内容，再一键复制或导出诊断与日志报告，或打开 GitHub Issues；报告对令牌、API Key、密码、Cookie、Bearer 与 JSON 敏感键二次脱敏，并把本机用户目录、游戏目录（含自定义文件夹列表）、配置目录与 Java 路径（含自定义盘符/挂载点、JSON 转义与 Windows 大小写不一致路径）替换为占位符，其他未识别的 POSIX（含中文首段目录）/Windows（含 `Program Files`、`My Documents` 以及未加引号的自定义带空格目录）/UNC 共享路径（含带空格共享名）统一替换为 `<本地路径>`（保留镜像 URL、数字斜杠、相对路径与路径后的说明文字）；预览后复制/导出沿用同一份报告快照，超过 200 行日志的预览默认折叠为前 80 行并可展开/收起 |
 | SPL 小助手 | ✅ | 内置离线知识库 + 可配置在线 AI（DeepSeek / OpenAI / Ollama / 任意 OpenAI 兼容接口）。配置后结合版本、Java、镜像、设置和最近日志回答任意问题，回复流式逐字显示；可刷新模型、测试连接，失败保留已生成内容并回退本地知识库；Key 只存本机 |
 | 热门推荐 | ✅ | 下载页的 Mod / 整合包 / 数据包 / 资源包 / 光影包进入即按下载量展示热门内容，不需要先输入关键词；搜索框仍可按关键词筛选。 |
@@ -189,6 +189,11 @@ npm run dist          # 当前系统出安装包；--win / --mac / --linux 可�
 ```
 
 `package.json` 里已写好 `build` 配置（Windows NSIS、macOS dmg、Linux AppImage）。
+
+## v1.5.82 修复
+
+- Java 25 等高版本 JVM 兼容与手动 Java 路径被忽略：`core/launch.js` 的 `javaFits()` 之前只接受 `16/17/21` 的固定组合，用户系统只装有 Java 25（LTS）或手动在设置里指定 Java 25 时会被判定为“不匹配”，`pickJavaFor()` 忽略手动路径并继续探测/自动下载 Temurin 21；即使机器只有 Java 25 也会报缺少 Java 21。现在 Java 16 及以上的版本需求可由任意更高版本 JVM 运行（1.17 的 Java 16 可由 17/21/25 运行，Java 17/21 可由 25 运行），Java 8/11 等旧需求仍保持精确匹配，避免把高版本 Java 误用于旧版本；自动选择仍按版本号升序优先最低兼容版本（有 Java 21 时不会误选 Java 25），全面检查的 Java 匹配项复用同一规则同步通过。
+- 回归：`scripts/launch-test.js` 新增 Java 16+ 兼容 Java 25 断言（含 Java 8/11 不误判、Java 25 不向下兼容 Java 21）；`scripts/java-test.js` 19→22 项（只有 Java 25 时可选择 Java 25、同时有 21/25 时优先 21、设置里手动指定的 Java 25 对 Java 21 版本直接采用而不再改选低版本或触发下载）。新增用例在 1.5.81 旧代码上复现失败（`spl1582-old-launch.log`、`spl1582-old-java.log`；旧代码探针 `spl1582-old-repro.log` 显示 `JAVA_FITS_21_25=0`、`PICK_BEST_ONLY25=null`、手动 Java 25 被忽略而选了系统 Java 21），修复后全部通过，离线回归仍为 32 组。
 
 ## v1.5.81 修复
 
@@ -613,7 +618,7 @@ node scripts/diagnostics-test.js   # 全面检查：完整版本应通过，缺�
 node scripts/diagnostics-report-test.js # 诊断与反馈报告：结果规整与评分重算、合并报告结构、日志筛选与二次脱敏、用户/游戏/配置/Java 路径替换、Windows 大小写不敏感、未知 POSIX（中文首段）/Windows（带空格目录与自定义空格目录）/UNC 路径匿名化（18 项）
 node scripts/updater-test.js       # 更新检查：重试、备用源、坏清单处理、更新包 .tmp 校验复用/损坏重下与清单 size 写错自动重探（19 项）
 node scripts/net-test.js           # 下载看门狗、分段回退、断点续传与独立取消信号（42 项）：断流/卡死中断、备用源切换、校验、超时参数透传、分块失败/卡死快速回退、单连接与分段前缀续传、跨进程分段恢复与块哈希校验、identity 编码、完整 .tmp 校验复用与无校验同尺寸残片重下、单连接/分段/fetchJson 独立取消、同目标合并下载按调用方取消与清理等待、全局取消立即移除控制器与旧作用域隔离回归
-node scripts/launch-test.js        # 启动链路：重复依赖库去重、旧版 natives 分类器检查与安装/修复/启动共用标记及自动解压/修复/缓存、Java 16/17/21 兼容、本地账号 id 的真实 UUID 与 XUID、auth_session 与直连参数、参数行引号解析、UTF-8 拆块与日志行拼接
+node scripts/launch-test.js        # 启动链路：重复依赖库去重、旧版 natives 分类器检查与安装/修复/启动共用标记及自动解压/修复/缓存、Java 16/17/21/25 兼容、本地账号 id 的真实 UUID 与 XUID、auth_session 与直连参数、参数行引号解析、UTF-8 拆块与日志行拼接
 node scripts/repair-test.js        # 版本修复：缺失/0 字节/截断客户端 jar 自动补全、继承版本回溯底座 jar、独立有效子 jar 复用、损坏子 jar 不遮蔽底座、自建版本不按体积阈值误判、ZIP 中央目录结构与全量本地文件头校验、natives 共享标记与本地库补回（31 项）
 node scripts/launch-session-test.js # 启动并发门闩与取消令牌：并发启动拒绝、取消幂等、已取消旧流程可安全接管、旧取消不污染新启动、运行进程归属（24 项）
 node scripts/main-launch-test.js    # 真实 main.js 启动 IPC 集成：并发拒绝、准备阶段取消、自动 Java 取消与立即接管、微软续期取消失效、任务全局取消后立即新开任务、运行状态清理、全局/版本窗口模式与窗口尺寸/内存上限/窗口不透明度规范化、设置返回运行时字段、联机发现开关与端口、监听失败/告警/中断事件、剪贴板写入 IPC、配置备份导入校验与生效、彗星端安装兜底校验、账号 IPC 不返回令牌、微软登录取消后晚到轮询不写账号、启动器日志、诊断报告、隔离截图目录、主窗口位置/尺寸持久化、自定义启动器图标与配置写入失败严格回滚、整合包安装后版本隔离保存失败警告与回滚、版本内容批量启停记录失败项、打开版本/游戏/崩溃目录校验目标文件夹并等待返回明确错误、截图/备份目录打开失败回传、外部链接协议校验与系统打开失败提示、崩溃目录限定当前游戏目录并返回实际路径、按崩溃分析版本打开隔离目录与符号链接越界拒绝、崩溃分析忽略外部链接日志并允许目录内软链接、存档元数据与备份内部软链接边界、本地回收站 .spl-trash 重定向拒绝与正常退回、别名存档/截图删除移动真实目标并清理别名、备份槽异常时列表/新建备份/打开目录明确报错、顶层 saves 导入报错、游戏目录为文件时明确报错、复制版本运行中拦截/软链接独立复制/失败回滚、版本重命名配置提交失败回滚与失效目标拒绝、非法直连服务器地址保存拒绝、删除版本配置保存失败回滚与残留临时目录警告、配置导入非法版本直连地址/枚举字段过滤与全无效版本设置跳过、运行时保存非法主题色/全局枚举/版本设置规范化与非法版本枚举拒绝、损坏版本 JSON 跳过与详情错误提示、版本复制目标并发创建保护与截图列表过滤隐藏临时目录、下载源回退后安装镜像沿用实际源与全面检查建议方向（178 项，含 IPC 通道唯一注册、日志查看按文件读取/非法回退/单文件导出与审计、诊断报告复制/预览/导出/取消/自动重查、预览快照一致、自定义游戏文件夹/Java/未知绝对路径脱敏、空白/非法游戏目录防护、版本隔离截图目录与全局回退、多显示器恢复与离屏回退、图标选择校验/无效图片回退/重启恢复/恢复默认）
@@ -621,7 +626,7 @@ node scripts/lan-test.js           # 局域网发现：默认/自定义监听端
 node scripts/logger-test.js         # 启动器日志：info/debug 过滤、1 MB 轮转保留 3 份、令牌/API Key/密码/Bearer/JSON 敏感键脱敏、换行压平、不可写目录不抛出、按白名单文件名单独读取轮转文件（21 项）
 node scripts/log-viewer-test.js     # 启动器日志查看辅助：级别识别、问题/仅错误筛选、关键词搜索、统计、日志文件选择与范围、导出头部与二次脱敏（17 项）
 node scripts/window-state-test.js   # 主窗口位置/尺寸持久化：880×560 最小限制、多显示器恢复与夹紧、离屏回退、move/resize 防抖、最大化/全屏/最小化忽略、关闭立即冲刷与释放（19 项）
-NODE_PATH=/tmp/tools/node_modules node scripts/verify-release.js ../../StartPro-Launcher-1.5.81  # 发行包完整性：asar 核心文件、生产依赖（adm-zip）与干净环境模块加载校验
+NODE_PATH=/tmp/tools/node_modules node scripts/verify-release.js ../../StartPro-Launcher-1.5.82  # 发行包完整性：asar 核心文件、生产依赖（adm-zip）与干净环境模块加载校验
 node scripts/starmoon-test.js      # 游玩辅助·彗星端：版本表与别名解析、下载落盘隔离/共享目录、旧包与禁用包替换、下载失败保护（6 项）
 NODE_PATH=/tmp/tools/node_modules node scripts/content-test.js  # 内容管理：带版本号/点号的资源包与光影包文件夹启停删除、Mod 元数据与重复检测、重名与路径校验、批量启停冲突失败记录（24 项）
 node scripts/modrinth-test.js      # Modrinth 安装：资源包/数据包加载器筛选、前置兼容校验、事务式失败回滚、主/前置校验复用、整合包版本/加载器筛选、client-overrides 优先级、版本元数据保护、安装前预检与失败清理新建底座（19 项）
@@ -640,7 +645,7 @@ node scripts/crash-test.js         # 崩溃分析：2MB+ latest.log 尾部异常
 node scripts/installer-test.js     # 加载器：自定义版本名规范化、Forge 独立临时目录与失败清理、跨块 UTF-8 日志
 NODE_PATH=/tmp/tools/node_modules node scripts/loader-test.js # 加载器安装事务：Fabric / Quilt / Forge / NeoForge 名称冲突预检、配置/下载/安装器失败清理、已有底座保护、自动名复用、自定义名称识别与损坏安装器 JSON 报错（28 项）
 NODE_PATH=/tmp/tools/node_modules node scripts/optifine-test.js # OptiFine 安装：正常/自定义名称安装、已有版本不覆盖、JSON 损坏与缺失校验、与原版同名提前拒绝、安装器/下载失败及落位失败回滚（10 项）
-NODE_PATH=/tmp/tools/node_modules node scripts/java-test.js  # Java 安装：选择优先级、Windows/Linux/macOS 解压命令、unzip 降级、macOS 深层目录探测、模拟完整安装与失败清理、下载/解压取消、同目录取消后立即重试（19 项）
+NODE_PATH=/tmp/tools/node_modules node scripts/java-test.js  # Java 安装：选择优先级（含只有 Java 25 时的兼容回退与多版本优先最低兼容）、手动 Java 25 直接采用、Windows/Linux/macOS 解压命令、unzip 降级、macOS 深层目录探测、模拟完整安装与失败清理、下载/解压取消、同目录取消后立即重试（22 项）
 NODE_PATH=/tmp/tools/node_modules node scripts/install-test.js  # 基础版本安装：自定义命名落盘、部分资源失败返回警告、安装即解压 natives 并写入共享标记、架构规则精确匹配（7 项）
 NODE_PATH=/tmp/tools/node_modules node scripts/updater-test.js  # 更新检查、暂存解压安全与更新包续传复用、size 写错自动重探（19 项）
 ```

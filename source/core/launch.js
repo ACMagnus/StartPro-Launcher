@@ -46,15 +46,17 @@ function accountUuid(account, playerName) {
 /**
  * Java 版本兼容规则：
  * - 精确匹配；
- * - 1.17 版本 JSON 要求 Java 16，可由 Java 17/21 运行（与 PCL 的 1.17–1.20.4 使用 Java 17 一致）；
- * - Java 17 版本可由 Java 21 运行（1.17–1.20.4 通用）。
+ * - Java 16+ 的需求可由更高版本 JVM 向下兼容：1.17 要求的 Java 16 可由 17/21/25 运行，
+ *   1.17–1.20.4 要求的 Java 17 可由 21/25 运行，1.20.5+ 要求的 Java 21 可由 25 等更高版本运行；
+ * - Java 8/11 等旧需求仍保持精确匹配，避免把高版本 Java 误用于只兼容 Java 8 的旧版本；
+ * - 自动选择仍按版本号升序优先最低兼容版本，避免有 Java 21 时误选 Java 25。
  */
 function javaFits(required, major) {
   const need = Number(required);
   const have = Number(major);
+  if (!Number.isFinite(need) || !Number.isFinite(have)) return false;
   if (have === need) return true;
-  if (need === 16 && (have === 17 || have === 21)) return true;
-  if (need === 17 && have === 21) return true;
+  if (need >= 16 && have > need) return true;
   return false;
 }
 

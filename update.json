@@ -1,8 +1,8 @@
 {
-  "version": "1.5.81",
-  "notes": "修复 NBT 字符串编码与无校验下载残片复用：core/nbt.js 改用 Java modified UTF-8 写入与读取 NBT 字符串（U+0000 → C0 80、emoji 与扩展区汉字按 UTF-16 码元编码为 6 字节），修复旧版用标准 4 字节 UTF-8 写 emoji 服务器名导致 Minecraft DataInput.readUTF 抛 UTFDataFormatException、servers.dat 无法加载的问题，同时修复读取 Minecraft 写入的 emoji 服务器名/level.dat 世界名乱码；读取兼容旧版标准 UTF-8，旧文件重新保存后自动修正。core/net.js 的 downloadFile 在调用方没有 SHA-256/SHA-1 时不再仅凭大小相等复用中断残留的完整 .tmp，避免分段预分配中断留下的满尺寸空洞文件被当作下载完成；有校验值的残片仍可复用。servers-test 31→35 项、saves-test 33→34 项、net-test 41→42 项，新增用例在 1.5.80 旧代码上复现失败（真实 Java DataInputStream.readUTF 读取旧包抛出 malformed input around byte 0）；修复后 32 组离线回归三环境、六环境 117 步界面冒烟、1.21.4 真实网络自检与 verify-release 12/12、14/14 全部通过。",
-  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.81/StartPro-Launcher-1.5.81.zip",
-  "sha256": "0eeb9aed20b6553fb5adcce612c6795a7e99a4b6507281585e37833fd757aabf",
-  "size": 105535713,
+  "version": "1.5.82",
+  "notes": "修复 Java 25 等高版本 JVM 兼容与手动 Java 路径被忽略：core/launch.js 的 javaFits() 允许 Java 16+ 的版本需求由任意更高版本 JVM 运行（如 1.17/1.20.4 所需的 Java 16/17 与 1.20.5+ 所需的 Java 21 均可使用 Java 25），Java 8/11 旧需求仍保持精确匹配；自动选择仍按版本升序优先最低兼容版本。此前系统只有 Java 25 或设置里手动指定 Java 25 时会被判定为不匹配，导致忽略用户设置、改选低版本或触发自动下载 Java 21，现已直接采用。java-test 19→22 项、launch-test 新增 Java 25 兼容断言，新增用例在 1.5.81 旧代码上复现失败；修复后 32 组离线回归三环境、六环境 117 步界面冒烟与发行完整性校验全部通过。",
+  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.82/StartPro-Launcher-1.5.82.zip",
+  "sha256": "f8a5c26fb45e0fe5b9d05e1ad42d5f199e02a1999514842886bf55fc4aa9d159",
+  "size": 105536384,
   "publishedAt": "2026-12-24"
 }

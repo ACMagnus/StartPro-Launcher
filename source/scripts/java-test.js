@@ -33,6 +33,12 @@ async function main() {
   ok('Java 16 需求在缺少 Java 16 时选择 Java 17 而不是 Java 21', pickBestJava(candidates, 16).major === 17);
   ok('Java 8 需求不会误选 Java 11/17/21', pickBestJava(candidates, 8) === null);
   ok('Java 21 需求在候选只有 Java 17 时返回 null', pickBestJava([{ major: 17 }, { major: 11 }], 21) === null);
+  const only25For21 = pickBestJava([{ major: 25 }], 21);
+  const only25For17 = pickBestJava([{ major: 25 }], 17);
+  ok('只有 Java 25 时，Java 21/17 需求可选择更高兼容版本 Java 25',
+    !!only25For21 && only25For21.major === 25 && !!only25For17 && only25For17.major === 25 && pickBestJava([{ major: 25 }], 8) === null);
+  ok('同时存在 Java 21 与 Java 25 时仍优先最低兼容版本 Java 21，不误选 Java 25',
+    pickBestJava([{ major: 25 }, { major: 21 }], 21).major === 21);
 
   // 1. 解压命令：Windows 环境变量，Linux/macOS 参数数组 unzip
   const trickyZip = "C:\\Users\\O'Brien\\$tmp\\jdk.zip";
@@ -97,6 +103,23 @@ async function main() {
     !!zipCancelErr && zipCancelErr.code === 'TASK_CANCELLED' && !fs.existsSync(zipCancelOut));
 
   if (process.platform !== 'win32') {
+    // 3.6 设置里手动指定的 Java 25 应满足 Java 21 版本需求，不能被忽略后改选低版本或触发自动下载
+    const j25Root = path.join(root, 'java25-manual');
+    const j25Game = path.join(j25Root, 'game');
+    const j25Ver = path.join(j25Game, 'versions', '1.21.4');
+    fs.mkdirSync(j25Ver, { recursive: true });
+    fs.writeFileSync(path.join(j25Ver, '1.21.4.json'), JSON.stringify({
+      id: '1.21.4', type: 'release', mainClass: 'net.minecraft.client.main.Main',
+      javaVersion: { majorVersion: 21, component: 'jre-legacy' }, libraries: [], arguments: { game: [], jvm: [] },
+    }));
+    const j25 = path.join(j25Root, 'bin', 'java25');
+    fs.mkdirSync(path.dirname(j25), { recursive: true });
+    fs.writeFileSync(j25, '#!/bin/sh\necho \'openjdk version "25.0.1" 2025-10-21 LTS\' >&2\n');
+    fs.chmodSync(j25, 0o755);
+    const pick25 = await java.pickJavaFor('1.21.4', j25Game, j25, path.join(j25Root, 'app'));
+    ok('手动指定的 Java 25 满足 Java 21 版本需求并被直接采用，不再被忽略改选 Java 21/触发下载',
+      !!pick25.java && pick25.java.path === j25 && pick25.java.major === 25);
+
     // 4. 系统 PATH 中没有 unzip 时自动降级到 adm-zip
     const outFallback = path.join(root, 'fallback-out');
     fs.mkdirSync(outFallback, { recursive: true });

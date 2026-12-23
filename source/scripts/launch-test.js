@@ -126,6 +126,9 @@ fs.writeFileSync(path.join(gameDir, 'libraries', 'com', 'example', 'a', '1.0', '
     javaFits(17, 17) && javaFits(17, 21) && !javaFits(17, 11) && !javaFits(21, 17) && javaFits(8, 8) && !javaFits(8, 21));
   check('Java 16 需求（Minecraft 1.17）可由 Java 17/21 运行，但不接受 Java 8/11',
     javaFits(16, 16) && javaFits(16, 17) && javaFits(16, 21) && !javaFits(16, 8) && !javaFits(16, 11) && !javaFits(8, 16));
+  check('Java 16+ 需求兼容 Java 25 等更高版本，但不把 Java 8/11 误判为可运行，也不向下兼容',
+    javaFits(16, 25) && javaFits(17, 25) && javaFits(21, 25) && javaFits(21, 22)
+      && !javaFits(8, 25) && !javaFits(11, 25) && !javaFits(25, 21) && !javaFits(21, 17));
 
   // 2.6 旧版启动占位符：auth_session 必须为 token:<accessToken>:<uuid>，离线账号使用 token:0:<uuid>
   const legacyDir = path.join(gameDir, 'versions', '1.7.10');
