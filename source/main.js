@@ -1094,15 +1094,42 @@ function registerIpc() {
     if (dependents.length) {
       throw new Error(`无法删除：版本「${dependents.join('」「')}」继承自它，请先删除这些衍生版本`);
     }
-    await fsp.rm(dir, { recursive: true, force: true });
-    // 清理该版本的独立设置与最近使用记录，避免同名版本重建后继承旧配置
+    // 先把配置补丁准备好；目录先改名到同盘临时位置，配置保存成功后才真正删除，
+    // 保存失败可原样改回，避免出现“界面提示删除失败但版本文件已被删掉”的不可逆结果。
     const vs = { ...(config.get('versionSettings') || {}) };
     delete vs[id];
     const vl = (config.get('versionList') || []).filter((v) => v.id !== id);
     const starred = (config.get('starredVersions') || []).filter((v) => v !== id);
     const patch = { versionSettings: vs, versionList: vl, starredVersions: starred };
     if (config.get('version') === id) patch.version = '';
-    saveConfigPatch(patch);
+    const staging = path.join(
+      versionMod.versionsDir(gameDir),
+      `.spl-deleting-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+    );
+    try {
+      await fsp.rename(dir, staging);
+    } catch (err) {
+      throw new Error('删除版本失败：无法移出版本目录：' + String((err && err.message) || err));
+    }
+    try {
+      saveConfigPatch(patch);
+    } catch (err) {
+      try {
+        await fsp.rename(staging, dir);
+      } catch (rollbackErr) {
+        throw new Error(
+          `${String((err && err.message) || err)}；版本目录回滚失败，请手动检查 ${path.basename(staging)}：${String((rollbackErr && rollbackErr.message) || rollbackErr)}`
+        );
+      }
+      throw err;
+    }
+    try {
+      await fsp.rm(staging, { recursive: true, force: true });
+    } catch (err) {
+      const detail = String((err && err.message) || err);
+      logEvent('error', 'version', '删除版本后清理临时目录失败', { id, staging: path.basename(staging), error: detail });
+      return { ok: true, warning: `临时目录清理失败：${detail}` };
+    }
     return { ok: true };
   });
   handle('versions:open', async (e, id) => {
@@ -1359,7 +1386,7 @@ function registerIpc() {
     if (!acc || acc.type !== 'msa' || !acc.accessToken) return { ok: false };
     try {
       const res = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.72' },
+        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.73' },
         signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) return { ok: false };

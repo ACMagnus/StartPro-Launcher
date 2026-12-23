@@ -1,8 +1,8 @@
 {
-  "version": "1.5.72",
-  "notes": "修复版本重命名事务与直连服务器地址校验：重命名前校验源目录、版本 JSON 与目标路径（含失效软链接），把目录/JSON/jar、子版本继承引用与主配置保存纳入同一事务，配置保存失败时完整回滚；直连服务器地址保存时即校验 IPv6 与端口格式，非法地址不落盘。version-test 47→53、main-launch-test 155→161、ui-smoke 111→112；31 组离线回归三环境、六环境 112 步界面冒烟、1.21.4 真实网络自检与发行完整性校验 12/12、14/14 全部通过。",
-  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.72/StartPro-Launcher-1.5.72.zip",
-  "sha256": "6ef80b52ed51f8d332f129824b2ebd2def4c5b80fcf37c77e6747362d63c0884",
-  "size": 105164408,
+  "version": "1.5.73",
+  "notes": "修复版本删除事务与残留清理提示：删除版本时先构建当前版本、收藏、最近列表与版本设置清理补丁，将版本目录改名为同盘临时位置，主配置保存成功后才递归清理；保存失败原样回滚目录并保留全部引用，配置已提交但临时目录清理失败时返回警告并在版本管理与版本选择页明确提示。main-launch-test 161→164、ui-smoke 112→114；31 组离线回归三环境、六环境 114 步界面冒烟、1.21.4 真实网络自检与发行完整性校验 12/12、14/14 全部通过。",
+  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.73/StartPro-Launcher-1.5.73.zip",
+  "sha256": "f40dd79f6369b0a615c448d226474a6cb2de180ce4de045f3bc4be6bca7efbb6",
+  "size": 105523516,
   "publishedAt": "2026-12-23"
 }

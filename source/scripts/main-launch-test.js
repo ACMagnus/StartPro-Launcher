@@ -777,6 +777,96 @@ async function main() {
   await call('versions:delete', 'rename-ok');
   await call('versions:delete', renameDangleSrcName);
 
+  // 4.2.1 删除版本：配置保存失败必须回滚目录，成功后清理引用；残留临时目录要明确警告
+  const deleteName = 'delete-tx';
+  const deleteDir = path.join(copyRoot, deleteName);
+  fs.mkdirSync(deleteDir, { recursive: true });
+  fs.writeFileSync(path.join(deleteDir, `${deleteName}.json`),
+    JSON.stringify({ id: deleteName, type: 'release', mainClass: 'net.minecraft.client.main.Main' }), 'utf8');
+  fs.writeFileSync(path.join(deleteDir, `${deleteName}.jar`), 'delete-jar-content', 'utf8');
+  await call('settings:set', {
+    version: deleteName,
+    starredVersions: [deleteName],
+    versionList: [{ id: deleteName, at: Date.now() }],
+  });
+  await call('versions:settings:set', deleteName, { windowMode: 'custom', windowWidth: 1010, windowHeight: 610 });
+  const deleteCfgKeep = cfgFile + '.delete-keep';
+  fs.renameSync(cfgFile, deleteCfgKeep);
+  fs.mkdirSync(cfgFile);
+  let deleteCfgFailRes;
+  try {
+    deleteCfgFailRes = await settle(call('versions:delete', deleteName));
+  } finally {
+    fs.rmdirSync(cfgFile);
+    fs.renameSync(deleteCfgKeep, cfgFile);
+  }
+  const deleteCfgAfterFail = await call('settings:get');
+  const deleteSettingsAfterFail = await call('versions:settings:get', deleteName);
+  const deleteStagingAfterFail = fs.readdirSync(copyRoot).filter((n) => n.startsWith('.spl-deleting-'));
+  ok('删除版本时保存配置失败会回滚目录并保留全部配置引用',
+    !!deleteCfgFailRes.error && /保存配置失败/.test(deleteCfgFailRes.error.message || '')
+      && fs.existsSync(path.join(deleteDir, `${deleteName}.json`))
+      && fs.readFileSync(path.join(deleteDir, `${deleteName}.jar`), 'utf8') === 'delete-jar-content'
+      && deleteCfgAfterFail.version === deleteName
+      && deleteCfgAfterFail.starredVersions.includes(deleteName)
+      && deleteCfgAfterFail.versionList.some((v) => v.id === deleteName)
+      && deleteSettingsAfterFail.windowWidth === 1010
+      && deleteStagingAfterFail.length === 0);
+
+  const deleteOkRes = await settle(call('versions:delete', deleteName));
+  const deleteCfgAfterOk = await call('settings:get');
+  const deleteSettingsAfterOk = await call('versions:settings:get', deleteName);
+  const deleteStagingAfterOk = fs.readdirSync(copyRoot).filter((n) => n.startsWith('.spl-deleting-'));
+  ok('删除版本成功后移除目录并清理当前版本、收藏、最近列表与版本设置',
+    !!deleteOkRes.value && deleteOkRes.value.ok === true && !deleteOkRes.value.warning
+      && !fs.existsSync(deleteDir)
+      && deleteCfgAfterOk.version === ''
+      && !deleteCfgAfterOk.starredVersions.includes(deleteName)
+      && !deleteCfgAfterOk.versionList.some((v) => v.id === deleteName)
+      && deleteSettingsAfterOk.windowWidth === undefined
+      && deleteStagingAfterOk.length === 0);
+
+  const deleteWarnName = 'delete-warn';
+  const deleteWarnDir = path.join(copyRoot, deleteWarnName);
+  fs.mkdirSync(deleteWarnDir, { recursive: true });
+  fs.writeFileSync(path.join(deleteWarnDir, `${deleteWarnName}.json`),
+    JSON.stringify({ id: deleteWarnName, type: 'release', mainClass: 'net.minecraft.client.main.Main' }), 'utf8');
+  await call('settings:set', {
+    version: deleteWarnName,
+    starredVersions: [deleteWarnName],
+    versionList: [{ id: deleteWarnName, at: Date.now() }],
+  });
+  const origFspRm = fs.promises.rm;
+  let rmFailInjected = false;
+  fs.promises.rm = async function patchedRm(target, opts) {
+    if (!rmFailInjected && String(target).includes('.spl-deleting-')) {
+      rmFailInjected = true;
+      const err = new Error('mock EBUSY');
+      err.code = 'EBUSY';
+      throw err;
+    }
+    return origFspRm.call(this, target, opts);
+  };
+  let deleteWarnRes;
+  try {
+    deleteWarnRes = await settle(call('versions:delete', deleteWarnName));
+  } finally {
+    fs.promises.rm = origFspRm;
+  }
+  const deleteWarnCfg = await call('settings:get');
+  const deleteWarnStaging = fs.readdirSync(copyRoot).filter((n) => n.startsWith('.spl-deleting-'));
+  ok('删除版本成功但临时目录清理失败时返回警告且配置已清理',
+    !!deleteWarnRes.value && deleteWarnRes.value.ok === true
+      && /临时目录清理失败/.test(deleteWarnRes.value.warning || '')
+      && !fs.existsSync(deleteWarnDir) && deleteWarnStaging.length === 1
+      && deleteWarnCfg.version === ''
+      && !deleteWarnCfg.starredVersions.includes(deleteWarnName)
+      && !deleteWarnCfg.versionList.some((v) => v.id === deleteWarnName));
+  for (const name of deleteWarnStaging) {
+    try { fs.rmSync(path.join(copyRoot, name), { recursive: true, force: true }); } catch {}
+  }
+  await call('settings:set', { version: '1.0' });
+
   // 4.3 版本设置里的直连服务器地址：保存时校验 IPv6/端口，非法地址不落盘
   const badServerRes = await settle(Promise.resolve().then(() => call('versions:settings:set', '1.0', { serverAddress: 'foo:bar:baz' })));
   const afterBadServer = await call('versions:settings:get', '1.0');
@@ -1155,7 +1245,7 @@ async function main() {
     checks: [
       {
         group: 'runtime', id: 'runtime', title: '运行环境', status: 'pass',
-        detail: `StartPro 1.5.72 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
+        detail: `StartPro 1.5.73 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
       },
       {
         group: 'java', id: 'match', title: 'Java 版本匹配', status: 'warn', detail: '当前版本需要 Java 21',
@@ -1170,7 +1260,7 @@ async function main() {
     'diagnostics:copyReport 重算评分并把脱敏诊断与全部启动器日志写入剪贴板',
     diagCopy && diagCopy.ok === true && diagCopy.score === 92 && diagCopy.lines >= 3 && diagCopy.selectedFile === 'all'
       && diagCopy.scopeLabel === '全部日志（含轮转历史）' && diagCopy.bytes === Buffer.byteLength(diagClip, 'utf8')
-      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.72')
+      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.73')
       && diagClip.includes('综合评分: 92 / 100（通过 1 · 警告 1 · 失败 0 · 提示 0）')
       && diagClip.includes('检查结论: 发现 1 个建议优化项')
       && diagClip.includes('日志范围: 全部日志（含轮转历史）') && diagClip.includes('附带日志行数: ')

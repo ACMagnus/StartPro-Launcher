@@ -411,14 +411,16 @@
           '删除版本',
           `确定删除「${id}」吗？该版本的 jar、Mod 与存档都会被移除，且不可恢复。`,
           async () => {
+            let deleteResult = null;
             try {
-              const r = await API.versions.del(id);
-              if (r && r.ok === false) throw new Error(r.error || '版本不存在');
+              deleteResult = await API.versions.del(id);
+              if (deleteResult && deleteResult.ok === false) throw new Error(deleteResult.error || '版本不存在');
             } catch (e) {
               PCL.toast('删除失败：' + PCL.errorText(e), 'error', 4200);
               return;
             }
             const warnings = [];
+            if (deleteResult && deleteResult.warning) warnings.push(String(deleteResult.warning));
             let nextVersions = null;
             try {
               const list = await API.versions.list();
