@@ -1,0 +1,105 @@
+'use strict';
+/**
+ * 截图路径边界离线测试：正常/隔离目录可读，拒绝指向游戏目录外的软链接文件或目录。
+ * 运行：node scripts/screenshots-test.js
+ */
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const assert = require('assert');
+const { resolveShotFile, listScreenshots } = require('../core/screenshots');
+
+(async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'spl-shots-test-'));
+  let pass = 0;
+  const ok = (name, cond) => {
+    assert(cond, name);
+    pass++;
+    console.log('PASS', name);
+  };
+  try {
+    const gameDir = path.join(root, 'game');
+    const shotDir = path.join(gameDir, 'screenshots');
+    const isoDir = path.join(gameDir, 'versions', '1.21.4', 'screenshots');
+    fs.mkdirSync(shotDir, { recursive: true });
+    fs.mkdirSync(isoDir, { recursive: true });
+    const good = path.join(shotDir, 'Good.png');
+    const iso = path.join(isoDir, 'Iso.jpg');
+    fs.writeFileSync(good, 'png');
+    fs.writeFileSync(iso, 'jpg');
+
+    const list1 = await listScreenshots(gameDir);
+    ok('列出全局与版本隔离目录中的截图', list1.length === 2 && list1.some((x) => x.name === 'Good.png') && list1.some((x) => x.name === 'Iso.jpg'));
+    ok('正常截图可通过路径校验',
+      (await resolveShotFile(gameDir, good)) === path.resolve(good) &&
+      (await resolveShotFile(gameDir, iso)) === path.resolve(iso));
+
+    await assert.rejects(() => resolveShotFile(gameDir, path.join(shotDir, 'note.txt')), /不是支持的图片文件/);
+    const outsidePng = path.join(root, 'outside.png');
+    fs.writeFileSync(outsidePng, 'secret');
+    await assert.rejects(() => resolveShotFile(gameDir, outsidePng), /不在当前游戏目录内/);
+    ok('拒绝游戏目录外的图片与非图片后缀', true);
+
+    const canLink = (() => {
+      try {
+        fs.symlinkSync(good, path.join(shotDir, '.probe-link'), 'file');
+        fs.unlinkSync(path.join(shotDir, '.probe-link'));
+        return true;
+      } catch (e) {
+        if (e && (e.code === 'EPERM' || e.code === 'EACCES')) return false;
+        throw e;
+      }
+    })();
+
+    if (canLink) {
+      const leak = path.join(shotDir, 'Leak.png');
+      fs.symlinkSync(outsidePng, leak, 'file');
+      await assert.rejects(() => resolveShotFile(gameDir, leak), /不在当前游戏目录内/);
+      const list2 = await listScreenshots(gameDir);
+      ok('拒绝外部软链接截图且截图列表不收录它', !list2.some((x) => x.name === 'Leak.png'));
+
+      const linkedDir = path.join(shotDir, 'linked-dir');
+      const outsideDir = path.join(root, 'outside-shots');
+      fs.mkdirSync(outsideDir, { recursive: true });
+      fs.writeFileSync(path.join(outsideDir, 'Hidden.png'), 'secret');
+      fs.symlinkSync(outsideDir, linkedDir, 'dir');
+      await assert.rejects(() => resolveShotFile(gameDir, path.join(linkedDir, 'Hidden.png')), /不在当前游戏目录内/);
+      ok('拒绝通过 screenshots 内软链接目录读取外部图片', true);
+
+      const alias = path.join(shotDir, 'Alias.png');
+      fs.symlinkSync('Good.png', alias, 'file');
+      const aliasResolved = await resolveShotFile(gameDir, alias);
+      ok('允许仍位于同一截图根内的软链接图片', aliasResolved === path.resolve(alias));
+
+      const game2 = path.join(root, 'game2');
+      const realIso = path.join(root, 'real-version', 'screenshots');
+      fs.mkdirSync(realIso, { recursive: true });
+      const ext = path.join(realIso, 'Ext.png');
+      fs.writeFileSync(ext, 'png');
+      fs.mkdirSync(path.join(game2, 'versions'), { recursive: true });
+      fs.symlinkSync(path.join(root, 'real-version'), path.join(game2, 'versions', '1.21.4'), 'dir');
+      const movedResolved = await resolveShotFile(game2, path.join(game2, 'versions', '1.21.4', 'screenshots', 'Ext.png'));
+      const movedList = await listScreenshots(game2);
+      ok('整个版本目录软链到外部磁盘时截图仍可正常读取',
+        movedResolved === path.join(game2, 'versions', '1.21.4', 'screenshots', 'Ext.png') && movedList.some((x) => x.name === 'Ext.png'));
+
+      const game3 = path.join(root, 'game3');
+      const realShots = path.join(root, 'real-shots');
+      fs.mkdirSync(realShots, { recursive: true });
+      fs.writeFileSync(path.join(realShots, 'Root.png'), 'png');
+      fs.mkdirSync(game3, { recursive: true });
+      fs.symlinkSync(realShots, path.join(game3, 'screenshots'), 'dir');
+      const rootResolved = await resolveShotFile(game3, path.join(game3, 'screenshots', 'Root.png'));
+      ok('整个 screenshots 目录软链到外部磁盘时截图仍可正常读取', rootResolved === path.join(game3, 'screenshots', 'Root.png'));
+    } else {
+      console.log('SKIP 当前系统无创建符号链接权限，跳过软链接边界用例');
+    }
+
+    console.log(`\n截图路径安全测试：${pass}/${pass} 组通过`);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+})().catch((e) => {
+  console.error('FAIL', e && e.stack ? e.stack : e);
+  process.exit(1);
+});

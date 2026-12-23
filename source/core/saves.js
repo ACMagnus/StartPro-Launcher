@@ -12,14 +12,9 @@ const crypto = require('crypto');
 const { execFile } = require('child_process');
 const { readNbt } = require('./nbt');
 const { versionsDir } = require('./version');
+const { inside, realpathOrNull } = require('./path-safety');
 
 const GAME_TYPES = ['生存模式', '创造模式', '冒险模式', '旁观模式'];
-
-function inside(root, target) {
-  const r = path.resolve(root);
-  const t = path.resolve(target);
-  return t === r || t.startsWith(r + path.sep);
-}
 
 function safeName(s, fallback = '世界') {
   const v = String(s || '')
@@ -165,10 +160,14 @@ async function listSaves(gameDir) {
 async function resolveSaveDir(gameDir, dir) {
   if (!gameDir || !dir) throw new Error('缺少存档路径');
   const abs = path.resolve(dir);
-  const roots = await saveRoots(gameDir);
-  if (!roots.some((r) => inside(r.dir, abs) && abs !== path.resolve(r.dir))) throw new Error('存档路径不在当前游戏目录内');
+  const roots = (await saveRoots(gameDir)).map((r) => path.resolve(r.dir));
+  if (!roots.some((r) => inside(r, abs) && abs !== r)) throw new Error('存档路径不在当前游戏目录内');
   const st = await fsp.stat(abs).catch(() => null);
   if (!st || !st.isDirectory()) throw new Error('存档不存在或已被移动');
+  // 挡住 saves 内的软链接条目跳出存档根目录；根目录本身被软链到其他磁盘仍然允许
+  const real = await realpathOrNull(abs);
+  const realRoots = await Promise.all(roots.map(realpathOrNull));
+  if (!real || !realRoots.some((r) => r && real !== r && inside(r, real))) throw new Error('存档路径不在当前游戏目录内');
   return abs;
 }
 
@@ -178,6 +177,9 @@ async function resolveBackupFile(gameDir, file) {
   if (!inside(dir, abs) || !/\.zip$/i.test(abs)) throw new Error('备份文件不在备份目录内');
   const st = await fsp.stat(abs).catch(() => null);
   if (!st || !st.isFile()) throw new Error('备份不存在或已被移动');
+  const real = await realpathOrNull(abs);
+  const realDir = await realpathOrNull(dir);
+  if (!real || !realDir || real === realDir || !inside(realDir, real)) throw new Error('备份文件不在备份目录内');
   return abs;
 }
 
@@ -316,12 +318,16 @@ async function listBackups(gameDir) {
     return [];
   }
   const out = [];
+  const realDir = await realpathOrNull(dir);
+  if (!realDir) return [];
   for (const name of names) {
     if (!/\.zip$/i.test(name)) continue;
     const file = path.join(dir, name);
     try {
       const st = await fsp.stat(file);
       if (!st.isFile()) continue;
+      const real = await realpathOrNull(file);
+      if (!real || real === realDir || !inside(realDir, real)) continue;
       out.push({ file, name, size: st.size, createdAt: st.mtimeMs });
     } catch {}
   }

@@ -2,7 +2,7 @@
 
 StartPro Launcher（简称 SPL）是以 Plain Craft Launcher 2（PCL2）界面为蓝本的开源 Minecraft 启动器：**布局与配色按 PCL2 实机截图逐页对齐**，底层是真实的 Mojang 下载与启动流程，而不是只有外壳的演示页。
 
-Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.60**。
+Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.61**。
 
 作者：**竹下一刀魂**。
 
@@ -113,6 +113,7 @@ StartPro/
     ├── selftest.js      真实下载链路自检
     ├── launch-test.js   启动链路离线回归（依赖去重 / Java 兼容 / 日志解码）
     ├── saves-test.js    存档导入回归（正常导入 / 同名不覆盖 / 拒绝路径穿越与符号链接）
+    ├── screenshots-test.js 截图路径边界回归（正常读取 / 拒绝软链接逃逸 / 允许整目录迁移）
     ├── config-test.js   配置原子写入、备份恢复、写入失败回滚/严格模式与导入安全回归
     ├── crash-test.js    崩溃分析超长日志尾部读取与崩溃目录白名单回归
     ├── installer-test.js 加载器命名、临时目录清理与安装器日志回归
@@ -183,6 +184,11 @@ npm run dist          # 当前系统出安装包；--win / --mac / --linux 可�
 ```
 
 `package.json` 里已写好 `build` 配置（Windows NSIS、macOS dmg、Linux AppImage）。
+
+## v1.5.61 修复
+
+- 存档、备份与截图路径边界加固：`core/saves.js`、`core/screenshots.js` 不再只做字符串前缀校验，统一通过 `core/path-safety.js` 解析符号链接后的真实路径。`saves/`、`backups/saves/` 或 `screenshots/` 内的某个条目若通过软链接指向根目录之外，会被拒绝（打开/删除/备份/定位/读取缩略图与导入备份），`listBackups` 也不再展示越界软链接压缩包。仍允许用户把整个 `saves`、`screenshots`、`versions/<id>` 或 `backups/saves` 目录软链到其他磁盘，根目录内互相指向的软链接也继续可用，避免误伤合理的存档迁移方式。
+- 回归：`scripts/saves-test.js` 6→11 项（拒绝外部软链接世界、拒绝指向存档根本身的软链接、允许根内软链接、允许整 `saves` 目录软链、拒绝并在列表隐藏越界软链接备份）；新增 `scripts/screenshots-test.js` 8 项（全局/隔离截图读取、拒绝外部文件与软链接文件/目录、允许根内软链接、允许整 `screenshots` 与版本目录软链）；`package.json` 新增 `test:screenshots`。新增用例在 1.5.60 旧代码上分别报 `Missing expected rejection` 复现，修复后通过。
 
 ## v1.5.60 修复
 
@@ -483,7 +489,7 @@ node scripts/lan-test.js           # 局域网发现：默认/自定义监听端
 node scripts/logger-test.js         # 启动器日志：info/debug 过滤、1 MB 轮转保留 3 份、令牌/API Key/密码/Bearer/JSON 敏感键脱敏、换行压平、不可写目录不抛出、按白名单文件名单独读取轮转文件（21 项）
 node scripts/log-viewer-test.js     # 启动器日志查看辅助：级别识别、问题/仅错误筛选、关键词搜索、统计、日志文件选择与范围、导出头部与二次脱敏（17 项）
 node scripts/window-state-test.js   # 主窗口位置/尺寸持久化：880×560 最小限制、多显示器恢复与夹紧、离屏回退、move/resize 防抖、最大化/全屏/最小化忽略、关闭立即冲刷与释放（19 项）
-NODE_PATH=/tmp/tools/node_modules node scripts/verify-release.js ../../StartPro-Launcher-1.5.60  # 发行包完整性：asar 核心文件、生产依赖（adm-zip）与干净环境模块加载校验
+NODE_PATH=/tmp/tools/node_modules node scripts/verify-release.js ../../StartPro-Launcher-1.5.61  # 发行包完整性：asar 核心文件、生产依赖（adm-zip）与干净环境模块加载校验
 node scripts/starmoon-test.js      # 游玩辅助·彗星端：版本表与别名解析、下载落盘隔离/共享目录、旧包与禁用包替换、下载失败保护（6 项）
 NODE_PATH=/tmp/tools/node_modules node scripts/content-test.js  # 内容管理：带版本号/点号的资源包与光影包文件夹启停删除、Mod 元数据与重复检测、重名与路径校验、批量启停冲突失败记录（24 项）
 node scripts/modrinth-test.js      # Modrinth 安装：资源包/数据包加载器筛选、前置兼容校验、事务式失败回滚、主/前置校验复用、整合包版本/加载器筛选、client-overrides 优先级、版本元数据保护、安装前预检与失败清理新建底座（19 项）
@@ -493,7 +499,8 @@ node scripts/authlib-test.js       # authlib-injector：SHA-256 校验、缓存�
 node scripts/version-test.js       # 版本目录：版本名校验、继承依赖查询、重命名同步 inheritsFrom/安装元数据与失败回滚、继承链加载器识别（47 项）
 node scripts/servers-test.js       # 服务器列表：版本隔离路径、servers.dat 读写、异常条目原始索引与增删改、地址校验、MOTD 与本地 Server List Ping（25 项）
 NODE_PATH=/tmp/tools/node_modules node scripts/packexport-test.js  # 整合包与版本 ZIP 导出：隔离开关内容目录、继承链加载器依赖识别、排除存档/日志/natives 与符号链接跳过（22 项）
-NODE_PATH=/tmp/tools/node_modules node scripts/saves-test.js  # 存档导入：正常导入 / 同名自动改名 / 拒绝路径穿越、绝对路径与符号链接
+NODE_PATH=/tmp/tools/node_modules node scripts/saves-test.js  # 存档导入与路径边界：正常导入 / 同名自动改名 / 拒绝路径穿越、绝对路径与符号链接 / 拒绝外部软链接世界并允许整目录迁移（11 项）
+node scripts/screenshots-test.js   # 截图路径边界：正常读取 / 拒绝外部软链接文件与目录 / 允许根内软链接与整目录迁移（8 项）
 node scripts/config-test.js        # 配置持久化：原子写入、备份自动恢复、损坏保留、默认值深拷贝、主配置/set/导入去原型污染键、版本级 javaPath 不进入备份、历史空 gameDir 自动修复、全局/版本游戏窗口宽高、内存上限与窗口不透明度规范化、启动器图标默认值与备份排除（40 项）
 node scripts/crash-test.js         # 崩溃分析：2MB+ latest.log 尾部异常、crash-report 头部 Description、全局日志回退
 node scripts/installer-test.js     # 加载器：自定义版本名规范化、Forge 独立临时目录与失败清理、跨块 UTF-8 日志

@@ -8,14 +8,9 @@ const fsp = fs.promises;
 const path = require('path');
 const crypto = require('crypto');
 const { versionsDir, versionDir } = require('./version');
+const { inside, realpathOrNull } = require('./path-safety');
 
 const SHOT_RE = /\.(png|jpe?g|webp|bmp)$/i;
-
-function inside(root, target) {
-  const r = path.resolve(root);
-  const t = path.resolve(target);
-  return t === r || t.startsWith(r + path.sep);
-}
 
 async function shotRoots(gameDir) {
   const roots = [{ dir: path.join(gameDir, 'screenshots'), scope: 'global', versionId: '' }];
@@ -95,9 +90,14 @@ async function resolveShotFile(gameDir, file) {
   const abs = path.resolve(String(file));
   if (!SHOT_RE.test(abs)) throw new Error('不是支持的图片文件');
   const roots = await shotRoots(gameDir);
-  if (!roots.some((r) => inside(r.dir, abs))) throw new Error('截图不在当前游戏目录内');
+  const rootDirs = roots.map((r) => path.resolve(r.dir));
+  if (!rootDirs.some((r) => inside(r, abs))) throw new Error('截图不在当前游戏目录内');
   const st = await fsp.stat(abs).catch(() => null);
   if (!st || !st.isFile()) throw new Error('截图不存在或已被移动');
+  // 挡住 screenshots 内的软链接文件指向游戏目录外；根目录/版本目录本身被软链仍然允许
+  const real = await realpathOrNull(abs);
+  const realRoots = await Promise.all(rootDirs.map(realpathOrNull));
+  if (!real || !realRoots.some((r) => r && inside(r, real))) throw new Error('截图不在当前游戏目录内');
   return abs;
 }
 

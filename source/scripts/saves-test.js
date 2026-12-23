@@ -8,7 +8,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const assert = require('assert');
-const { importZip, listSaves } = require('../core/saves');
+const { importZip, listSaves, resolveSaveDir, resolveBackupFile, listBackups } = require('../core/saves');
 
 const table = (() => {
   const t = [];
@@ -134,6 +134,62 @@ function makeZip(file, entries) {
     makeZip(link, [{ name: 'MyWorld/link', data: '/etc/passwd', mode: 0o120777 }]);
     await assert.rejects(() => importZip(gameDir, link), /符号链接/);
     ok('拒绝 zip 内的符号链接条目', true);
+
+    // 5. 存档/备份路径边界：拒绝目录内软链接条目逃逸，允许整目录软链到其他磁盘
+    const canLink = (() => {
+      try {
+        fs.symlinkSync(path.join(root, 'link-probe-target'), path.join(root, 'link-probe'), 'dir');
+        return true;
+      } catch (e) {
+        if (e && (e.code === 'EPERM' || e.code === 'EACCES')) return false;
+        throw e;
+      }
+    })();
+    if (canLink) {
+      fs.mkdirSync(path.join(gameDir, 'saves'), { recursive: true });
+      const outsideWorld = path.join(root, 'outside-world');
+      fs.mkdirSync(outsideWorld, { recursive: true });
+      fs.writeFileSync(path.join(outsideWorld, 'level.dat'), 'outside');
+      const linkedSave = path.join(gameDir, 'saves', '外链世界');
+      fs.symlinkSync(outsideWorld, linkedSave, 'dir');
+      await assert.rejects(() => resolveSaveDir(gameDir, linkedSave), /不在当前游戏目录内/);
+      ok('resolveSaveDir 拒绝 saves 内指向外部的软链接世界', true);
+      const selfLink = path.join(gameDir, 'saves', '根别名');
+      fs.symlinkSync('.', selfLink, 'dir');
+      await assert.rejects(() => resolveSaveDir(gameDir, selfLink), /不在当前游戏目录内/);
+      ok('resolveSaveDir 拒绝指向存档根本身的软链接', true);
+
+      const innerWorld = path.join(gameDir, 'saves', '内部世界');
+      fs.mkdirSync(innerWorld, { recursive: true });
+      fs.writeFileSync(path.join(innerWorld, 'level.dat'), 'inside');
+      const innerLink = path.join(gameDir, 'saves', '内部别名');
+      fs.symlinkSync('内部世界', innerLink, 'dir');
+      const innerResolved = await resolveSaveDir(gameDir, innerLink);
+      ok('resolveSaveDir 允许仍位于同一存档根内的软链接世界', innerResolved === path.resolve(innerLink));
+
+      const game2 = path.join(root, 'game2');
+      const realSaves = path.join(root, 'real-saves');
+      fs.mkdirSync(path.join(realSaves, '外置世界'), { recursive: true });
+      fs.writeFileSync(path.join(realSaves, '外置世界', 'level.dat'), 'moved');
+      fs.mkdirSync(game2, { recursive: true });
+      fs.symlinkSync(realSaves, path.join(game2, 'saves'), 'dir');
+      const movedRootResolved = await resolveSaveDir(game2, path.join(game2, 'saves', '外置世界'));
+      ok('整个 saves 目录软链到外部磁盘时仍可正常识别存档', movedRootResolved === path.join(game2, 'saves', '外置世界'));
+
+      const backupDir = path.join(gameDir, 'backups', 'saves');
+      fs.mkdirSync(backupDir, { recursive: true });
+      fs.writeFileSync(path.join(backupDir, '正常备份.zip'), 'PK');
+      const outsideZip = path.join(root, 'outside.zip');
+      fs.writeFileSync(outsideZip, 'PK');
+      const linkedZip = path.join(backupDir, '外链备份.zip');
+      fs.symlinkSync(outsideZip, linkedZip, 'file');
+      await assert.rejects(() => resolveBackupFile(gameDir, linkedZip), /不在备份目录内/);
+      const backups = await listBackups(gameDir);
+      ok('resolveBackupFile / listBackups 拒绝并隐藏指向外部的软链接备份',
+        backups.some((b) => b.name === '正常备份.zip') && !backups.some((b) => b.name === '外链备份.zip'));
+    } else {
+      console.log('SKIP 当前系统无创建符号链接权限，跳过软链接边界用例');
+    }
 
     console.log(`\n存档导入安全测试：${pass}/${pass} 通过`);
   } finally {

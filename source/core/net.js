@@ -10,7 +10,7 @@ const { pipeline } = require('stream/promises');
 const { AsyncLocalStorage } = require('async_hooks');
 const fsp = fs.promises;
 
-const UA = 'StartPro/1.5.60 (Electron)';
+const UA = 'StartPro/1.5.61 (Electron)';
 
 /* ---------- 任务取消：全局活动控制器 + 每个异步调用链独立的作用域 ---------- */
 const cancelControllers = new Set();
