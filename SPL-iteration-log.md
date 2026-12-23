@@ -2116,3 +2116,38 @@
   - 存档/截图根级别异常软链接目录仍无专门提示；`dirSize()` 仍忽略符号链接。
   - 历史遗留同前：ZIP64/分卷/特殊 ZIP、分段 `.tmp` 跨进程恢复、NeoForge/Forge 实机安装、Quilt 镜像回退（BMCLAPI 404）；下载站移动端 390px 布局不在迭代优化范围；外部网络 503/超时/QUIC 瞬时错误偶发。
 - 本轮结束：2026-12-23 14:18（自 2026-12-23 13:03:17 起实际迭代约 75 分钟；其中 Release 完整包回下载受网络速率影响耗时较长）。
+
+### 1.5.68：服务器列表 servers.dat 路径边界与安全原子保存
+
+- 起始检查：2026-12-23 14:18:59 开始；工作区干净，`HEAD=origin/main=de177d4123f07c0f32aa08a28944b79a458bdc2d`（`Log 1.5.67 iteration`），远端无新提交；源码 `package.json` 为 1.5.67，两份迭代日志逐字节一致，末尾为 1.5.67 记录。排查服务器列表模块后确认三项可用性/安全问题：
+  1. `saveServers()` 固定写入 `servers.dat.tmp` 再重命名；若该路径已被放置为指向游戏目录外的软链接，`writeFile` 会跟随链接覆盖外部文件。1.5.67 旧代码探针 `.spl1568-old-probe.js` 输出 `OLD_TMP_SYMLINK {"tmpResult":"ok","sentinelChanged":true,"sentinelGzip":true}`（`spl1568-old-probe.log`）。
+  2. `readServersRaw()` 直接读取 `servers.dat`，指向游戏目录之外的软链接会被当作服务器列表展示并可继续编辑；旧代码探针输出 `OLD_OUTSIDE_LINK [{"index":0,"name":"OUTSIDE","ip":"outside.example.com","acceptTextures":true}]`。
+  3. `servers.dat` 是文件夹或游戏目录不是文件夹时，旧代码把读取错误当作空列表；旧代码探针输出 `OLD_DIR_DAT []`，界面会显示“服务器列表是空的”而不是说明异常。
+- 旧代码复现：把更新后的 `scripts/servers-test.js` 复制到 1.5.67 基线副本 `.spl1568-old` 运行失败（`spl1568-old-servers-test.log`，RC=1，失败于「servers.dat 软链接指向游戏目录之外时拒绝读取与写入，外部文件保持不变」）。
+- 本轮改动：
+  - `core/servers.js` 新增并导出 `inspectServersDat(gameDir)`：以游戏目录真实路径为根，允许整个游戏目录/版本隔离目录为软链接、允许 `servers.dat` 软链接到目录内共享文件（返回真实目标，保存后保留软链接）；拒绝指向游戏目录之外、悬空软链接、文件夹及其他非普通文件，游戏目录不是文件夹或无权访问时给出明确中文错误；`readServersRaw()` 使用它定位文件，读取失败明确提示“读取 servers.dat 失败：…”，不再静默返回空列表。
+  - `saveServers()` 先在目标所在目录以排他方式（`open(..., 'wx', 0o600)`）新建随机临时文件 `.servers-<pid>-<时间>-<随机>.tmp`，写入 `writeServersNbt()` 并 `fsync` 后重命名到真实目标；失败时关闭句柄、清理临时文件并抛出“保存 servers.dat 失败：…”，不再触碰可能被人为放置的 `servers.dat.tmp`。
+  - 测试：`scripts/servers-test.js` 25→31 项，新增外部 `servers.dat` 软链接拒绝读写且外部文件不变、目录内共享软链接保留并更新、预设 `servers.dat.tmp` 软链接不被覆盖且无临时文件残留、`servers.dat` 为文件夹/悬空软链接报错且保留链接、游戏目录不是文件夹报错。
+  - 版本与文档：源码内原 1.5.67 引用统一升至 1.5.68；两份 README 同步并新增 `## v1.5.68 修复`、更新功能说明、测试计数与 `verify-release` 示例路径，历史 `## v1.5.67 修复` 保留；`node scripts/build-web.js` 重建 `StartPro-Web.html` 702,327 B（4 处 1.5.68、0 处 1.5.67，SHA-256 `ca13ffd618fb2ceb5093051754d35f1ee1b003a93f7151c2b2a9b16bfe595303`）。
+- 发布前验证（全部通过）：
+  - 语法：89 个 JS 文件 `node --check` 全部通过（`spl1568-syntax.log` 为空、RC=0）；`git diff --check` 通过。
+  - 离线回归：31 组在源码、asar 解包 `.spl1568-asar-env`（`env -u NODE_PATH`）、源码包解压 `.spl1568-src-unzip` 三环境均 `TOTAL=31 FAIL=0`（`spl1568-tests-src.log`、`spl1568-tests-asar.log`、`spl1568-tests-src-unzip.log`）。计数：servers 25→31，其余同 1.5.67（accounts 22、authlib 4、cleaner 12、config 43、content 24、crash 14、curseforge 29、diagnostics-report 18、diagnostics 通过、installer 13、install 7、java 19、lan 20、launch-session 24、launch 通过、loader 26、logger 21、log-viewer 17、main-launch 139、modrinth 19、net 41、packexport 22、repair 31、saves 21、screenshots 11、starmoon 6、trash 16、updater 19、version 47、window-state 19）。
+  - 界面冒烟：107 步在 6 个环境全部通过（每份日志 107 个 ` … ok`、尾行「界面冒烟测试通过：无 JS 异常」、最终 RC=0）：源码 `renderer/index.html`（`spl1568-ui-src.log`）、asar 解包（`spl1568-ui-asar.log`）、源码网页版（`spl1568-ui-web-src.log`）、发行目录网页版（`spl1568-ui-release-web.log`）、源码包解压网页版（`spl1568-ui-src-unzip.log`）、完整包解压网页版（`spl1568-ui-full-unzip.log`）。网页版运行器由当前 107 步 `scripts/ui-smoke.js` 重新生成 `.spl1568-ui-web.js`。首次四个网页版并发运行时，源码网页版捕获外部网络资源瞬时 `ERR_CONNECTION_CLOSED` 12 条（107 步均 ok 但进程 RC=1），完整包解压网页版出现 `PCL is not defined` EVAL 错误（疑似并发 Xvfb/Chromium 冲突）；两者单独依次重跑均 107 步 RC=0。
+  - 真实网络自检：`node scripts/selftest.js 1.21.4 --full` RC=0、7.0 秒（`spl1568-selftest.log`）：客户端与 classpath 0 缺失/Java 21、命令行 `-Dminecraft.launcher.version=1.5.68`、Fabric 0.20.1 classpath 79 项、Modrinth 搜索 39 条首条 Sodium、启动链路 OK。
+  - 发行完整性：app.asar 单独 `verify-release` 12/12（1,782,767 B、94 条目、38 个 core 模块、版本 1.5.68，SHA-256 `eb93e689fee5e83770773da1c3fa975398ecc45cc1f8ec17aa16f442decc1074`，`spl1568-verify-asar.log`）；发行目录 14/14（`spl1568-verify-release.log`）；完整包解压 14/14（`spl1568-verify-full.log`）；源码包内 README 与当前根 README 逐字节一致。
+- 发布：是，已发布 v1.5.68（https://github.com/ACMagnus/StartPro-Launcher/releases/tag/v1.5.68 ）。
+  - 功能与下载站同步合并在提交 `0bec3228c357f1cc29c0b332cb1017e848716491`（`Release 1.5.68: harden servers.dat boundary and atomic save`，23 files changed）；附注标签 `v1.5.68`（tag 对象 `73a1cfc1c66fc503be4d84dc4d47ed263031f131`）；`git push origin main` 与 `git push origin v1.5.68` 成功。
+  - `gh release create v1.5.68` 成功：非 draft/非 prerelease，`publishedAt=2026-12-23T06:46:55Z`（北京时间 14:46:55），三个附件 state 均为 `uploaded`（`spl1568-gh-release.log`）。
+  - `StartPro-Launcher-1.5.68.zip` 105,516,506 B，SHA-256 `832ce2ce4674acbdaa7f8b8540d7d84126f2a9b2fa56df790c099daf98ce3e7f`；`StartPro-Launcher-1.5.68-source.zip` 1,203,979 B、114 文件，SHA-256 `5a730492cabbfe5b97396c41ce57553382761a27bb0c84c0d67fadd2ee12f238`；`StartPro-Launcher-1.5.68-SHA256SUMS.txt` 197 B，SHA-256 `11222dca188ad5acd76b74a6d12f1e001522c447f123f106df9b6536330e7947`。
+  - 下载站同步（同提交 `0bec322`）：`index.html` 397,630 B（SHA-256 `9ddd3a31d14038a0039e86493fb9e28566d4d7784cc7c17d92f804f3a6e6acb5`），导航/首屏/流程说明/下载卡与全部下载链接切到 1.5.68，文案改为「servers.dat 读写边界与安全保存」，两包 SHA-256 替换为实际值，新增 1.5.68 当前日志卡并把 1.5.67 卡改为「版本回顾」，全页唯一 `log-card current`；`update.json` 831 B（SHA-256 `c5e29f8765f2b885927a5c0dd4e5985361080be45b7ce73e5f5777c8b1791821`）version 1.5.68、notes 为本轮说明、size 105516506、sha256/url 为实际值、publishedAt `2026-12-23`；`SHA256SUMS.txt` 197 B（SHA-256 `11222dca…`）与根目录校验文件逐字节一致。
+- 发布后复核：
+  - Release 附件回下载：`curl` 从 v1.5.68 Release 直链回下载到 `.spl1568-release-download/`，三份文件与本地 `cmp` 逐字节一致，`sha256sum -c StartPro-Launcher-1.5.68-SHA256SUMS.txt` 两包均 OK；完整包直链 `curl -sIL` 经 302 最终 HTTP 200、`content-type: application/octet-stream`、`content-length: 105516506`。
+  - 在线更新链路（`.spl1568-online-update.js`，日志 `spl1568-online-update.log`）：`updater.check('', '1.5.67')` 第 1 次即识别 1.5.68（`hasUpdate:true`、`size:105516506`、`sha256:832ce2ce…`、URL 指向 v1.5.68 完整包）；`check('', '1.5.68')` 返回 `hasUpdate:false`；`downloadUpdate` 61,332 ms 下载 105,516,506 B 且哈希一致；`stageUpdate` 53,158 ms 校验解压至 `.spl1568-online-stage/staging-1.5.68/StartPro-Launcher-1.5.68`，暂存 `resources/app.asar` 1,782,767 B（SHA-256 `eb93e689…`）、`StartPro-Web.html` 702,327 B（SHA-256 `ca13ffd6…`）、`StartPro Launcher.exe` 188,856,832 B、`start.bat` 2,690 B 均存在，输出 `ONLINE_UPDATE_CHAIN_OK`。
+  - 线上核对（带 cache-busting）：`index.html` 第 1、2 次 GitHub Pages 返回 503，第 3 次 HTTP 200，397,630 B、SHA-256 `9ddd3a31…`，与仓库逐字节一致；`update.json` 831 B、SHA-256 `c5e29f87…` 与 `SHA256SUMS.txt` 197 B、SHA-256 `11222dca…` 首次即 HTTP 200 且与仓库逐字节一致；GitHub `main` 分支原始 `update.json` 与本地一致。
+- 遗留/下轮优先：
+  - Windows 实机上的 NTFS junction 别名移除（`removeSymlinkAlias` 的 `rmdir` 回退）、Electron `shell.trashItem`、真实跨盘复制与更新替换脚本仍未实机验证。
+  - 多个别名指向同一真实目标时，删除其中展示的一个会移动真实目标并移除该别名，其余别名会变成悬空链接并被列表隐藏，但磁盘上仍可能残留悬空链接。
+  - 跨磁盘本地回收站回退需要额外目标磁盘空间（先复制后删除），复制成功但删除源部分失败时仅抛错提示，未实现自动回滚副本；存档/截图根级别异常软链接目录仍无专门提示；`dirSize()` 仍忽略符号链接。
+  - `servers.dat` 若通过硬链接指向游戏目录外文件仍无法按真实路径识别（符号链接已全部校验）；`servers.dat` 软链接到目录内共享文件时保存会原子替换真实目标并保留链接。
+  - 历史遗留同前：ZIP64/分卷/特殊 ZIP、分段 `.tmp` 跨进程恢复、NeoForge/Forge 实机安装、Quilt 镜像回退（BMCLAPI 404）；下载站移动端 390px 布局不在迭代优化范围；外部网络 503/超时/QUIC 瞬时错误偶发。
+- 本轮结束：2026-12-23 15:00（自 2026-12-23 14:18:59 起实际迭代约 41 分钟；其中 Release 完整包回下载受网络速率影响耗时约 8 分钟）。
