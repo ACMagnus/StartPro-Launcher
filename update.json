@@ -1,8 +1,8 @@
 {
-  "version": "1.5.62",
-  "notes": "崩溃分析路径边界与容错加固：core/crash.js 收集 crash-reports/logs 候选时解析目录与文件真实路径，忽略指向游戏目录外的软链接日志/报告，与 crash:openDir 使用同一游戏目录边界（整目录软链与游戏目录内链接保持可用）；crash-reports/logs 是普通文件时不再抛 ENOTDIR，没有可分析日志且存在被忽略链接时提示原因。crash-test 9→14 项、main-launch-test 131→132 项、ui-smoke 103→104 步；29 组离线回归三环境、六环境 104 步界面冒烟、1.21.4 真实网络自检 8.5 s 与发行完整性校验 12/12、14/14 全部通过。",
-  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.62/StartPro-Launcher-1.5.62.zip",
-  "sha256": "56bd350a5f5d89310015bea2bfc5f423ce794cedfb3bcad913dcebc303897a7c",
-  "size": 105506820,
+  "version": "1.5.63",
+  "notes": "存档内部软链接边界与备份保护：core/saves.js 读取 level.dat/icon.png 前解析真实路径，只接受当前存档目录内文件，外部图标不再进入列表；backupSave 压缩前递归扫描存档目录树，拒绝包含指向存档目录外或指向目录的符号链接并给出明确错误，不生成半成品 zip，正常世界备份与同目录文件软链接保持可用。saves-test 11→18 项、main-launch-test 132→134 项、ui-smoke 104→105 步；29 组离线回归源码/asar/源码包三环境、六环境 105 步界面冒烟、1.21.4 真实网络自检 20.1 s 与发行完整性校验 12/12、14/14 全部通过。",
+  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.63/StartPro-Launcher-1.5.63.zip",
+  "sha256": "cd5cecc9da52b5571b0ade10b7986d8a8b8e62b0821c0ba48a576c0ca13fa063",
+  "size": 105507723,
   "publishedAt": "2026-12-23"
 }
