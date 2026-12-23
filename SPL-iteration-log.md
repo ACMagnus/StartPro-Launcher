@@ -2223,3 +2223,37 @@
   - 线上核对（带 cache-busting）：GitHub Pages `index.html` 400,816 B、`update.json` 906 B、`SHA256SUMS.txt` 197 B 首次请求均 HTTP 200，三者与仓库逐字节一致；`index.html` 含 15 处 1.5.70、2 处历史 1.5.69、唯一 `log-card current`；GitHub `main` 分支原始 `update.json` 与本地一致（首次 SSL 瞬断，重试成功）。
 - 遗留问题：Windows 实机 NTFS junction / `shell.trashItem` / 真实跨盘复制与更新替换脚本仍未实机验证；备份目录校验允许整个 `backups` 或 `backups/saves` 目录软链到其他磁盘（与 1.5.69 允许整个 `saves` / `screenshots` 迁盘一致），版本隔离根目录自身（如 `versions/<id>/saves`）若在版本根层是异常文件或失效软链接仍按旧逻辑跳过，仅顶层全局根与打开截图目录的隔离目录路径明确报错；多别名清理只扫描根目录直接子项，深层目录别名不在范围；`dirSize()` 仍忽略符号链接；`servers.dat` 硬链接边界、ZIP64/分卷/特殊 ZIP、分段 `.tmp` 跨进程恢复、NeoForge/Forge 实机安装、Quilt 镜像回退（BMCLAPI 404）及下载站移动端 390px 布局等历史遗留同前；外部网络 503/超时/SSL 瞬断偶发。
 - 本轮结束：2026-12-23 16:31（自 2026-12-23 15:53:05 起实际迭代约 38 分钟）。
+
+
+### 1.5.71：复制版本事务保护与收尾提示修复
+
+- 起始检查（2026-12-23 17:00:42）：工作区干净，`HEAD=origin/main=dedf184`（`Log 1.5.70 iteration`），源码 `package.json` 版本 1.5.70，两份 `SPL-iteration-log.md` 逐字节一致，末尾为 1.5.70 记录；远端无新提交，与错峰轮次无重复。本轮优先处理版本管理复制路径的损坏风险与界面误报。
+- 旧代码复现（1.5.70 基线副本 `.spl1571-old`）：
+  - `git archive HEAD source` 建立旧源码副本，复用新主进程测试（软断言）运行 `spl1571-old-main.log`：`PASS=147 FAIL=8`，8 项新增复制断言全部失败（启动准备/运行中拦截、软链接版本独立复制、普通文件源拒绝、缺少 JSON 拒绝、损坏 JSON 回滚、配置保存失败回滚、目标失效软链接拒绝、运行时拒绝）。
+  - 旧界面运行新增 `scripts/ui-smoke.js`（`spl1571-old-ui.log`，RC=1）：版本管理页与版本选择页复制后刷新列表失败时均误报“复制复制失败：Error invoking remote method 'versions:list'…”，2 处 JS 异常被新增断言捕获。
+- 本轮实现：
+  - `source/main.js` `versions:copy`：复制前先 `isVersionBusy(id)` 拒绝启动准备/运行中版本；`stat(src)` 要求存在且为目录，`lstat(src/<id>.json)` 要求为普通文件，`lstat(dst)` 拦截任何已存在目标（含失效软链接）；通过 `fsp.realpath(src)` 把真实内容复制到独立新目录（`recursive:true,errorOnExist:true,force:false`）；复制、重命名 `<id>.json`/`<id>.jar`、解析校验 JSON、写回 `id`、复制 `versionSettings` 与 `saveConfigPatch` 包在事务中，任一异常立即 `fsp.rm(dst,{recursive:true,force:true})` 回滚并抛出可读中文错误（“版本目录不是文件夹，无法复制”“版本缺少版本 JSON，无法复制”“版本 JSON 不是普通文件，无法复制”“版本 JSON 解析失败，无法复制：…”“版本 JSON 格式不正确，无法复制”“同名版本已存在”等）。
+  - `source/renderer/js/pages/select.js`、`versions.js`：复制调用与刷新版本列表分离；复制失败 toast `复制失败：<PCL.errorText>`，复制成功但列表刷新失败 toast `已复制为 <名称>，但刷新版本列表失败：<原因>`（校验返回必须是数组、统一清理 Electron 远程方法前缀），然后 `PCL.render()`，不再把已完成复制误报为“复制失败”。
+  - 测试：`scripts/main-launch-test.js` 146→155 项，前置 `versions/1.0/1.0.json` 夹具，新增启动准备/运行中拒绝复制且不建目录、正常复制重命名 JSON/jar 与版本独立设置、软链接版本复制为独立真实目录且原版本完整、源路径是普通文件/缺 JSON/JSON 损坏回滚/配置保存失败回滚/目标失效软链接拒绝；`scripts/ui-smoke.js` 109→111 步，新增版本管理页与版本选择页复制成功后刷新失败提示断言（不出现“复制失败”和远程错误前缀）。
+  - 版本与文档：原 1.5.70 引用统一升至 1.5.71；两份 README 逐字节一致，新增 `## v1.5.71 修复` 并更新功能表复制说明、测试计数与 verify-release 示例路径；`node scripts/build-web.js` 重建 `StartPro-Web.html` 702,932 B（4 处 1.5.71、0 处 1.5.70，SHA-256 `56cb5d8849267b6fc44a2dc4bad4b72b2536213fe46eeb8f3e0ca3bf3f965c25`）。
+- 发布前验证（全部通过）：
+  - 语法：`node --check` 检查 `main.js`、`select.js`、`versions.js`、`main-launch-test.js`、`ui-smoke.js` 等通过；`git diff --check` 通过。
+  - 离线回归：31 组在源码（`spl1571-tests-src.log`）、asar 解包 `.spl1571-asar-env`（`spl1571-tests-asar.log`）、源码包解压 `.spl1571-src-unzip`（`spl1571-tests-srcunzip.log`）三环境均 `TOTAL=31 FAIL=0`；`spl1571-main-test-new.log` 155/155 项通过。
+  - 界面冒烟：111 步在 6 个环境全部通过（每份日志 111 个 ` … ok`、尾行“界面冒烟测试通过：无 JS 异常”、RC=0）：源码（`spl1571-ui-src.log`）、asar 解包（`spl1571-ui-asar.log`）、源码包解压（`spl1571-ui-srcunzip.log`）、源码网页版（`spl1571-ui-web-src.log`）、发行目录网页版（`spl1571-ui-web-release.log`）、完整包解压网页版（`spl1571-ui-web-full.log`）；网页版运行器由当前 111 步 `scripts/ui-smoke.js` 生成 `.spl1571-ui-web.js`，三份 `StartPro-Web.html` 哈希一致。
+  - 真实网络自检：`node scripts/selftest.js 1.21.4 --full` RC=0、34.1 秒（`spl1571-selftest.log`）：客户端 jar SHA-1 一致、classpath 缺失 0、Java 21、命令行 `-Dminecraft.launcher.version=1.5.71`、Fabric 0.20.1 classpath 79 项、Modrinth 搜索 39 条首条 Sodium、`[7/7] 启动链路 OK`。
+  - 发行完整性：app.asar 单独 `verify-release` 12/12（1,790,876 B、94 条目、38 个 core 模块、版本 1.5.71，脱离 `NODE_PATH` 加载与 adm-zip 校验通过，`spl1571-verify-asar.log`）；发行目录 14/14（`spl1571-verify-dir.log`）；完整包解压 14/14（`spl1571-verify-full.log`）；源码包解压 106 个文件与当前 `site-repo/source` 逐文件一致，完整包 `resources/app.asar` 与 `.spl1571-app.asar` 逐字节一致，三份 README 一致。
+- 构建与发布：
+  - `.spl1571-asar-stage/` 打包 `.spl1571-app.asar`（1,790,876 B，SHA-256 `5074662b4012747d253c086d99c3dea281cd60276baeaa113fb3a10cb1702f68`），`asar extract` 到 `.spl1571-asar-env/` 并复制源码 `scripts/`；完整发行目录从 1.5.70 复制为 `StartPro-Launcher-1.5.71/`，替换 `README.md`、`运行说明.txt`、`StartPro-Web.html`、`resources/app.asar`。
+  - `StartPro-Launcher-1.5.71.zip` 105,520,109 B，SHA-256 `43ed75b671d7cc479b87a23c5f263b279492df42af72432345b85e628be6c7fe`；`StartPro-Launcher-1.5.71-source.zip` 1,215,269 B、114 条目（106 文件 + 8 目录），SHA-256 `96de48919115cffd664d84198cc84bbb636d3591a3b04312dec114aa6dc7aa97`；`StartPro-Launcher-1.5.71-SHA256SUMS.txt` 197 B，SHA-256 `28a8c55b7f5871a4adc6b79963e431d90ed66ad3c9e9c036fa3b35afee7e9278`。源码打包前已清理误生成在 `source/` 的测试日志并核对源码树无残留。
+  - 功能与下载站同步合并在提交 `bde6a247557a49971a60c1402f4d236aba993bf2`（`Release 1.5.71: make version copy transactional and stabilize UI copy feedback`，24 files changed）；附注标签 `v1.5.71`（tag 对象 `4a1a1fe5d987607dd81a4fbf40f2cdc79ffd35b6`）；`git push origin main` 与 `git push origin v1.5.71` 成功。
+  - `gh release create v1.5.71` 成功：非 draft/非 prerelease，`publishedAt=2026-12-23T09:42:17Z`（北京时间 17:42:17），三个附件 state 均为 `uploaded`（完整包、source.zip、SHA256SUMS.txt）。
+- 下载站同步：
+  - `site-repo/index.html` 402,494 B，SHA-256 `3b2979f5e0999a8cdbf9d85bda93b871169b58bb956a0531d158a2b6e9c27ec9`；导航/首屏/流程说明/下载卡与全部下载链接切到 1.5.71，文案改为「复制版本事务保护与收尾提示修复」，两包 SHA-256 为实际值，新增 1.5.71 当前日志卡并把 1.5.70 卡改为 `log-card` +「版本回顾」，全页唯一 `log-card current`。
+  - `site-repo/update.json` 861 B，SHA-256 `c65710f95f8099475f48ae55126769373802cf83e6b00190091e888be2185b8c`；version 1.5.71、notes 为本轮说明、url `https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.71/StartPro-Launcher-1.5.71.zip`、sha256 `43ed75b6…`、size `105520109`、publishedAt `2026-12-23`。
+  - `site-repo/SHA256SUMS.txt` 197 B，SHA-256 `28a8c55b…`，与项目根校验文件逐字节一致。
+- 发布后复核：
+  - Release 附件回下载：源包与校验清单 `curl` 直接下载通过；完整包直连 `curl` 出现限速/超时（两次 300 秒分别仅收到 39,088,320 / 44,267,456 B），改用 `gh release download` 5m41s 下载成功后，在 `.spl1571-release-download/` 执行 `sha256sum -c StartPro-Launcher-1.5.71-SHA256SUMS.txt` 两包均 OK，三附件与本地 `cmp` 逐字节一致；完整包直链 `curl -sIL` 经 302 最终 HTTP 200、`content-type: application/octet-stream`、`content-length: 105520109`。
+  - 在线更新链路（`.spl1571-online-update.js`，日志 `spl1571-online-update.log`）：`updater.check('', '1.5.70')` 第 1 次即识别 1.5.71（`hasUpdate:true`、`size:105520109`、`sha256:43ed75b6…`、URL 指向 v1.5.71 完整包）；`check('', '1.5.71')` 返回 `hasUpdate:false`；`downloadUpdate` 51,808 ms 下载 105,520,109 B 且哈希一致；`stageUpdate` 65,525 ms 校验解压至 `.spl1571-online-stage/staging-1.5.71/StartPro-Launcher-1.5.71`，暂存 `resources/app.asar` 1,790,876 B（SHA-256 `5074662b…`）、`StartPro-Web.html` 702,932 B（SHA-256 `56cb5d88…`）、`StartPro Launcher.exe` 188,856,832 B、`start.bat` 2,690 B 均存在且与发行目录一致，输出 `ONLINE_UPDATE_CHAIN_OK`。
+  - 线上核对（带 cache-busting）：GitHub Pages `index.html` 402,494 B、`update.json` 861 B、`SHA256SUMS.txt` 197 B 均与仓库逐字节一致（`SHA256SUMS.txt` 与 raw GitHub 请求间遇一次 503/SSL 超时，重试后成功）；`index.html` 含唯一 `log-card current` 与 1.5.71 当前日志卡；GitHub `main` 原始 `update.json` 与本地一致。
+- 遗留问题：Windows 实机 NTFS junction / `shell.trashItem` / 真实跨盘复制与更新替换脚本仍未实机验证；版本目录/版本 JSON 在复制起始后被外部并发修改或替换仍存在极小竞态（无文件锁，常规运行中版本已由忙碌检查拦截）；版本隔离根 `versions/<id>/servers`、`saves` 部分异常路径边界、深层目录别名、`dirSize()` 忽略符号链接、`servers.dat` 硬链接边界、ZIP64/分卷/特殊 ZIP、分段 `.tmp` 跨进程恢复、NeoForge/Forge 实机安装、Quilt 镜像回退及下载站移动端 390px 布局等历史遗留同前；外部网络 503/超时/限速偶发。
+- 本轮结束：2026-12-23 18:02（自 2026-12-23 17:00:42 起实际迭代约 61 分钟）。
