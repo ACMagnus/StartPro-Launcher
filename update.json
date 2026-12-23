@@ -1,8 +1,8 @@
 {
-  "version": "1.5.64",
-  "notes": "空间清理目录边界与重定向保护：core/cleaner.js 清理 logs、crash-reports、.spl-trash 前解析真实路径，要求分类目录必须是所属根目录下真正的直接子目录；被软链接/junction 指向游戏目录外、saves 等其他目录时扫描与清理均跳过并返回 skipped 原因，不再误删外部或存档文件；分类目录内部软链接条目继续忽略，整游戏目录软链到其他磁盘仍可正常清理。空间清理弹窗显示已跳过异常清理目录及原因，清理后 toast 提醒。新增 cleaner-test 8 项、ui-smoke 105→106 步；30 组离线回归源码/asar 解包/源码包解压三环境、六环境 106 步界面冒烟、1.21.4 真实网络自检 62.8 s 与发行完整性校验 12/12、14/14 全部通过。",
-  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.64/StartPro-Launcher-1.5.64.zip",
-  "sha256": "85c3f63294a91f0fe52991f47e780ac1a7b7c6556eca2aa2d5b78b950eb59dbb",
-  "size": 105509392,
+  "version": "1.5.65",
+  "notes": "本地回收站重定向保护与版本软链清理：系统回收站不可用时新增 core/trash.js 校验 .spl-trash 必须是游戏目录内真正的直接子目录，被符号链接/重定向到外部或 saves 等目录时拒绝移动存档、备份与截图并提示原因，源文件保持原位，归档名增加随机串避免同毫秒覆盖；空间清理 rootDirs 纳入整体软链到其他磁盘的 versions/<id> 目录并按真实路径去重。新增 trash-test 10 项，cleaner-test 8→10 项，main-launch-test 134→136 项；31 组离线回归源码/asar 解包/源码包解压三环境、六环境 106 步界面冒烟、1.21.4 真实网络自检与发行完整性校验 12/12、14/14 全部通过。",
+  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.65/StartPro-Launcher-1.5.65.zip",
+  "sha256": "c31bf7587cad024f6886c5b9fa6f64329b5da494e966ac7a8f1ebf58502fd1cd",
+  "size": 105511530,
   "publishedAt": "2026-12-23"
 }
