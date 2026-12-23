@@ -11,6 +11,11 @@ const dns = require('dns');
 const zlib = require('zlib');
 const { readNbt, writeServersNbt } = require('./nbt');
 const { versionGameDir } = require('./version');
+const { inside } = require('./path-safety');
+
+function errMsg(e) {
+  return String((e && e.message) || e || '未知错误');
+}
 
 function serversDatPath(gameDir) {
   return path.join(gameDir, 'servers.dat');
@@ -69,14 +74,63 @@ function isValidServer(s) {
   return !!s && typeof s === 'object' && typeof s.ip === 'string' && !!s.ip.trim();
 }
 
+/**
+ * 定位并校验 servers.dat：允许整个游戏目录（或版本目录）是软链接，
+ * 也允许 servers.dat 软链接到游戏目录内部的文件，但拒绝指向目录之外、悬空或非普通文件，
+ * 避免读写到游戏目录之外的文件。
+ */
+async function inspectServersDat(gameDir) {
+  const file = serversDatPath(gameDir);
+  let rootReal;
+  try {
+    rootReal = await fsp.realpath(gameDir);
+  } catch (e) {
+    if (e && e.code === 'ENOENT') return { file, target: file, exists: false };
+    throw new Error('无法访问游戏目录：' + errMsg(e));
+  }
+  let rootStat;
+  try {
+    rootStat = await fsp.stat(rootReal);
+  } catch (e) {
+    throw new Error('无法访问游戏目录：' + errMsg(e));
+  }
+  if (!rootStat.isDirectory()) throw new Error('游戏目录不是文件夹：' + gameDir);
+  let lst;
+  try {
+    lst = await fsp.lstat(file);
+  } catch (e) {
+    if (e && e.code === 'ENOENT') return { file, target: file, exists: false };
+    throw new Error('无法访问 servers.dat：' + errMsg(e));
+  }
+  if (lst.isDirectory()) throw new Error('servers.dat 是文件夹而不是文件，请先备份并移走该文件夹');
+  if (!lst.isFile() && !lst.isSymbolicLink()) throw new Error('servers.dat 不是普通文件，无法读写');
+  let real;
+  try {
+    real = await fsp.realpath(file);
+  } catch (e) {
+    if (lst.isSymbolicLink()) throw new Error('servers.dat 是失效的软链接，请修复或删除后重试');
+    throw new Error('无法访问 servers.dat：' + errMsg(e));
+  }
+  if (!inside(rootReal, real)) throw new Error('servers.dat 指向游戏目录之外，已拒绝访问');
+  let st;
+  try {
+    st = await fsp.stat(real);
+  } catch (e) {
+    throw new Error('无法访问 servers.dat：' + errMsg(e));
+  }
+  if (!st.isFile()) throw new Error('servers.dat 不是普通文件，无法读写');
+  return { file, target: real, exists: true };
+}
+
 /** 读取 servers.dat 中的原始数组（保留异常条目的位置，修改/删除按原始索引定位） */
 async function readServersRaw(gameDir) {
-  const file = serversDatPath(gameDir);
+  const info = await inspectServersDat(gameDir);
+  if (!info.exists) return [];
   let raw;
   try {
-    raw = await fsp.readFile(file);
-  } catch {
-    return [];
+    raw = await fsp.readFile(info.target);
+  } catch (e) {
+    throw new Error('读取 servers.dat 失败：' + errMsg(e));
   }
   let data;
   try {
@@ -107,11 +161,28 @@ async function listServers(gameDir) {
 }
 
 async function saveServers(gameDir, servers) {
-  const file = serversDatPath(gameDir);
-  const tmp = file + '.tmp';
-  await fsp.mkdir(path.dirname(file), { recursive: true });
-  await fsp.writeFile(tmp, writeServersNbt(servers));
-  await fsp.rename(tmp, file);
+  try {
+    await fsp.mkdir(gameDir, { recursive: true });
+  } catch (e) {
+    throw new Error('无法创建游戏目录：' + errMsg(e));
+  }
+  const info = await inspectServersDat(gameDir);
+  // 固定使用全新的临时文件（wx），不触碰可能被人为放置的 servers.dat.tmp 软链接或旧文件
+  const dir = path.dirname(info.target);
+  const tmp = path.join(dir, `.servers-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}.tmp`);
+  let handle = null;
+  try {
+    handle = await fsp.open(tmp, 'wx', 0o600);
+    await handle.writeFile(writeServersNbt(servers));
+    await handle.sync();
+    await handle.close();
+    handle = null;
+    await fsp.rename(tmp, info.target);
+  } catch (e) {
+    if (handle) await handle.close().catch(() => {});
+    await fsp.rm(tmp, { force: true }).catch(() => {});
+    throw new Error('保存 servers.dat 失败：' + errMsg(e));
+  }
   return servers;
 }
 
@@ -367,4 +438,5 @@ module.exports = {
   flattenMOTD,
   serversDatPath,
   serversGameDir,
+  inspectServersDat,
 };

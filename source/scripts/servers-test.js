@@ -99,6 +99,72 @@ function statusFrame(obj) {
       dirtyRem.ok && dirtyRem.servers.length === 1 && dirtyRem.servers[0].name === '第一台'
         && dirtyRaw.length === 2 && dirtyRaw[0].name === '第一台' && dirtyRaw[1].name === '损坏条目');
 
+    // 2.6 servers.dat 路径边界与异常文件类型
+    // 2.6.1 指向游戏目录之外的 servers.dat 软链接必须被拒绝，外部数据不能被读取或改写
+    const linkDir = path.join(root, 'link-servers');
+    await fsp.mkdir(linkDir, { recursive: true });
+    const outsideDat = path.join(root, 'outside-servers.dat');
+    const outsideNbt = writeServersNbt([{ name: '外部服务器', ip: 'outside.example.com', acceptTextures: true }]);
+    fs.writeFileSync(outsideDat, outsideNbt);
+    fs.symlinkSync(outsideDat, servers.serversDatPath(linkDir), 'file');
+    let outsideListErr = '';
+    try { await servers.listServers(linkDir); } catch (e) { outsideListErr = e.message; }
+    let outsideAddErr = '';
+    try { await servers.addServer(linkDir, { ip: 'inside.example.com', name: '新增' }); } catch (e) { outsideAddErr = e.message; }
+    ok('servers.dat 软链接指向游戏目录之外时拒绝读取与写入，外部文件保持不变',
+      /指向游戏目录之外/.test(outsideListErr) && /指向游戏目录之外/.test(outsideAddErr)
+        && fs.readFileSync(outsideDat).equals(outsideNbt)
+        && fs.lstatSync(servers.serversDatPath(linkDir)).isSymbolicLink());
+
+    // 2.6.2 指向目录内部共享文件的 servers.dat 软链接仍可正常读写，且保留软链接
+    const sharedDir = path.join(root, 'shared-servers');
+    await fsp.mkdir(path.join(sharedDir, 'shared'), { recursive: true });
+    const sharedDat = path.join(sharedDir, 'shared', 'servers-real.dat');
+    fs.writeFileSync(sharedDat, writeServersNbt([{ name: '共享服', ip: 'shared.example.com', acceptTextures: false }]));
+    fs.symlinkSync(sharedDat, servers.serversDatPath(sharedDir), 'file');
+    const sharedAdd = await servers.addServer(sharedDir, { ip: 'second.example.com', name: '第二台' });
+    const sharedList = await servers.listServers(sharedDir);
+    ok('游戏目录内部的 servers.dat 软链接保留链接并更新真实共享文件',
+      sharedAdd.ok && sharedList.length === 2 && sharedList[1].name === '第二台'
+        && fs.lstatSync(servers.serversDatPath(sharedDir)).isSymbolicLink()
+        && readNbt(zlib.gunzipSync(fs.readFileSync(sharedDat))).data.servers.length === 2);
+
+    // 2.6.3 预先存在的 servers.dat.tmp 软链接不能被当作临时文件写入（旧实现会覆盖其指向的外部文件）
+    const tmpLinkDir = path.join(root, 'tmp-link-servers');
+    await fsp.mkdir(tmpLinkDir, { recursive: true });
+    const sentinel = path.join(root, 'tmp-sentinel.bin');
+    const sentinelData = Buffer.from('DO-NOT-TOUCH');
+    fs.writeFileSync(sentinel, sentinelData);
+    fs.symlinkSync(sentinel, path.join(tmpLinkDir, 'servers.dat.tmp'), 'file');
+    const tmpAdd = await servers.addServer(tmpLinkDir, { ip: 'fresh.example.com', name: '新服务器' });
+    const leftovers = fs.readdirSync(tmpLinkDir).filter((n) => n.endsWith('.tmp') && n !== 'servers.dat.tmp');
+    ok('保存 servers.dat 使用全新临时文件，不覆盖 servers.dat.tmp 软链接指向的外部文件且无临时文件残留',
+      tmpAdd.ok && tmpAdd.servers.length === 1 && fs.readFileSync(sentinel).equals(sentinelData)
+        && fs.lstatSync(path.join(tmpLinkDir, 'servers.dat.tmp')).isSymbolicLink()
+        && leftovers.length === 0);
+
+    // 2.6.4 servers.dat 是文件夹 / 悬空软链接时给出明确错误，而不是伪装成空列表
+    const dirDatDir = path.join(root, 'dir-servers');
+    await fsp.mkdir(path.join(dirDatDir, 'servers.dat'), { recursive: true });
+    let dirDatErr = '';
+    try { await servers.listServers(dirDatDir); } catch (e) { dirDatErr = e.message; }
+    ok('servers.dat 是文件夹时明确报错而非显示空列表', /是文件夹而不是文件/.test(dirDatErr)
+      && fs.statSync(path.join(dirDatDir, 'servers.dat')).isDirectory());
+    const deadDir = path.join(root, 'dead-servers');
+    await fsp.mkdir(deadDir, { recursive: true });
+    fs.symlinkSync(path.join(root, 'not-exist-servers.dat'), servers.serversDatPath(deadDir), 'file');
+    let deadErr = '';
+    try { await servers.listServers(deadDir); } catch (e) { deadErr = e.message; }
+    ok('servers.dat 是悬空软链接时明确报错并保留链接', /失效的软链接/.test(deadErr)
+      && fs.lstatSync(servers.serversDatPath(deadDir)).isSymbolicLink());
+
+    // 2.6.5 游戏目录本身不是文件夹时给出明确错误
+    const notDir = path.join(root, 'not-a-dir');
+    fs.writeFileSync(notDir, 'plain file');
+    let notDirErr = '';
+    try { await servers.listServers(notDir); } catch (e) { notDirErr = e.message; }
+    ok('游戏目录不是文件夹时明确报错', /游戏目录不是文件夹/.test(notDirErr));
+
     // 3. 地址解析与 MOTD 清洗
     const a1 = servers.parseAddress('play.example.com');
     const a2 = servers.parseAddress('play.example.com:25570');
