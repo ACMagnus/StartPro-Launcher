@@ -460,6 +460,30 @@ const quiltProfile = {
           && !fs.existsSync(path.join(g, 'versions', genId)));
     }
     {
+      const g = tmp('forge-bad-json');
+      const genId = '1.20.1-forge-47.4.29';
+      const m = loadLoaders({
+        installVersion: async (id, ctx) => writeVersion(ctx.gameDir, id, { type: 'release', mainClass: 'net.minecraft.client.main.Main' }),
+        downloadFile: async (url, dest) => {
+          fs.mkdirSync(path.dirname(dest), { recursive: true });
+          fs.writeFileSync(dest, 'fake-forge-installer');
+          return { bytes: 20 };
+        },
+        spawn: makeFakeSpawn(({ args, proc }) => {
+          const dir = writeVersion(args[3], genId, { type: 'release', mainClass: 'x' }, 'jar');
+          fs.writeFileSync(path.join(dir, `${genId}.json`), '{broken json', 'utf8');
+          proc.stdout.write('Installed ' + genId + '\n');
+          return 0;
+        }),
+      });
+      let err = '';
+      try {
+        await m.forge.installForge({ mcVersion: '1.20.1', forgeVersion: '47.4.29', gameDir: g, javaPath: 'java' });
+      } catch (e) { err = e.message; }
+      ok('Forge 安装器生成的版本 JSON 语法损坏时给出明确错误并清理半成品',
+        /安装器生成的版本 JSON 解析失败（1\.20\.1-Forge 47\.4\.29\.json）/.test(err) && versionNames(g).length === 0);
+    }
+    {
       const g = tmp('forge-installer-fail');
       const genId = '1.20.1-forge-47.4.29';
       let installCalls = 0;
@@ -586,6 +610,32 @@ const quiltProfile = {
         r.id === targetId && /bmclapi2\.bangbang93\.com\/maven\//.test(downloadUrl)
           && j.id === targetId && j.type === 'neoforge' && meta.source === 'neoforge'
           && !fs.existsSync(path.join(g, 'versions', genId)));
+    }
+
+    {
+      const g = tmp('neo-bad-json');
+      const genId = 'neoforge-21.1.209';
+      const m = loadLoaders({
+        installVersion: async (id, ctx) => writeVersion(ctx.gameDir, id, { type: 'release', mainClass: 'net.minecraft.client.main.Main' }),
+        fetchJson: async () => [{ version: '21.1.209', installerPath: '/maven/minecraftforge/forge/whatever.jar' }],
+        downloadFile: async (url, dest) => {
+          fs.mkdirSync(path.dirname(dest), { recursive: true });
+          fs.writeFileSync(dest, 'fake-neoforge-installer');
+          return { bytes: 22 };
+        },
+        spawn: makeFakeSpawn(({ args, proc }) => {
+          const dir = writeVersion(args[3], genId, { type: 'release', mainClass: 'x' }, 'jar');
+          fs.writeFileSync(path.join(dir, `${genId}.json`), 'null', 'utf8');
+          proc.stdout.write('Installed ' + genId + '\n');
+          return 0;
+        }),
+      });
+      let err = '';
+      try {
+        await m.forge.installNeoForge({ mcVersion: '1.21.1', neoVersion: '21.1.209', gameDir: g, javaPath: 'java' });
+      } catch (e) { err = e.message; }
+      ok('NeoForge 安装器生成的版本 JSON 根节点非对象时给出明确错误并清理半成品',
+        /安装器生成的版本 JSON 格式不正确（1\.21\.1-NeoForge 21\.1\.209\.json 根节点必须是对象）/.test(err) && versionNames(g).length === 0);
     }
 
     console.log(`\n加载器安装事务回归：${passed}/${passed} 通过`);

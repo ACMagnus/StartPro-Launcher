@@ -282,7 +282,15 @@ async function renameInstalled(gameDir, fromId, toId, loaderTag) {
   }
   const jsonPath = path.join(to, `${toId}.json`);
   if (fs.existsSync(jsonPath)) {
-    const json = JSON.parse(await fsp.readFile(jsonPath, 'utf8'));
+    let json;
+    try {
+      json = JSON.parse(await fsp.readFile(jsonPath, 'utf8'));
+    } catch (err) {
+      throw new Error(`安装器生成的版本 JSON 解析失败（${toId}.json）：${(err && err.message) || err}`);
+    }
+    if (!json || typeof json !== 'object' || Array.isArray(json)) {
+      throw new Error(`安装器生成的版本 JSON 格式不正确（${toId}.json 根节点必须是对象）`);
+    }
     json.id = toId;
     json.type = loaderTag;
     await fsp.writeFile(jsonPath, JSON.stringify(json, null, 4), 'utf8');

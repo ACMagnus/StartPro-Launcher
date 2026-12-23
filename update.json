@@ -1,8 +1,8 @@
 {
-  "version": "1.5.76",
-  "notes": "修复损坏版本 JSON 拖垮版本列表：versions/<id>/<id>.json 根节点为 null、数组、标量或语法损坏时，listLocalVersions / listLocalVersionsAsync 只跳过该坏版本并保留其它有效版本，主进程 versions:list 正常返回；readVersionJson 统一要求根节点为普通对象，mergeVersionJson 与 versions:detail 给出明确中文错误而不再抛 TypeError。version-test 53→58、main-launch-test 169→171；新增用例在 1.5.75 旧代码复现失败，修复后 31 组离线回归三环境、六环境 116 步界面冒烟、1.21.4 真实网络自检与 verify-release 12/12、14/14 全部通过；同步纠正下载卡上一版遗留的旧 SHA-256 展示。",
-  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.76/StartPro-Launcher-1.5.76.zip",
-  "sha256": "8b4b9685c8a4486630ffb8703a2acb1ed99a7a29799a2185e6822c5abd12d471",
-  "size": 105528046,
+  "version": "1.5.77",
+  "notes": "修复 OptiFine 与 Forge/NeoForge 安装健壮性：OptiFine 安装前拒绝与原版同名、目标版本已存在不再覆盖并保留原目录，安装器生成的版本 JSON 先校验后落位，缺失/语法损坏/根节点非对象给出明确中文错误，落位失败清理本轮新建目录；Forge/NeoForge 重命名安装器生成版本时校验 JSON 根节点为普通对象，不再抛原始 SyntaxError/TypeError。新增 optifine-test 10 项、loader-test 26→28 项，新增用例在 1.5.76 旧代码复现失败；修复后 32 组离线回归三环境、六环境 116 步界面冒烟、1.21.4 真实网络自检与 verify-release 12/12、14/14 全部通过。",
+  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.77/StartPro-Launcher-1.5.77.zip",
+  "sha256": "b819efeb3f6be99b0541d899e53e0eed40fc9c7d4724d8273ef02e7c186dc907",
+  "size": 105529129,
   "publishedAt": "2026-12-23"
 }

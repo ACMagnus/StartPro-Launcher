@@ -2,7 +2,7 @@
 
 StartPro Launcher（简称 SPL）是以 Plain Craft Launcher 2（PCL2）界面为蓝本的开源 Minecraft 启动器：**布局与配色按 PCL2 实机截图逐页对齐**，底层是真实的 Mojang 下载与启动流程，而不是只有外壳的演示页。
 
-Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.76**。
+Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.77**。
 
 作者：**竹下一刀魂**。
 
@@ -73,7 +73,7 @@ npm run selftest     # 命令行跑真实下载链路自检（不启动界面）
 | 内容管理 | ✅ | 版本设置 → 内容管理：Mod / 资源包 / 光影包分栏管理，启用/禁用、删除、全部启用/禁用、打开对应目录；读取 `fabric.mod.json` / `quilt.mod.json` / `mods.toml` / `mcmod.info` / `pack.mcmeta` 显示标题、版本与简介；同一 modId 重复安装会在顶部提醒；支持 `.disabled` 与资源包/光影包文件夹，名称带版本号或点号（如 `Fresh Animations 1.9`）也能单独启停与删除 |
 | Mod 加载器 | ✅ | 版本设置 → Mod 管理里，原版可直接安装 Fabric / Forge / NeoForge / Quilt；安装为新的带加载器版本，原版保留，Fabric 自动带 Fabric API |
 | Forge / NeoForge | ✅ | 优先从 BMCLAPI 镜像下载 installer（失败回退官方）并以 `--installClient` 运行，跑完把目录重命名为 PCL2 风格（`1.20.1-Forge 47.4.29`）；版本列表优先走 BMCLAPI，失败时自动回退官方 maven-metadata，并读取 promos 标记推荐版；安装前先做名称冲突预检，底座安装或安装器失败时清理本轮新建的基础版本及安装器生成的半成品目录（保留已有版本）。需要本机 Java 与网络 |
-| OptiFine / Quilt | ✅ | OptiFine 从 optifine.net 自动拿令牌下载官方安装器，headless 调用 `optifine.Installer` 完成补丁；Quilt 通过 meta.quiltmc.org 安装，安装前预检名称冲突与 profile 配置，失败会清理本轮新建的基础版本与加载器目录；自定义名称的 Quilt 版本也能在版本列表正确识别 |
+| OptiFine / Quilt | ✅ | OptiFine 从 optifine.net 自动拿令牌下载官方安装器，headless 调用 `optifine.Installer` 完成补丁；安装前拒绝与原版同名/目标重名，安装后校验版本 JSON 再落位，失败会清理本轮新建的版本目录；Quilt 通过 meta.quiltmc.org 安装，安装前预检名称冲突与 profile 配置，失败会清理本轮新建的基础版本与加载器目录；自定义名称的 Quilt 版本也能在版本列表正确识别 |
 | 皮肤 | ✅ | Steve / Alex / 随机像素头像；支持自定义 64×64、128×128 皮肤 PNG；微软账号自动读取 Mojang profile 皮肤 |
 
 ## 目录结构
@@ -122,6 +122,7 @@ StartPro/
     ├── crash-test.js    崩溃分析超长日志尾部读取、真实路径边界与崩溃目录白名单回归
     ├── installer-test.js 加载器命名、临时目录清理与安装器日志回归
     ├── loader-test.js   Fabric / Quilt / Forge / NeoForge 安装预检、失败回滚与自定义名称识别回归
+    ├── optifine-test.js OptiFine 安装 JSON 校验、已有版本保护与失败回滚回归
     ├── install-test.js  基础版本安装与资源失败警告回归
     ├── java-test.js     Java 自动安装、跨平台解压与深层目录探测回归
     ├── accounts-test.js 微软 Xbox/XSTS 登录请求体与账号流程回归
@@ -188,6 +189,13 @@ npm run dist          # 当前系统出安装包；--win / --mac / --linux 可�
 ```
 
 `package.json` 里已写好 `build` 配置（Windows NSIS、macOS dmg、Linux AppImage）。
+
+## v1.5.77 修复
+
+- OptiFine 安装不再覆盖已有版本或留下半成品：目标版本目录已存在（含默认安装名与悬空软链接）时直接提示“版本「…」已存在，请先删除或换一个名称”，保留原版本文件；显式名称与原版相同在下载安装器前即拒绝。
+- OptiFine 安装器生成的版本 JSON 先校验后落位：缺少 JSON、语法损坏或根节点不是对象时返回明确中文错误（“安装器生成的版本 JSON 解析失败（<id>.json）：…” / “…格式不正确（<id>.json 根节点必须是对象）”），不会把坏版本或依赖库写入游戏目录；复制/写入中途失败会清理本轮新建的目标版本目录。
+- Forge / NeoForge 安装器 JSON 损坏明确报错：`core/forge.js` 重命名安装器生成版本时先校验 JSON 根节点为普通对象，不再抛出原始 `SyntaxError` / `TypeError`，由既有回滚逻辑清理本轮新建底座与半成品目录。
+- 回归：新增 `scripts/optifine-test.js`（10 项，离线桩覆盖正常安装、自定义名称+自动底座、已有版本不覆盖、JSON 语法损坏/根节点 null/缺失、与原版同名提前拒绝、安装器退出码非 0、下载失败、落位失败回滚），`package.json` 增加 `test:optifine`；`scripts/loader-test.js` 26→28 项（Forge 语法损坏与 NeoForge 根节点 null 明确报错并清理半成品）。新增用例在 1.5.76 旧代码上复现失败（`spl1577-old-optifine-collect.log` 6 项失败、`spl1577-old-loader.log` 失败），修复后全部通过；离线回归 32 组。
 
 ## v1.5.76 修复
 
@@ -585,7 +593,7 @@ node scripts/lan-test.js           # 局域网发现：默认/自定义监听端
 node scripts/logger-test.js         # 启动器日志：info/debug 过滤、1 MB 轮转保留 3 份、令牌/API Key/密码/Bearer/JSON 敏感键脱敏、换行压平、不可写目录不抛出、按白名单文件名单独读取轮转文件（21 项）
 node scripts/log-viewer-test.js     # 启动器日志查看辅助：级别识别、问题/仅错误筛选、关键词搜索、统计、日志文件选择与范围、导出头部与二次脱敏（17 项）
 node scripts/window-state-test.js   # 主窗口位置/尺寸持久化：880×560 最小限制、多显示器恢复与夹紧、离屏回退、move/resize 防抖、最大化/全屏/最小化忽略、关闭立即冲刷与释放（19 项）
-NODE_PATH=/tmp/tools/node_modules node scripts/verify-release.js ../../StartPro-Launcher-1.5.76  # 发行包完整性：asar 核心文件、生产依赖（adm-zip）与干净环境模块加载校验
+NODE_PATH=/tmp/tools/node_modules node scripts/verify-release.js ../../StartPro-Launcher-1.5.77  # 发行包完整性：asar 核心文件、生产依赖（adm-zip）与干净环境模块加载校验
 node scripts/starmoon-test.js      # 游玩辅助·彗星端：版本表与别名解析、下载落盘隔离/共享目录、旧包与禁用包替换、下载失败保护（6 项）
 NODE_PATH=/tmp/tools/node_modules node scripts/content-test.js  # 内容管理：带版本号/点号的资源包与光影包文件夹启停删除、Mod 元数据与重复检测、重名与路径校验、批量启停冲突失败记录（24 项）
 node scripts/modrinth-test.js      # Modrinth 安装：资源包/数据包加载器筛选、前置兼容校验、事务式失败回滚、主/前置校验复用、整合包版本/加载器筛选、client-overrides 优先级、版本元数据保护、安装前预检与失败清理新建底座（19 项）
@@ -602,7 +610,8 @@ node scripts/trash-test.js         # 本地回收站边界：正常退回移动 
 node scripts/config-test.js        # 配置持久化：原子写入、备份自动恢复、损坏保留、默认值深拷贝、主配置/set/导入去原型污染键、版本级 javaPath 不进入备份、历史空 gameDir 自动修复、全局/版本游戏窗口宽高、内存上限与窗口不透明度规范化、全局枚举/主题色与版本设置枚举/直连地址加载与保存规范化、启动器图标默认值与备份排除（50 项）
 node scripts/crash-test.js         # 崩溃分析：2MB+ latest.log 尾部异常、crash-report 头部 Description、全局日志回退、真实路径边界与软链接容错（14 项）
 node scripts/installer-test.js     # 加载器：自定义版本名规范化、Forge 独立临时目录与失败清理、跨块 UTF-8 日志
-NODE_PATH=/tmp/tools/node_modules node scripts/loader-test.js # 加载器安装事务：Fabric / Quilt / Forge / NeoForge 名称冲突预检、配置/下载/安装器失败清理、已有底座保护、自动名复用与自定义名称识别（26 项）
+NODE_PATH=/tmp/tools/node_modules node scripts/loader-test.js # 加载器安装事务：Fabric / Quilt / Forge / NeoForge 名称冲突预检、配置/下载/安装器失败清理、已有底座保护、自动名复用、自定义名称识别与损坏安装器 JSON 报错（28 项）
+NODE_PATH=/tmp/tools/node_modules node scripts/optifine-test.js # OptiFine 安装：正常/自定义名称安装、已有版本不覆盖、JSON 损坏与缺失校验、与原版同名提前拒绝、安装器/下载失败及落位失败回滚（10 项）
 NODE_PATH=/tmp/tools/node_modules node scripts/java-test.js  # Java 安装：选择优先级、Windows/Linux/macOS 解压命令、unzip 降级、macOS 深层目录探测、模拟完整安装与失败清理、下载/解压取消、同目录取消后立即重试（19 项）
 NODE_PATH=/tmp/tools/node_modules node scripts/install-test.js  # 基础版本安装：自定义命名落盘、部分资源失败返回警告、安装即解压 natives 并写入共享标记、架构规则精确匹配（7 项）
 NODE_PATH=/tmp/tools/node_modules node scripts/updater-test.js  # 更新检查、暂存解压安全与更新包续传复用、size 写错自动重探（19 项）

@@ -80,6 +80,29 @@ function copyDir(src, dest) {
   }
 }
 
+/** 校验安装器生成的版本 JSON，避免损坏文件把整个安装留在半成品状态 */
+function parseInstallerJson(raw, id) {
+  let json;
+  try {
+    json = JSON.parse(raw);
+  } catch (err) {
+    throw new Error(`安装器生成的版本 JSON 解析失败（${id}.json）：${(err && err.message) || err}`);
+  }
+  if (!json || typeof json !== 'object' || Array.isArray(json)) {
+    throw new Error(`安装器生成的版本 JSON 格式不正确（${id}.json 根节点必须是对象）`);
+  }
+  return json;
+}
+
+async function pathExistsLstat(p) {
+  try {
+    await fs.promises.lstat(p);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function installOptiFine(opts) {
   const {
     mcVersion,
@@ -93,6 +116,8 @@ async function installOptiFine(opts) {
     onLog = () => {},
   } = opts;
   if (!mcVersion || !edition) throw new Error('缺少 OptiFine 版本信息');
+  const explicitTarget = sanitizeVersionName(name, '');
+  if (explicitTarget && explicitTarget === mcVersion) throw new Error('安装后名称不能与原版版本相同');
 
   const baseDir = versionDir(gameDir, mcVersion);
   const baseJar = path.join(baseDir, `${mcVersion}.jar`);
@@ -131,30 +156,37 @@ async function installOptiFine(opts) {
     const created = fs.readdirSync(versionsDir).filter((d) => d !== mcVersion && /OptiFine/i.test(d)).sort((a, b) => fs.statSync(path.join(versionsDir, b)).mtimeMs - fs.statSync(path.join(versionsDir, a)).mtimeMs)[0];
     if (!created) throw new Error('OptiFine 安装器没有生成版本目录');
     const targetId = sanitizeVersionName(name, created) || created;
-    if (targetId !== created && fs.existsSync(versionDir(gameDir, targetId))) throw new Error(`版本「${targetId}」已存在`);
-
-    // 把临时安装结果搬回真实游戏目录
+    if (targetId === mcVersion) throw new Error('安装后名称不能与原版版本相同');
     const createdDir = path.join(versionsDir, created);
+    const createdJsonFile = path.join(createdDir, `${created}.json`);
+    if (!fs.existsSync(createdJsonFile)) throw new Error(`OptiFine 安装器没有生成版本 JSON（${created}.json）`);
+    const json = parseInstallerJson(await fs.promises.readFile(createdJsonFile, 'utf8'), created);
+    json.id = targetId;
+
+    // 不覆盖已有版本：先校验安装器产物，再落位；中途失败删除本轮新建目录，避免残留半成品
     const targetDir = versionDir(gameDir, targetId);
-    await fs.promises.mkdir(targetDir, { recursive: true });
-    for (const f of fs.readdirSync(createdDir)) {
-      const from = path.join(createdDir, f);
-      let to = path.join(targetDir, f);
-      if (f === `${created}.json`) to = path.join(targetDir, `${targetId}.json`);
-      if (f === `${created}.jar`) to = path.join(targetDir, `${targetId}.jar`);
-      await fs.promises.copyFile(from, to);
+    if (await pathExistsLstat(targetDir)) throw new Error(`版本「${targetId}」已存在，请先删除或换一个名称`);
+    await fs.promises.mkdir(path.dirname(targetDir), { recursive: true });
+    let createdTarget = false;
+    try {
+      await fs.promises.mkdir(targetDir);
+      createdTarget = true;
+      for (const f of fs.readdirSync(createdDir)) {
+        if (f === `${created}.json`) continue;
+        let to = path.join(targetDir, f);
+        if (f === `${created}.jar`) to = path.join(targetDir, `${targetId}.jar`);
+        await fs.promises.copyFile(path.join(createdDir, f), to);
+      }
+      await fs.promises.writeFile(path.join(targetDir, `${targetId}.json`), JSON.stringify(json, null, 4), 'utf8');
+      copyDir(path.join(mcDir, 'libraries', 'optifine'), path.join(gameDir, 'libraries', 'optifine'));
+      await fs.promises.writeFile(
+        path.join(targetDir, '.pcl2_install.json'),
+        JSON.stringify({ installedAt: new Date().toISOString(), source: 'optifine', baseVersion: mcVersion, edition }, null, 2)
+      );
+    } catch (err) {
+      if (createdTarget) await fs.promises.rm(targetDir, { recursive: true, force: true }).catch(() => {});
+      throw err;
     }
-    const jsonFile = path.join(targetDir, `${targetId}.json`);
-    if (fs.existsSync(jsonFile)) {
-      const json = JSON.parse(await fs.promises.readFile(jsonFile, 'utf8'));
-      json.id = targetId;
-      await fs.promises.writeFile(jsonFile, JSON.stringify(json, null, 4), 'utf8');
-    }
-    copyDir(path.join(mcDir, 'libraries', 'optifine'), path.join(gameDir, 'libraries', 'optifine'));
-    await fs.promises.writeFile(
-      path.join(targetDir, '.pcl2_install.json'),
-      JSON.stringify({ installedAt: new Date().toISOString(), source: 'optifine', baseVersion: mcVersion, edition }, null, 2)
-    );
     onProgress({ phase: 'finish', title: 'OptiFine 安装完成', detail: targetId, current: 1, total: 1 });
     return { id: targetId, baseVersion: mcVersion, edition };
   } finally {
