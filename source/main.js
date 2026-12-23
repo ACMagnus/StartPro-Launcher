@@ -1330,7 +1330,7 @@ function registerIpc() {
     if (!acc || acc.type !== 'msa' || !acc.accessToken) return { ok: false };
     try {
       const res = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.68' },
+        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.69' },
         signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) return { ok: false };
@@ -2672,10 +2672,23 @@ function registerIpc() {
   // —— 存档管理（百宝箱）——
   const saveGameDir = () => config.get('gameDir');
   // 优先移入系统回收站；部分 Linux 挂载点 / 容器磁盘不支持，则退回游戏目录下的本地回收站
-  const trashOrLocal = async (target) => {
+  const trashOrLocal = async (target, aliasRoots = []) => {
     // 条目是软链接别名时，移动别名指向的真实存档/截图并清理别名本身，
-    // 避免只删掉软链接后真实目标仍留在磁盘（列表刷新后又出现或悄悄残留）。
+    // 同时清理同一存档/截图根下其他仍指向该真实目标的别名，避免留下悬空软链接。
     const entry = await trashMod.resolveTrashEntry(target);
+    let peers = [];
+    try {
+      peers = await trashMod.findSymlinkAliases(aliasRoots, entry.source);
+    } catch {}
+    const aliases = [];
+    const seenAliases = new Set();
+    for (const p of [entry.alias, ...peers]) {
+      if (!p) continue;
+      const key = process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p);
+      if (seenAliases.has(key)) continue;
+      seenAliases.add(key);
+      aliases.push(p);
+    }
     let result;
     try {
       await shell.trashItem(entry.source);
@@ -2684,14 +2697,24 @@ function registerIpc() {
       const moved = await trashMod.moveToLocalTrash(saveGameDir(), entry.source);
       result = { ok: true, trashed: false, trashPath: moved.trashPath };
     }
-    if (entry.isAlias) {
-      result.isAlias = true;
-      try {
-        await trashMod.removeSymlinkAlias(entry.alias);
-        result.aliasRemoved = true;
-      } catch (e) {
+    if (aliases.length) {
+      const aliasErrors = [];
+      const removed = [];
+      for (const alias of aliases) {
+        try {
+          await trashMod.removeSymlinkAlias(alias);
+          removed.push(alias);
+        } catch (e) {
+          aliasErrors.push(String((e && e.message) || e));
+        }
+      }
+      result.isAlias = entry.isAlias;
+      result.aliasesRemoved = removed.length;
+      if (aliasErrors.length) {
         result.aliasRemoved = false;
-        result.aliasError = String((e && e.message) || e);
+        result.aliasError = aliasErrors[0] + (aliasErrors.length > 1 ? `（另有 ${aliasErrors.length - 1} 个别名清理失败）` : '');
+      } else {
+        result.aliasRemoved = true;
       }
     }
     return result;
@@ -2715,8 +2738,10 @@ function registerIpc() {
     return { ok: !err, error: err || '' };
   });
   handle('saves:delete', async (e, dir) => {
-    const d = await saves.resolveSaveDir(saveGameDir(), dir);
-    return trashOrLocal(d);
+    const base = saveGameDir();
+    const d = await saves.resolveSaveDir(base, dir);
+    const aliasRoots = (await saves.saveRoots(base)).map((r) => r.dir);
+    return trashOrLocal(d, aliasRoots);
   });
   handle('saves:backupOpenDir', async () => {
     const dir = await saves.listBackupDir(saveGameDir());
@@ -2730,8 +2755,10 @@ function registerIpc() {
     return { ok: true };
   });
   handle('saves:backupDelete', async (e, file) => {
-    const f = await saves.resolveBackupFile(saveGameDir(), file);
-    return trashOrLocal(f);
+    const base = saveGameDir();
+    const f = await saves.resolveBackupFile(base, file);
+    const backupDir = await saves.listBackupDir(base);
+    return trashOrLocal(f, [backupDir]);
   });
 
   // —— 截图管理（缩略图 / 大图预览用 Electron nativeImage 生成，返回 JPEG data URL）——
@@ -2747,8 +2774,10 @@ function registerIpc() {
   handle('screenshots:thumb', async (e, file) => shotDataUrl(file, 360, 80));
   handle('screenshots:view', async (e, file) => shotDataUrl(file, 1280, 86));
   handle('screenshots:delete', async (e, file) => {
-    const f = await screenshotsCore.resolveShotFile(saveGameDir(), file);
-    return trashOrLocal(f);
+    const base = saveGameDir();
+    const f = await screenshotsCore.resolveShotFile(base, file);
+    const aliasRoots = (await screenshotsCore.shotRoots(base)).map((r) => r.dir);
+    return trashOrLocal(f, aliasRoots);
   });
   handle('screenshots:open', async (e, file) => {
     const f = await screenshotsCore.resolveShotFile(saveGameDir(), file);

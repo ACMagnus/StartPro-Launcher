@@ -278,6 +278,49 @@ function makeZip(file, entries) {
       console.log('SKIP 当前系统无创建符号链接权限，跳过软链接边界用例');
     }
 
+    // 11. 顶层 saves 目录异常时给出明确错误，不再静默返回空列表
+    const badSavesFileGame = path.join(root, 'bad-saves-file-game');
+    fs.mkdirSync(badSavesFileGame, { recursive: true });
+    fs.writeFileSync(path.join(badSavesFileGame, 'saves'), 'not-a-directory');
+    let badSavesFileErr = null;
+    try { await listSaves(badSavesFileGame); } catch (e) { badSavesFileErr = e; }
+    ok('顶层 saves 是普通文件时明确报错说明不是文件夹',
+      !!badSavesFileErr && /存档目录 saves 不是文件夹/.test(badSavesFileErr.message));
+
+    if (canLink) {
+      const badSavesDeadGame = path.join(root, 'bad-saves-dead-game');
+      fs.mkdirSync(badSavesDeadGame, { recursive: true });
+      fs.symlinkSync(path.join(root, 'missing-saves-target'), path.join(badSavesDeadGame, 'saves'), 'dir');
+      let badSavesDeadErr = null;
+      try { await listSaves(badSavesDeadGame); } catch (e) { badSavesDeadErr = e; }
+      ok('顶层 saves 是失效软链接时明确报错并保留链接',
+        !!badSavesDeadErr && /存档目录 saves 是失效的软链接/.test(badSavesDeadErr.message)
+          && fs.lstatSync(path.join(badSavesDeadGame, 'saves')).isSymbolicLink());
+
+      const badSavesTargetGame = path.join(root, 'bad-saves-target-game');
+      fs.mkdirSync(badSavesTargetGame, { recursive: true });
+      const notDirTarget = path.join(root, 'saves-target-file.txt');
+      fs.writeFileSync(notDirTarget, 'x');
+      fs.symlinkSync(notDirTarget, path.join(badSavesTargetGame, 'saves'), 'file');
+      let badSavesTargetErr = null;
+      try { await listSaves(badSavesTargetGame); } catch (e) { badSavesTargetErr = e; }
+      ok('顶层 saves 软链接指向文件时明确报错说明目标不是文件夹',
+        !!badSavesTargetErr && /存档目录 saves 指向的不是文件夹/.test(badSavesTargetErr.message));
+
+      const goodRootLinkGame = path.join(root, 'good-saves-link-game');
+      const externalSaves = path.join(root, 'external-saves');
+      const extWorld = path.join(externalSaves, '外置世界');
+      fs.mkdirSync(extWorld, { recursive: true });
+      fs.writeFileSync(path.join(extWorld, 'level.dat'), 'EXT_LEVEL');
+      fs.mkdirSync(goodRootLinkGame, { recursive: true });
+      fs.symlinkSync(externalSaves, path.join(goodRootLinkGame, 'saves'), 'dir');
+      const linkedRootList = await listSaves(goodRootLinkGame);
+      ok('整个 saves 目录软链接到其他磁盘时仍正常列出存档',
+        linkedRootList.length === 1 && linkedRootList[0].folder === '外置世界');
+    } else {
+      console.log('SKIP 当前系统无创建符号链接权限，跳过 saves 根软链接异常用例');
+    }
+
     console.log(`\n存档导入安全测试：${pass}/${pass} 通过`);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });

@@ -120,6 +120,38 @@ const { resolveShotFile, listScreenshots } = require('../core/screenshots');
       console.log('SKIP 当前系统无创建符号链接权限，跳过软链接边界用例');
     }
 
+    // 根目录类型异常：不再静默显示空截图列表
+    const badShotFileGame = path.join(root, 'bad-shot-file-game');
+    fs.mkdirSync(badShotFileGame, { recursive: true });
+    fs.writeFileSync(path.join(badShotFileGame, 'screenshots'), 'not-a-directory');
+    let badShotFileErr = null;
+    try { await listScreenshots(badShotFileGame); } catch (e) { badShotFileErr = e; }
+    ok('顶层 screenshots 是普通文件时明确报错说明不是文件夹',
+      !!badShotFileErr && /截图目录 screenshots 不是文件夹/.test(badShotFileErr.message));
+
+    if (canLink) {
+      const badShotDeadGame = path.join(root, 'bad-shot-dead-game');
+      fs.mkdirSync(badShotDeadGame, { recursive: true });
+      fs.symlinkSync(path.join(root, 'missing-shots-target'), path.join(badShotDeadGame, 'screenshots'), 'dir');
+      let badShotDeadErr = null;
+      try { await listScreenshots(badShotDeadGame); } catch (e) { badShotDeadErr = e; }
+      ok('顶层 screenshots 是失效软链接时明确报错并保留链接',
+        !!badShotDeadErr && /截图目录 screenshots 是失效的软链接/.test(badShotDeadErr.message)
+          && fs.lstatSync(path.join(badShotDeadGame, 'screenshots')).isSymbolicLink());
+
+      const badShotTargetGame = path.join(root, 'bad-shot-target-game');
+      fs.mkdirSync(badShotTargetGame, { recursive: true });
+      const shotTargetFile = path.join(root, 'shots-target-file.txt');
+      fs.writeFileSync(shotTargetFile, 'x');
+      fs.symlinkSync(shotTargetFile, path.join(badShotTargetGame, 'screenshots'), 'file');
+      let badShotTargetErr = null;
+      try { await listScreenshots(badShotTargetGame); } catch (e) { badShotTargetErr = e; }
+      ok('顶层 screenshots 软链接指向文件时明确报错说明目标不是文件夹',
+        !!badShotTargetErr && /截图目录 screenshots 指向的不是文件夹/.test(badShotTargetErr.message));
+    } else {
+      console.log('SKIP 当前系统无创建符号链接权限，跳过 screenshots 根软链接异常用例');
+    }
+
     console.log(`\n截图路径安全测试：${pass}/${pass} 组通过`);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });

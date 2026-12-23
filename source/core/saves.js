@@ -12,7 +12,7 @@ const crypto = require('crypto');
 const { execFile } = require('child_process');
 const { readNbt } = require('./nbt');
 const { versionsDir } = require('./version');
-const { inside, realpathOrNull } = require('./path-safety');
+const { inside, realpathOrNull, assertDirectoryRoot } = require('./path-safety');
 
 const GAME_TYPES = ['生存模式', '创造模式', '冒险模式', '旁观模式'];
 
@@ -32,7 +32,10 @@ function stamp(d = new Date()) {
 
 /** 当前游戏目录中所有可能出现存档的位置：全局 saves + 每个版本的隔离 saves */
 async function saveRoots(gameDir) {
-  const roots = [{ dir: path.join(gameDir, 'saves'), scope: 'global', versionId: '' }];
+  const globalSaves = path.join(gameDir, 'saves');
+  // saves 根是文件、失效软链接或指向文件的软链接时直接报错，避免界面误显示“没有存档”
+  await assertDirectoryRoot(globalSaves, '存档目录 saves ');
+  const roots = [{ dir: globalSaves, scope: 'global', versionId: '' }];
   const vdir = versionsDir(gameDir);
   let entries = [];
   try {

@@ -14,6 +14,7 @@ const {
   moveToLocalTrash,
   resolveTrashEntry,
   removeSymlinkAlias,
+  findSymlinkAliases,
 } = require('../core/trash');
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'spl-trash-test-'));
@@ -185,6 +186,28 @@ async function main() {
     try { await removeSymlinkAlias(plain); } catch (e) { plainErr = e; }
     ok('removeSymlinkAlias 遇到被替换成真实目录的路径时拒绝删除',
       !!plainErr && /不是软链接/.test(plainErr.message) && fs.existsSync(path.join(plain, 'level.dat')));
+
+    const versionAlias = path.join(g10, 'versions', '1.0', 'saves', '版本别名');
+    fs.mkdirSync(path.dirname(versionAlias), { recursive: true });
+    linkDir(realWorld, versionAlias);
+    const otherTarget = dir(g10, 'saves/另一个世界');
+    const otherAlias = path.join(g10, 'saves', '无关别名');
+    linkDir(otherTarget, otherAlias);
+    const foundAliases = await findSymlinkAliases([
+      path.join(g10, 'saves'),
+      path.join(g10, 'versions', '1.0', 'saves'),
+      path.join(g10, 'saves'),
+    ], realWorld);
+    const foundKeys = foundAliases.map((p) => path.resolve(p)).sort();
+    const wantKeys = [alias, versionAlias].map((p) => path.resolve(p)).sort();
+    ok('findSymlinkAliases 跨普通根与版本隔离根找出同一真实目标的全部别名并去重',
+      foundAliases.length === 2 && foundKeys.every((p, i) => p === wantKeys[i]));
+    const missingAliases = await findSymlinkAliases([path.join(g10, 'saves'), path.join(g10, 'versions', '1.0', 'saves')], path.join(g10, 'saves', '不存在目标'));
+    ok('findSymlinkAliases 目标不存在时返回空数组且不误删无关别名',
+      missingAliases.length === 0 && fs.existsSync(otherAlias));
+    for (const p of [alias, versionAlias, otherAlias]) {
+      try { fs.unlinkSync(p); } catch (e) { if (process.platform === 'win32') { try { fs.rmdirSync(p); } catch {} } }
+    }
   } else {
     console.log('SKIP 当前系统无创建符号链接权限，跳过别名解析用例');
   }

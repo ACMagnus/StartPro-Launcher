@@ -8,12 +8,15 @@ const fsp = fs.promises;
 const path = require('path');
 const crypto = require('crypto');
 const { versionsDir, versionDir } = require('./version');
-const { inside, realpathOrNull } = require('./path-safety');
+const { inside, realpathOrNull, assertDirectoryRoot } = require('./path-safety');
 
 const SHOT_RE = /\.(png|jpe?g|webp|bmp)$/i;
 
 async function shotRoots(gameDir) {
-  const roots = [{ dir: path.join(gameDir, 'screenshots'), scope: 'global', versionId: '' }];
+  const globalShots = path.join(gameDir, 'screenshots');
+  // screenshots 根是文件、失效软链接或指向文件的软链接时直接报错，避免界面误显示“没有截图”
+  await assertDirectoryRoot(globalShots, '截图目录 screenshots ');
+  const roots = [{ dir: globalShots, scope: 'global', versionId: '' }];
   const vdir = versionsDir(gameDir);
   let entries = [];
   try {

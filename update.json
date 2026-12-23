@@ -1,8 +1,8 @@
 {
-  "version": "1.5.68",
-  "notes": "修复服务器列表 servers.dat 的读写边界与安全保存：拒绝指向游戏目录之外的软链接，servers.dat 为文件夹、悬空软链接或游戏目录不是文件夹时明确报错而非显示空列表；保存改用全新临时文件原子替换，不再覆盖预设 servers.dat.tmp 软链接指向的外部文件。新增 servers-test 25→31 项；31 组离线回归源码/asar 解包/源码包解压三环境、六环境 107 步界面冒烟、1.21.4 真实网络自检与发行完整性校验 12/12、14/14 全部通过。",
-  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.68/StartPro-Launcher-1.5.68.zip",
-  "sha256": "832ce2ce4674acbdaa7f8b8540d7d84126f2a9b2fa56df790c099daf98ce3e7f",
-  "size": 105516506,
+  "version": "1.5.69",
+  "notes": "修复存档/截图多别名残留与顶层目录异常提示：删除一个别名或真实目标时同步清理普通根与版本隔离根下指向同一目标的其他软链接别名；顶层 saves/screenshots 为文件、失效软链接或软链接指向文件时明确报错并显示读取失败卡片，不再误显示空列表。trash-test 16→18、main-launch-test 139→142、saves-test 21→25、screenshots-test 11→14；31 组离线回归三环境、六环境 108 步界面冒烟、1.21.4 真实网络自检与发行完整性校验 12/12、14/14 全部通过。",
+  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.69/StartPro-Launcher-1.5.69.zip",
+  "sha256": "623b9be8bf8768d29ea268f8bab032d9ae77c5b42ba35dd5540510e177a3fcb2",
+  "size": 105518062,
   "publishedAt": "2026-12-23"
 }

@@ -10,6 +10,12 @@ const path = require('path');
 const crypto = require('crypto');
 const { realpathOrNull } = require('./path-safety');
 
+function samePath(a, b) {
+  const ra = path.resolve(String(a || ''));
+  const rb = path.resolve(String(b || ''));
+  return process.platform === 'win32' ? ra.toLowerCase() === rb.toLowerCase() : ra === rb;
+}
+
 const TRASH_DIR_NAME = '.spl-trash';
 const REDIRECT_ERROR = '本地回收站目录 .spl-trash 被重定向到游戏目录外或不是普通文件夹，已取消移动。请检查或删除该目录后重试';
 
@@ -129,6 +135,39 @@ async function resolveTrashEntry(target) {
   return { source: real, alias: abs, isAlias: true };
 }
 
+
+/**
+ * 找出同一存档/截图根（含版本隔离根）下所有仍指向 realTarget 的软链接别名。
+ * 需在真实目标被移动/删除之前调用；移动后这些别名会悬空并被列表隐藏，必须一并清理。
+ */
+async function findSymlinkAliases(roots, realTarget) {
+  const target = await realpathOrNull(realTarget);
+  if (!target) return [];
+  const out = [];
+  const seen = new Set();
+  for (const root of roots || []) {
+    const dir = String(root || '');
+    if (!dir) continue;
+    let entries;
+    try {
+      entries = await fsp.readdir(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const ent of entries) {
+      if (!ent.isSymbolicLink()) continue;
+      const link = path.join(dir, ent.name);
+      const key = process.platform === 'win32' ? path.resolve(link).toLowerCase() : path.resolve(link);
+      if (seen.has(key)) continue;
+      const real = await realpathOrNull(link);
+      if (!real || !samePath(real, target)) continue;
+      seen.add(key);
+      out.push(link);
+    }
+  }
+  return out;
+}
+
 /** 仅移除指向已被移走目标的软链接别名；若别名路径已被换成真实文件/目录则拒绝误删 */
 async function removeSymlinkAlias(linkPath) {
   const raw = String(linkPath == null ? '' : linkPath).trim();
@@ -159,4 +198,6 @@ module.exports = {
   moveToLocalTrash,
   resolveTrashEntry,
   removeSymlinkAlias,
+  findSymlinkAliases,
+  samePath,
 };

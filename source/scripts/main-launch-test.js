@@ -909,7 +909,7 @@ async function main() {
     checks: [
       {
         group: 'runtime', id: 'runtime', title: '运行环境', status: 'pass',
-        detail: `StartPro 1.5.68 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
+        detail: `StartPro 1.5.69 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
       },
       {
         group: 'java', id: 'match', title: 'Java 版本匹配', status: 'warn', detail: '当前版本需要 Java 21',
@@ -924,7 +924,7 @@ async function main() {
     'diagnostics:copyReport 重算评分并把脱敏诊断与全部启动器日志写入剪贴板',
     diagCopy && diagCopy.ok === true && diagCopy.score === 92 && diagCopy.lines >= 3 && diagCopy.selectedFile === 'all'
       && diagCopy.scopeLabel === '全部日志（含轮转历史）' && diagCopy.bytes === Buffer.byteLength(diagClip, 'utf8')
-      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.68')
+      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.69')
       && diagClip.includes('综合评分: 92 / 100（通过 1 · 警告 1 · 失败 0 · 提示 0）')
       && diagClip.includes('检查结论: 发现 1 个建议优化项')
       && diagClip.includes('日志范围: 全部日志（含轮转历史）') && diagClip.includes('附带日志行数: ')
@@ -1424,6 +1424,67 @@ async function main() {
         && shotAliasDelete.isAlias === true && shotAliasDelete.aliasRemoved === true
         && scenario.trashCalls.length === 1 && path.resolve(scenario.trashCalls[0]) === path.resolve(shotTarget)
         && !fs.existsSync(shotTarget) && !fs.existsSync(shotAliasPath)
+    );
+
+    const linkEntryExists = (p) => { try { fs.lstatSync(p); return true; } catch { return false; } };
+    const dirLinkType = process.platform === 'win32' ? 'junction' : 'dir';
+    const multiGroup = path.join(gameDir, 'saves', '多别名分组');
+    const multiTarget = path.join(multiGroup, '共享真实世界');
+    fs.mkdirSync(multiTarget, { recursive: true });
+    fs.writeFileSync(path.join(multiTarget, 'level.dat'), 'MULTI_ALIAS');
+    const multiAliasA = path.join(gameDir, 'saves', '多别名甲');
+    const multiAliasB = path.join(gameDir, 'versions', '1.0', 'saves', '多别名乙');
+    fs.mkdirSync(path.dirname(multiAliasB), { recursive: true });
+    fs.symlinkSync(multiTarget, multiAliasA, dirLinkType);
+    fs.symlinkSync(multiTarget, multiAliasB, dirLinkType);
+    const multiList = await call('saves:list');
+    const multiRow = multiList.find((x) => x.folder === '多别名甲');
+    scenario.trashCalls.length = 0;
+    const multiDelete = await call('saves:delete', multiAliasA);
+    ok(
+      '删除一个存档别名时同步清理普通根与版本隔离根下指向同一真实世界的其余别名',
+      !!multiRow && multiRow.isAlias === true
+        && multiDelete && multiDelete.ok === true && multiDelete.isAlias === true
+        && multiDelete.aliasRemoved === true && multiDelete.aliasesRemoved === 2
+        && scenario.trashCalls.length === 1 && path.resolve(scenario.trashCalls[0]) === path.resolve(fs.realpathSync(multiGroup) + path.sep + '共享真实世界')
+        && !fs.existsSync(multiTarget) && !linkEntryExists(multiAliasA) && !linkEntryExists(multiAliasB)
+    );
+
+    const realCleanTarget = path.join(gameDir, 'saves', '多别名真实世界');
+    fs.mkdirSync(realCleanTarget, { recursive: true });
+    fs.writeFileSync(path.join(realCleanTarget, 'level.dat'), 'REAL_CLEAN');
+    const realCleanAlias = path.join(gameDir, 'versions', '1.0', 'saves', '多别名真实别名');
+    fs.mkdirSync(path.dirname(realCleanAlias), { recursive: true });
+    fs.symlinkSync(realCleanTarget, realCleanAlias, dirLinkType);
+    const realCleanList = await call('saves:list');
+    const realCleanRow = realCleanList.find((x) => x.folder === '多别名真实世界');
+    scenario.trashCalls.length = 0;
+    const realCleanDelete = await call('saves:delete', realCleanTarget);
+    ok(
+      '删除真实存档时一并清理版本隔离根下指向它的残留别名',
+      !!realCleanRow && realCleanRow.isAlias === false
+        && realCleanDelete && realCleanDelete.ok === true && realCleanDelete.isAlias === false
+        && realCleanDelete.aliasRemoved === true && realCleanDelete.aliasesRemoved === 1
+        && scenario.trashCalls.length === 1 && path.resolve(scenario.trashCalls[0]) === path.resolve(realCleanTarget)
+        && !fs.existsSync(realCleanTarget) && !linkEntryExists(realCleanAlias)
+    );
+
+    const realShotPath = path.join(gameDir, 'screenshots', '多别名真实截图.png');
+    fs.writeFileSync(realShotPath, 'PNG_MULTI');
+    const realShotAlias = path.join(gameDir, 'versions', '1.0', 'screenshots', '多别名截图别名.png');
+    fs.mkdirSync(path.dirname(realShotAlias), { recursive: true });
+    fs.symlinkSync(realShotPath, realShotAlias, 'file');
+    const realShotList = await call('screenshots:list');
+    const realShotRow = realShotList.find((x) => x.name === '多别名真实截图.png');
+    scenario.trashCalls.length = 0;
+    const realShotDelete = await call('screenshots:delete', realShotPath);
+    ok(
+      '删除真实截图时一并清理版本隔离根下指向它的残留别名',
+      !!realShotRow && realShotRow.isAlias === false
+        && realShotDelete && realShotDelete.ok === true && realShotDelete.isAlias === false
+        && realShotDelete.aliasRemoved === true && realShotDelete.aliasesRemoved === 1
+        && scenario.trashCalls.length === 1 && path.resolve(scenario.trashCalls[0]) === path.resolve(realShotPath)
+        && !fs.existsSync(realShotPath) && !linkEntryExists(realShotAlias)
     );
     saveAliasChecked = true;
   } catch (e) {
