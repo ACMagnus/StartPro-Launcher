@@ -1,8 +1,8 @@
 {
-  "version": "1.5.75",
-  "notes": "修复配置与主题色输入规范化：旧配置、手工编辑或外部写入的非法主题色、全局枚举与版本级枚举/直连服务器地址，加载与保存时统一校验清洗并回退默认值；界面应用主题色前兜底默认蓝并归一大小写，不再让非法值破坏 CSS 主题变量；versions:settings:set 拒绝非法版本枚举并保留原设置。config-test 45→50、main-launch-test 167→169、ui-smoke 115→116；31 组离线回归三环境、六环境 116 步界面冒烟、1.21.4 真实网络自检与发行完整性校验 12/12、14/14 全部通过。",
-  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.75/StartPro-Launcher-1.5.75.zip",
-  "sha256": "fff8860d037bd5c0730d79e043caeef4b9bc5cd594510eee449943256e23892e",
-  "size": 105527428,
+  "version": "1.5.76",
+  "notes": "修复损坏版本 JSON 拖垮版本列表：versions/<id>/<id>.json 根节点为 null、数组、标量或语法损坏时，listLocalVersions / listLocalVersionsAsync 只跳过该坏版本并保留其它有效版本，主进程 versions:list 正常返回；readVersionJson 统一要求根节点为普通对象，mergeVersionJson 与 versions:detail 给出明确中文错误而不再抛 TypeError。version-test 53→58、main-launch-test 169→171；新增用例在 1.5.75 旧代码复现失败，修复后 31 组离线回归三环境、六环境 116 步界面冒烟、1.21.4 真实网络自检与 verify-release 12/12、14/14 全部通过；同步纠正下载卡上一版遗留的旧 SHA-256 展示。",
+  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.76/StartPro-Launcher-1.5.76.zip",
+  "sha256": "8b4b9685c8a4486630ffb8703a2acb1ed99a7a29799a2185e6822c5abd12d471",
+  "size": 105528046,
   "publishedAt": "2026-12-23"
 }

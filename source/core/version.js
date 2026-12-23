@@ -37,6 +37,11 @@ function sanitizeVersionName(input, fallback = '') {
   return name;
 }
 
+/** 版本 JSON 根节点必须是普通对象；损坏/手改写入的 null、数组或标量不能拖垮整个版本列表 */
+function isVersionJsonObject(v) {
+  return !!v && typeof v === 'object' && !Array.isArray(v);
+}
+
 function listLocalVersions(gameDir) {
   const dir = versionsDir(gameDir);
   if (!fs.existsSync(dir)) return [];
@@ -55,6 +60,7 @@ function listLocalVersions(gameDir) {
     let json = null;
     try {
       json = JSON.parse(fs.readFileSync(jsonPath, 'utf8'));
+      if (!isVersionJsonObject(json)) continue;
     } catch {
       continue;
     }
@@ -106,6 +112,7 @@ async function listLocalVersionsAsync(gameDir) {
       let json;
       try {
         json = JSON.parse(await fsp.readFile(jsonPath, 'utf8'));
+        if (!isVersionJsonObject(json)) return null;
       } catch {
         return null;
       }
@@ -220,7 +227,14 @@ function baseVersionId(id, gameDir, depth = 0) {
 function readVersionJson(id, gameDir) {
   const p = path.join(versionDir(gameDir, id), `${id}.json`);
   if (!fs.existsSync(p)) throw new Error(`未找到版本 ${id}`);
-  return JSON.parse(fs.readFileSync(p, 'utf8'));
+  let json;
+  try {
+    json = JSON.parse(fs.readFileSync(p, 'utf8'));
+  } catch (e) {
+    throw new Error(`版本 JSON 解析失败（${id}.json）：${(e && e.message) || e}`);
+  }
+  if (!isVersionJsonObject(json)) throw new Error(`版本 JSON 格式不正确（${id}.json 根节点必须是对象）`);
+  return json;
 }
 
 /** 递归合并 inheritsFrom，返回可供启动的完整版本对象 */
@@ -300,7 +314,7 @@ async function findDependentVersions(gameDir, parentId) {
     try {
       const jp = path.join(versionDir(gameDir, name), `${name}.json`);
       const json = JSON.parse(await fsp.readFile(jp, 'utf8'));
-      if (json && json.inheritsFrom === parentId) out.push(name);
+      if (isVersionJsonObject(json) && json.inheritsFrom === parentId) out.push(name);
     } catch {}
   }
   return out.sort((a, b) => a.localeCompare(b, 'zh-CN'));

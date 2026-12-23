@@ -644,6 +644,19 @@ async function main() {
       && !fs.existsSync(path.join(copyRoot, 'copy-bad-json-dst'))
       && fs.existsSync(path.join(badJsonDir, 'marker.txt')));
 
+  const nullRootDir = path.join(copyRoot, 'copy-null-root');
+  fs.mkdirSync(nullRootDir, { recursive: true });
+  fs.writeFileSync(path.join(nullRootDir, 'copy-null-root.json'), 'null', 'utf8');
+  const nullRootList = await settle(call('versions:list'));
+  ok('版本列表遇到根节点为 null 的版本 JSON 时跳过坏版本并保留其它版本',
+    !nullRootList.error && Array.isArray(nullRootList.value)
+      && !nullRootList.value.some((v) => v.id === 'copy-null-root' || v.id === 'copy-bad-json')
+      && nullRootList.value.some((v) => v.id === '1.0'));
+  let nullRootDetailError = '';
+  try { await call('versions:detail', 'copy-null-root'); } catch (e) { nullRootDetailError = e.message; }
+  ok('版本详情接口遇到根节点为 null 的版本 JSON 返回明确格式错误',
+    /版本 JSON 格式不正确/.test(nullRootDetailError));
+
   const copyCfgKeep = cfgFile + '.copy-keep';
   fs.renameSync(cfgFile, copyCfgKeep);
   fs.mkdirSync(cfgFile);
@@ -1245,7 +1258,7 @@ async function main() {
     checks: [
       {
         group: 'runtime', id: 'runtime', title: '运行环境', status: 'pass',
-        detail: `StartPro 1.5.75 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
+        detail: `StartPro 1.5.76 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
       },
       {
         group: 'java', id: 'match', title: 'Java 版本匹配', status: 'warn', detail: '当前版本需要 Java 21',
@@ -1260,7 +1273,7 @@ async function main() {
     'diagnostics:copyReport 重算评分并把脱敏诊断与全部启动器日志写入剪贴板',
     diagCopy && diagCopy.ok === true && diagCopy.score === 92 && diagCopy.lines >= 3 && diagCopy.selectedFile === 'all'
       && diagCopy.scopeLabel === '全部日志（含轮转历史）' && diagCopy.bytes === Buffer.byteLength(diagClip, 'utf8')
-      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.75')
+      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.76')
       && diagClip.includes('综合评分: 92 / 100（通过 1 · 警告 1 · 失败 0 · 提示 0）')
       && diagClip.includes('检查结论: 发现 1 个建议优化项')
       && diagClip.includes('日志范围: 全部日志（含轮转历史）') && diagClip.includes('附带日志行数: ')

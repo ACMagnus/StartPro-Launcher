@@ -8,7 +8,7 @@ const fsp = fs.promises;
 const os = require('os');
 const path = require('path');
 const assert = require('assert');
-const { validateVersionName, findDependentVersions, renameVersionOnDisk, mergeVersionJson, listLocalVersions, listLocalVersionsAsync, resolveLoader } = require('../core/version');
+const { validateVersionName, findDependentVersions, renameVersionOnDisk, mergeVersionJson, readVersionJson, listLocalVersions, listLocalVersionsAsync, resolveLoader } = require('../core/version');
 
 let passed = 0;
 function ok(name, cond) {
@@ -230,6 +230,47 @@ function makeVersion(gameDir, id, json, jar = 'jar') {
       syncLoaders['cycle-a'] === '' && syncLoaders['cycle-b'] === '' && asyncLoaders['cycle-a'] === '' && asyncLoaders['cycle-b'] === '');
     ok('原版与自定义名称加载器本身识别不受影响',
       syncLoaders['1.21.4'] === '' && syncLoaders['我的主加载器'] === 'Fabric' && syncLoaders['我的 Quilt 主版本'] === 'Quilt');
+
+    // 8. 损坏的版本 JSON 根节点（null / 数组 / 标量）：列表跳过坏条目，读取与合并给出明确错误，不拖垮其它版本
+    const gBadRoot = path.join(root, 'game-bad-root');
+    makeVersion(gBadRoot, 'good-1.21.4', { type: 'release', mainClass: 'net.minecraft.client.main.Main' });
+    makeVersion(gBadRoot, 'bad-dependent', { type: 'fabric', inheritsFrom: 'good-1.21.4' });
+    const badRoots = { 'bad-null': 'null', 'bad-array': '[]', 'bad-string': '"oops"', 'bad-number': '42', 'bad-bool': 'true', 'bad-syntax': '{' };
+    for (const [id, text] of Object.entries(badRoots)) {
+      const dir = path.join(gBadRoot, 'versions', id);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, `${id}.json`), text, 'utf8');
+      fs.writeFileSync(path.join(dir, `${id}.jar`), 'jar', 'utf8');
+    }
+    let syncList = [];
+    let syncErr = '';
+    try { syncList = listLocalVersions(gBadRoot); } catch (e) { syncErr = e.message; }
+    ok('同步版本列表跳过 null/数组/标量根节点的损坏版本，不影响合法版本',
+      syncErr === '' && syncList.map((v) => v.id).sort().join(',') === 'bad-dependent,good-1.21.4');
+    let asyncList = [];
+    let asyncErr = '';
+    try { asyncList = await listLocalVersionsAsync(gBadRoot); } catch (e) { asyncErr = e.message; }
+    ok('异步版本列表同样跳过根节点不是对象的损坏版本',
+      asyncErr === '' && asyncList.map((v) => v.id).sort().join(',') === 'bad-dependent,good-1.21.4');
+    const badReadErrors = {};
+    for (const id of ['bad-null', 'bad-array', 'bad-string', 'bad-bool', 'bad-syntax']) {
+      try { readVersionJson(id, gBadRoot); badReadErrors[id] = ''; } catch (e) { badReadErrors[id] = e.message; }
+    }
+    ok('readVersionJson 对根节点非对象与语法损坏版本给出明确中文错误',
+      /版本 JSON 格式不正确/.test(badReadErrors['bad-null']) && /版本 JSON 格式不正确/.test(badReadErrors['bad-array'])
+        && /版本 JSON 格式不正确/.test(badReadErrors['bad-string']) && /版本 JSON 格式不正确/.test(badReadErrors['bad-bool'])
+        && /版本 JSON 解析失败/.test(badReadErrors['bad-syntax']));
+    let mergeNullErr = '';
+    try { mergeVersionJson('bad-null', gBadRoot); } catch (e) { mergeNullErr = e.message; }
+    let mergeArrErr = '';
+    try { mergeVersionJson('bad-array', gBadRoot); } catch (e) { mergeArrErr = e.message; }
+    ok('mergeVersionJson 遇到根节点非对象的损坏版本不再抛出 TypeError',
+      /版本 JSON 格式不正确/.test(mergeNullErr) && /版本 JSON 格式不正确/.test(mergeArrErr));
+    let depErr = '';
+    let deps = [];
+    try { deps = await findDependentVersions(gBadRoot, 'good-1.21.4'); } catch (e) { depErr = e.message; }
+    ok('继承依赖查询遇到损坏版本 JSON 不崩溃并保留合法子版本',
+      depErr === '' && JSON.stringify(deps) === JSON.stringify(['bad-dependent']));
 
     console.log(`\n版本目录操作回归：${passed}/${passed} 通过`);
   } finally {
