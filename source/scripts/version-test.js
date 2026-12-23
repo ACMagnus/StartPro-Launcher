@@ -9,7 +9,7 @@ const os = require('os');
 const path = require('path');
 const assert = require('assert');
 const { spawn } = require('child_process');
-const { validateVersionName, findDependentVersions, renameVersionOnDisk, mergeVersionJson, readVersionJson, listLocalVersions, listLocalVersionsAsync, resolveLoader, cleanupStaleDeleteDirs } = require('../core/version');
+const { validateVersionName, findDependentVersions, renameVersionOnDisk, copyVersionOnDisk, mergeVersionJson, readVersionJson, listLocalVersions, listLocalVersionsAsync, resolveLoader, cleanupStaleDeleteDirs } = require('../core/version');
 
 let passed = 0;
 function ok(name, cond) {
@@ -273,6 +273,95 @@ function makeVersion(gameDir, id, json, jar = 'jar') {
     ok('继承依赖查询遇到损坏版本 JSON 不崩溃并保留合法子版本',
       depErr === '' && JSON.stringify(deps) === JSON.stringify(['bad-dependent']));
 
+    // 8.1 版本复制事务：先写隐藏暂存目录，完成后原子改名为目标；目标在提交前始终不出现
+    const gCopy = path.join(root, 'game-copy');
+    const vCopy = path.join(gCopy, 'versions');
+    makeVersion(gCopy, 'copy-src', { type: 'release', mainClass: 'net.minecraft.client.main.Main' });
+    fs.mkdirSync(path.join(vCopy, 'copy-src', 'mods'), { recursive: true });
+    fs.writeFileSync(path.join(vCopy, 'copy-src', 'mods', 'demo.jar'), 'copy-mod', 'utf8');
+    const origCp = fsp.cp;
+    let cpSeen = null;
+    let commitCalled = false;
+    fsp.cp = async function copyProbe(src, dest, options) {
+      if (!cpSeen) {
+        cpSeen = {
+          dest: String(dest),
+          base: path.basename(String(dest)),
+          targetExists: fs.existsSync(path.join(vCopy, 'copy-dst')),
+          markerExists: fs.existsSync(path.join(String(dest), '.spl-copying')),
+          src: String(src),
+        };
+      }
+      return origCp.call(this, src, dest, options);
+    };
+    let copyRes = null;
+    let copyErr = null;
+    try {
+      copyRes = await copyVersionOnDisk(gCopy, 'copy-src', 'copy-dst', { beforeCommit: () => { commitCalled = true; } });
+    } catch (e) {
+      copyErr = e;
+    } finally {
+      fsp.cp = origCp;
+    }
+    const copyDstPath = path.join(vCopy, 'copy-dst');
+    const copyJson = fs.existsSync(path.join(copyDstPath, 'copy-dst.json'))
+      ? JSON.parse(fs.readFileSync(path.join(copyDstPath, 'copy-dst.json'), 'utf8')) : null;
+    ok('复制版本先写入带标记的隐藏暂存目录，目标版本目录在提交前不存在',
+      !copyErr && !!cpSeen && /^\.spl-copying-\d+-\d+-[a-z0-9]{1,12}$/.test(cpSeen.base)
+        && path.dirname(cpSeen.dest) === vCopy && cpSeen.targetExists === false && cpSeen.markerExists === true);
+    ok('复制完成后原子提交目标目录并清理暂存标记，JSON/jar 与独立设置回调正常',
+      !!copyRes && copyRes.ok === true && copyRes.id === 'copy-dst' && commitCalled
+        && !!copyJson && copyJson.id === 'copy-dst'
+        && fs.existsSync(path.join(copyDstPath, 'copy-dst.jar'))
+        && !fs.existsSync(path.join(copyDstPath, 'copy-src.json'))
+        && !fs.existsSync(path.join(copyDstPath, 'copy-src.jar'))
+        && fs.readFileSync(path.join(copyDstPath, 'mods', 'demo.jar'), 'utf8') === 'copy-mod'
+        && !fs.existsSync(path.join(copyDstPath, '.spl-copying'))
+        && fs.existsSync(path.join(vCopy, 'copy-src', 'copy-src.json'))
+        && fs.readdirSync(vCopy).filter((n) => n.startsWith('.spl-copying-')).length === 0);
+
+    // 复制中途失败：清理本次暂存目录，不留下目标半成品
+    makeVersion(gCopy, 'copy-fail-src', { type: 'release' });
+    let failCopyErr = null;
+    fsp.cp = async function failingCopy(src, dest) {
+      fs.writeFileSync(path.join(String(dest), 'partial.bin'), 'partial', 'utf8');
+      throw new Error('mock ENOSPC');
+    };
+    try {
+      await copyVersionOnDisk(gCopy, 'copy-fail-src', 'copy-fail-dst');
+    } catch (e) {
+      failCopyErr = e;
+    } finally {
+      fsp.cp = origCp;
+    }
+    ok('复制中途写盘失败会回滚暂存目录且不留下目标版本半成品',
+      !!failCopyErr && /mock ENOSPC/.test(failCopyErr.message)
+        && !fs.existsSync(path.join(vCopy, 'copy-fail-dst'))
+        && fs.readdirSync(vCopy).filter((n) => n.startsWith('.spl-copying-')).length === 0
+        && fs.existsSync(path.join(vCopy, 'copy-fail-src', 'copy-fail-src.json')));
+
+    // 预检后目标被并发创建：提交前复查拒绝覆盖并保留对方内容
+    makeVersion(gCopy, 'copy-race-src', { type: 'release' });
+    const raceDst = path.join(vCopy, 'copy-race-dst');
+    let raceErr = null;
+    fsp.cp = async function racingCopy(src, dest, options) {
+      fs.mkdirSync(raceDst, { recursive: true });
+      fs.writeFileSync(path.join(raceDst, 'competitor.txt'), 'KEEP', 'utf8');
+      return origCp.call(this, src, dest, options);
+    };
+    try {
+      await copyVersionOnDisk(gCopy, 'copy-race-src', 'copy-race-dst');
+    } catch (e) {
+      raceErr = e;
+    } finally {
+      fsp.cp = origCp;
+    }
+    ok('复制提交前目标被并发创建时拒绝覆盖且保留已有目录内容',
+      !!raceErr && /同名版本已存在/.test(raceErr.message)
+        && fs.readFileSync(path.join(raceDst, 'competitor.txt'), 'utf8') === 'KEEP'
+        && !fs.existsSync(path.join(raceDst, 'copy-race-src.json'))
+        && fs.readdirSync(vCopy).filter((n) => n.startsWith('.spl-copying-')).length === 0);
+
     // 9. 清理版本删除残留临时目录：仅删除已退出进程生成的真实目录，跳过活动事务/存活进程/异常命名/软链接/无 JSON 目录
     const gCleanup = path.join(root, 'game-cleanup');
     const vCleanup = path.join(gCleanup, 'versions');
@@ -359,6 +448,57 @@ function makeVersion(gameDir, id, json, jar = 'jar') {
     await cleanupStaleDeleteDirs(path.join(root, 'no-such-dir')).then((r) => {
       ok('游戏目录不存在时清理返回空结果而不报错', r.removed.length === 0 && r.failed.length === 0);
     });
+
+    // 10. 清理版本复制残留暂存目录：带 .spl-copying 标记的已退出进程目录可回收，活动/存活/无标记/软链接/待恢复目录保留
+    const gCopyCleanup = path.join(root, 'game-copy-cleanup');
+    const vCopyCleanup = path.join(gCopyCleanup, 'versions');
+    fs.mkdirSync(vCopyCleanup, { recursive: true });
+    const staleCopyName = `.spl-copying-999999999-${Date.now()}-abcd1234`;
+    const staleCopyDir = path.join(vCopyCleanup, staleCopyName);
+    fs.mkdirSync(path.join(staleCopyDir, 'mods'), { recursive: true });
+    fs.writeFileSync(path.join(staleCopyDir, '.spl-copying'), 'spl-copy-v1\n', 'utf8');
+    fs.writeFileSync(path.join(staleCopyDir, 'mods', 'half.jar'), 'half', 'utf8');
+    const activeCopyName = `.spl-copying-999999998-${Date.now()}-efgh5678`;
+    const activeCopyDir = path.join(vCopyCleanup, activeCopyName);
+    fs.mkdirSync(activeCopyDir, { recursive: true });
+    fs.writeFileSync(path.join(activeCopyDir, '.spl-copying'), 'spl-copy-v1\n', 'utf8');
+    fs.writeFileSync(path.join(activeCopyDir, 'active.json'), '{}', 'utf8');
+    const aliveCopyChild = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 15000)'], { stdio: 'ignore' });
+    const aliveCopyName = `.spl-copying-${aliveCopyChild.pid}-${Date.now()}-alive123`;
+    const aliveCopyDir = path.join(vCopyCleanup, aliveCopyName);
+    fs.mkdirSync(aliveCopyDir, { recursive: true });
+    fs.writeFileSync(path.join(aliveCopyDir, '.spl-copying'), 'spl-copy-v1\n', 'utf8');
+    const unmarkedCopyName = `.spl-copying-999999997-${Date.now()}-nomark12`;
+    const unmarkedCopyDir = path.join(vCopyCleanup, unmarkedCopyName);
+    fs.mkdirSync(unmarkedCopyDir, { recursive: true });
+    fs.writeFileSync(path.join(unmarkedCopyDir, 'keep.txt'), 'keep', 'utf8');
+    const keepCopyName = `.spl-copying-999999996-${Date.now()}-keep1234`;
+    const keepCopyDir = path.join(vCopyCleanup, keepCopyName);
+    fs.mkdirSync(keepCopyDir, { recursive: true });
+    fs.writeFileSync(path.join(keepCopyDir, '.spl-copying'), 'spl-copy-v1\n', 'utf8');
+    fs.writeFileSync(path.join(keepCopyDir, '.spl-keep'), 'rollback-failed', 'utf8');
+    const outsideCopyDir = path.join(root, 'outside-copy-cleanup-target');
+    fs.mkdirSync(outsideCopyDir, { recursive: true });
+    fs.writeFileSync(path.join(outsideCopyDir, 'keep.txt'), 'outside-keep', 'utf8');
+    let copyLinkName = '';
+    try {
+      copyLinkName = `.spl-copying-999999995-${Date.now()}-link1234`;
+      fs.symlinkSync(outsideCopyDir, path.join(vCopyCleanup, copyLinkName), 'dir');
+    } catch {
+      copyLinkName = '';
+    }
+    let copyCleanRes;
+    try {
+      copyCleanRes = await cleanupStaleDeleteDirs(gCopyCleanup, { active: new Set([activeCopyName]) });
+    } finally {
+      aliveCopyChild.kill();
+    }
+    ok('清理复制残留只移除带标记且进程已退出的真实暂存目录，保留活动/存活/无标记/待恢复/软链接目录',
+      copyCleanRes.removed.length === 1 && copyCleanRes.removed[0] === staleCopyName && copyCleanRes.failed.length === 0
+        && !fs.existsSync(staleCopyDir) && fs.existsSync(activeCopyDir) && fs.existsSync(aliveCopyDir)
+        && fs.existsSync(unmarkedCopyDir) && fs.existsSync(keepCopyDir)
+        && (!copyLinkName || fs.existsSync(path.join(vCopyCleanup, copyLinkName)))
+        && fs.readFileSync(path.join(outsideCopyDir, 'keep.txt'), 'utf8') === 'outside-keep');
 
     console.log(`\n版本目录操作回归：${passed}/${passed} 通过`);
   } finally {

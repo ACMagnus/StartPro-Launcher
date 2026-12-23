@@ -101,7 +101,7 @@ const logInfo = (scope, message, meta) => logEvent('info', scope, message, meta)
 const logWarn = (scope, message, meta) => logEvent('warn', scope, message, meta);
 const logDebug = (scope, message, meta) => logEvent('debug', scope, message, meta);
 
-/** 清理上次异常退出/临时目录删除失败留下的 .spl-deleting-*，返回并记录结果；同一游戏目录并发调用复用同一次清理 */
+/** 清理上次异常退出留下的版本临时目录（.spl-deleting-* / .spl-copying-*），返回并记录结果；同一游戏目录并发调用复用同一次清理 */
 function sweepStaleVersionDeletes(gameDir) {
   const key = path.resolve(String(gameDir || ''));
   let run = versionCleanupRuns.get(key);
@@ -109,14 +109,14 @@ function sweepStaleVersionDeletes(gameDir) {
     run = versionMod.cleanupStaleDeleteDirs(gameDir, { active: activeVersionDeletes })
       .then((r) => {
         if (r.removed.length || r.failed.length) {
-          logEvent(r.failed.length ? 'warn' : 'info', 'version', '清理版本删除临时目录', {
+          logEvent(r.failed.length ? 'warn' : 'info', 'version', '清理版本临时目录', {
             gameDir: key, removed: r.removed, failed: r.failed,
           });
         }
         return r;
       })
       .catch((err) => {
-        logWarn('version', '清理版本删除临时目录失败', { gameDir: key, error: String((err && err.message) || err) });
+        logWarn('version', '清理版本临时目录失败', { gameDir: key, error: String((err && err.message) || err) });
         return { removed: [], failed: [] };
       })
       .finally(() => { versionCleanupRuns.delete(key); });
@@ -1244,59 +1244,15 @@ function registerIpc() {
     if (isVersionBusy(id)) throw new Error('该版本正在启动或运行中，请先结束游戏');
     const gameDir = config.get('gameDir');
     const name = String(newName || '').trim();
-    const invalid = versionMod.validateVersionName(name);
-    if (invalid) throw new Error(invalid);
-    if (name === id) throw new Error('新版本名称不能和原版本相同');
-    const src = versionMod.versionDir(gameDir, id);
-    const dst = versionMod.versionDir(gameDir, name);
-    const srcStat = await fsp.stat(src).catch(() => null);
-    if (!srcStat) throw new Error('版本不存在');
-    if (!srcStat.isDirectory()) throw new Error('版本目录不是文件夹，无法复制');
-    const srcJson = path.join(src, `${id}.json`);
-    const srcJsonEntry = await fsp.lstat(srcJson).catch(() => null);
-    if (!srcJsonEntry) throw new Error('版本缺少版本 JSON，无法复制');
-    if (!srcJsonEntry.isFile()) throw new Error('版本 JSON 不是普通文件，无法复制');
-    const dstEntry = await fsp.lstat(dst).catch(() => null);
-    if (dstEntry) throw new Error('同名版本已存在');
-    // 版本目录本身可能是软链接：必须复制真实目录内容，否则会复制出指向原版本的链接并改坏原版本
-    const srcReal = await fsp.realpath(src);
-    let touchedDst = false;
-    try {
-      // 目标目录由本次操作以 mkdir 排他方式创建：先占用再复制内容，
-      // 避免目标在 lstat 预检后被其它操作创建时，复制失败回滚误删已有同名版本目录。
-      try {
-        await fsp.mkdir(dst);
-        touchedDst = true;
-      } catch (err) {
-        if (err && err.code === 'EEXIST') throw new Error('同名版本已存在');
-        throw new Error('无法创建版本目录：' + String((err && err.message) || err));
-      }
-      // 目标目录刚由 mkdir 排他创建且为空，逐项复制到该目录；不使用 errorOnExist 避免把顶层目录本身当成冲突
-      await fsp.cp(srcReal, dst, { recursive: true, force: false });
-      // 重命名 jar 与 json
-      for (const ext of ['json', 'jar']) {
-        const from = path.join(dst, `${id}.${ext}`);
-        const to = path.join(dst, `${name}.${ext}`);
-        if (fs.existsSync(from)) await fsp.rename(from, to);
-      }
-      const jsonPath = path.join(dst, `${name}.json`);
-      let j;
-      try {
-        j = JSON.parse(await fsp.readFile(jsonPath, 'utf8'));
-      } catch (err) {
-        throw new Error(`版本 JSON 解析失败，无法复制：${(err && err.message) || err}`);
-      }
-      if (!j || typeof j !== 'object' || Array.isArray(j)) throw new Error('版本 JSON 格式不正确，无法复制');
-      j.id = name;
-      await fsp.writeFile(jsonPath, JSON.stringify(j, null, 4) + '\n', 'utf8');
-      // 复制原版本的独立设置（尤其是版本隔离），否则副本行为会与原版不一致
-      const vs = config.get('versionSettings') || {};
-      if (vs[id]) saveConfigPatch({ versionSettings: { ...vs, [name]: { ...vs[id] } } });
-      return { ok: true, id: name };
-    } catch (err) {
-      if (touchedDst) await fsp.rm(dst, { recursive: true, force: true }).catch(() => {});
-      throw err;
-    }
+    // 复制流程在隐藏暂存目录完成后再原子改名为目标版本；配置保存作为提交步骤，失败会回滚副本目录
+    const r = await versionMod.copyVersionOnDisk(gameDir, id, name, {
+      beforeCommit: () => {
+        // 复制原版本的独立设置（尤其是版本隔离），否则副本行为会与原版不一致
+        const vs = config.get('versionSettings') || {};
+        if (vs[id]) saveConfigPatch({ versionSettings: { ...vs, [name]: { ...vs[id] } } });
+      },
+    });
+    return { ok: true, id: r.id };
   });
   handle('versions:rename', async (e, id, newName) => {
     if (isVersionBusy(id)) throw new Error('该版本正在启动或运行中，请先结束游戏');
@@ -1501,7 +1457,7 @@ function registerIpc() {
     if (!acc || acc.type !== 'msa' || !acc.accessToken) return { ok: false };
     try {
       const res = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.83' },
+        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.84' },
         signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) return { ok: false };

@@ -437,6 +437,99 @@ async function renameVersionOnDisk(gameDir, id, newName, opts = {}) {
   return { id: name, oldId: id, updatedDependents: dependents };
 }
 
+/** 版本复制暂存目录：在隐藏目录里完成全部复制与改写后再原子改名为目标版本，避免中断留下半成品目标目录 */
+const STALE_COPY_DIR_RE = /^\.spl-copying-(\d+)-(\d+)-([a-z0-9]{1,12})$/;
+const COPY_STAGING_MARKER = '.spl-copying';
+const activeCopyDirs = new Set();
+
+async function copyVersionOnDisk(gameDir, id, newName, opts = {}) {
+  const name = String(newName == null ? '' : newName).trim();
+  const invalid = validateVersionName(name);
+  if (invalid) throw new Error(invalid);
+  if (name === id) throw new Error('新版本名称不能和原版本相同');
+  const errMsg = (e) => String((e && e.message) || e || '未知错误');
+  const src = versionDir(gameDir, id);
+  const dst = versionDir(gameDir, name);
+  const srcStat = await fsp.stat(src).catch(() => null);
+  if (!srcStat) throw new Error('版本不存在');
+  if (!srcStat.isDirectory()) throw new Error('版本目录不是文件夹，无法复制');
+  const srcJson = path.join(src, `${id}.json`);
+  const srcJsonEntry = await fsp.lstat(srcJson).catch(() => null);
+  if (!srcJsonEntry) throw new Error('版本缺少版本 JSON，无法复制');
+  if (!srcJsonEntry.isFile()) throw new Error('版本 JSON 不是普通文件，无法复制');
+  const dstEntry = await fsp.lstat(dst).catch(() => null);
+  if (dstEntry) throw new Error('同名版本已存在');
+  // 版本目录本身可能是软链接：必须复制真实目录内容，否则会复制出指向原版本的链接并改坏原版本
+  const srcReal = await fsp.realpath(src);
+  const root = versionsDir(gameDir);
+  let stagingName = '';
+  let staging = '';
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const cand = `.spl-copying-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    const dir = path.join(root, cand);
+    try {
+      await fsp.mkdir(dir);
+      stagingName = cand;
+      staging = dir;
+      break;
+    } catch (err) {
+      if (err && err.code === 'EEXIST') continue;
+      throw new Error('无法创建版本临时目录：' + errMsg(err));
+    }
+  }
+  if (!staging) throw new Error('无法创建版本临时目录');
+  activeCopyDirs.add(stagingName);
+  let committed = false;
+  try {
+    // 标记本次复制生成的暂存目录：强杀/断电后下一进程凭标记与严格命名格式安全回收，不误删普通目录
+    await fsp.writeFile(path.join(staging, COPY_STAGING_MARKER), `spl-copy-v1\npid=${process.pid}\n`, 'utf8');
+    // 目标目录在预检后并发出现时绝不覆盖它；全部内容先写进本次独占创建的隐藏暂存目录
+    await fsp.cp(srcReal, staging, { recursive: true, force: false });
+    // 在暂存目录内先完成 json/jar 改名与 id 改写，目标版本目录在提交前始终不存在
+    for (const ext of ['json', 'jar']) {
+      const from = path.join(staging, `${id}.${ext}`);
+      const to = path.join(staging, `${name}.${ext}`);
+      if (fs.existsSync(from)) await fsp.rename(from, to);
+    }
+    const jsonPath = path.join(staging, `${name}.json`);
+    let j;
+    try {
+      j = JSON.parse(await fsp.readFile(jsonPath, 'utf8'));
+    } catch (err) {
+      throw new Error(`版本 JSON 解析失败，无法复制：${errMsg(err)}`);
+    }
+    if (!j || typeof j !== 'object' || Array.isArray(j)) throw new Error('版本 JSON 格式不正确，无法复制');
+    j.id = name;
+    await fsp.writeFile(jsonPath, JSON.stringify(j, null, 4) + '\n', 'utf8');
+    // 提交前再次检查目标，挡住预检之后并发出现的同名版本或失效软链接
+    const dstNow = await fsp.lstat(dst).catch(() => null);
+    if (dstNow) throw new Error('同名版本已存在');
+    try {
+      await fsp.rename(staging, dst);
+    } catch (err) {
+      const exists = await fsp.lstat(dst).catch(() => null);
+      if (exists) throw new Error('同名版本已存在');
+      throw new Error('无法创建版本目录：' + errMsg(err));
+    }
+    committed = true;
+    await fsp.unlink(path.join(dst, COPY_STAGING_MARKER)).catch(() => {});
+    // 调用方在副本目录完整落盘后提交关联配置；提交失败会删除副本，磁盘与配置保持一致
+    if (typeof opts.beforeCommit === 'function') {
+      await opts.beforeCommit({ id: name, oldId: id });
+    }
+    return { ok: true, id: name };
+  } catch (err) {
+    const target = committed ? dst : staging;
+    try {
+      const st = await fsp.lstat(target);
+      if (!st.isSymbolicLink() && st.isDirectory()) await fsp.rm(target, { recursive: true, force: true });
+    } catch {}
+    throw err;
+  } finally {
+    activeCopyDirs.delete(stagingName);
+  }
+}
+
 /** 版本删除临时目录：与 main.js 中 versions:delete 的命名格式保持一致 */
 const STALE_DELETE_DIR_RE = /^\.spl-deleting-(\d+)-(\d+)-([a-z0-9]{1,12})$/;
 const STALE_DELETE_MIN_TS = 1577836800000; // 2020-01-01，用于排除明显不是本启动器生成的目录名
@@ -452,9 +545,10 @@ function isPidAlive(pid) {
 }
 
 /**
- * 清理版本删除流程留下的隐藏临时目录（.spl-deleting-<pid>-<timestamp>-<random>）。
- * 仅在确认是 SPL 生成格式、真实目录（非软链接）、内部含版本 JSON，且对应进程已退出/不在当前删除集合时删除，
- * 避免误删用户目录或正在进行的删除事务。失败项返回给调用方记录日志，不抛出中断版本列表。
+ * 清理版本删除/复制流程留下的隐藏临时目录（.spl-deleting-* 与 .spl-copying-*）。
+ * 仅在确认是 SPL 生成格式、真实目录（非软链接）、对应进程已退出/不在当前活动集合时删除；
+ * 删除目录内部需有版本 JSON，复制暂存目录内部需有本次复制写入的 .spl-copying 标记，
+ * 避免误删用户目录或正在进行的版本事务。失败项返回给调用方记录日志，不抛出中断版本列表。
  */
 async function cleanupStaleDeleteDirs(gameDir, opts = {}) {
   const result = { removed: [], failed: [] };
@@ -469,14 +563,17 @@ async function cleanupStaleDeleteDirs(gameDir, opts = {}) {
   const active = opts.active instanceof Set ? opts.active : null;
   const now = Date.now();
   for (const ent of entries) {
-    const m = STALE_DELETE_DIR_RE.exec(ent.name);
+    const deleteMatch = STALE_DELETE_DIR_RE.exec(ent.name);
+    const copyMatch = deleteMatch ? null : STALE_COPY_DIR_RE.exec(ent.name);
+    const m = deleteMatch || copyMatch;
     if (!m) continue;
     const pid = Number(m[1]);
     const ts = Number(m[2]);
     if (!Number.isSafeInteger(pid) || !Number.isFinite(ts) || ts < STALE_DELETE_MIN_TS || ts > now + 86400000) continue;
     if (active && active.has(ent.name)) continue;
-    // 当前进程里不在 active 集合的临时目录属于此前残留（当前新删除会在 rename 前加入 active）；
-    // 其它进程仍在运行则跳过，避免误删另一个启动器实例正在进行的删除。
+    if (copyMatch && activeCopyDirs.has(ent.name)) continue;
+    // 当前进程里不在 active 集合的临时目录属于此前残留（当前新删除/复制会在开始时加入 active）；
+    // 其它进程仍在运行则跳过，避免误删另一个启动器实例正在进行的版本事务。
     if (pid !== process.pid && isPidAlive(pid)) continue;
     const target = path.join(dir, ent.name);
     let st;
@@ -495,9 +592,15 @@ async function cleanupStaleDeleteDirs(gameDir, opts = {}) {
     }
     // 回滚失败待人工恢复的目录带 .spl-keep 标记，任何情况下都不自动删除
     if (names.some((n) => n.isFile() && n.name === '.spl-keep')) continue;
-    // 要求含有至少一个版本 JSON（忽略常见系统文件），降低误删碰巧同名前缀目录的风险
-    const hasVersionJson = names.some((n) => n.isFile() && /\.json$/i.test(n.name) && !/^(desktop\.ini|thumbs\.db\.json)$/i.test(n.name));
-    if (!hasVersionJson) continue;
+    if (copyMatch) {
+      // 复制暂存目录必须带有启动时写入的标记；刚 mkdir 就被强杀的极小空目录也允许回收
+      const hasMarker = names.some((n) => n.isFile() && n.name === COPY_STAGING_MARKER);
+      if (!hasMarker && names.length > 0) continue;
+    } else {
+      // 要求含有至少一个版本 JSON（忽略常见系统文件），降低误删碰巧同名前缀目录的风险
+      const hasVersionJson = names.some((n) => n.isFile() && /\.json$/i.test(n.name) && !/^(desktop\.ini|thumbs\.db\.json)$/i.test(n.name));
+      if (!hasVersionJson) continue;
+    }
     try {
       await fsp.rm(target, { recursive: true, force: true });
       result.removed.push(ent.name);
@@ -521,6 +624,7 @@ module.exports = {
   validateVersionName,
   findDependentVersions,
   renameVersionOnDisk,
+  copyVersionOnDisk,
   listLocalVersions,
   listLocalVersionsAsync,
   readVersionJson,

@@ -586,7 +586,24 @@ async function main() {
   fs.writeFileSync(path.join(copySrcDir, `${copySrcName}.jar`), 'copy-jar-content', 'utf8');
   fs.writeFileSync(path.join(copySrcDir, 'mods', 'demo.jar'), 'copy-mod-content', 'utf8');
   await call('versions:settings:set', copySrcName, { windowMode: 'custom', windowWidth: 1000, windowHeight: 600, jvmArgs: '-Dcopy.test=1' });
-  const copyOkRes = await settle(call('versions:copy', copySrcName, copyDstName));
+  let copyStagingSeen = null;
+  const origCopyCp = fs.promises.cp;
+  fs.promises.cp = async function copyStagingProbe(src, dest, opts) {
+    if (!copyStagingSeen && path.dirname(String(dest)) === copyRoot) {
+      copyStagingSeen = {
+        base: path.basename(String(dest)),
+        targetExists: fs.existsSync(copyDstDir),
+        markerExists: fs.existsSync(path.join(String(dest), '.spl-copying')),
+      };
+    }
+    return origCopyCp.call(this, src, dest, opts);
+  };
+  let copyOkRes;
+  try {
+    copyOkRes = await settle(call('versions:copy', copySrcName, copyDstName));
+  } finally {
+    fs.promises.cp = origCopyCp;
+  }
   let copiedJson = null;
   try { copiedJson = JSON.parse(fs.readFileSync(path.join(copyDstDir, `${copyDstName}.json`), 'utf8')); } catch {}
   const copiedSettings = await call('versions:settings:get', copyDstName);
@@ -599,6 +616,51 @@ async function main() {
       && fs.existsSync(path.join(copySrcDir, `${copySrcName}.json`))
       && copiedSettings.windowMode === 'custom' && copiedSettings.windowWidth === 1000
       && copiedSettings.jvmArgs === '-Dcopy.test=1');
+  ok('复制版本在隐藏暂存目录中完成，提交前目标目录不存在且暂存标记随成功提交清理',
+    !!copyStagingSeen && /^\.spl-copying-\d+-\d+-[a-z0-9]{1,12}$/.test(copyStagingSeen.base)
+      && copyStagingSeen.targetExists === false && copyStagingSeen.markerExists === true
+      && !fs.existsSync(path.join(copyDstDir, '.spl-copying'))
+      && fs.readdirSync(copyRoot).filter((n) => n.startsWith('.spl-copying-')).length === 0);
+
+  // 正在复制中的暂存目录不能被 versions:list 触发的后台残留清理误删
+  const slowCopySrcName = 'copy-slow-src';
+  const slowCopySrcDir = path.join(copyRoot, slowCopySrcName);
+  fs.mkdirSync(slowCopySrcDir, { recursive: true });
+  fs.writeFileSync(path.join(slowCopySrcDir, `${slowCopySrcName}.json`),
+    JSON.stringify({ id: slowCopySrcName, type: 'release', mainClass: 'net.minecraft.client.main.Main' }), 'utf8');
+  fs.writeFileSync(path.join(slowCopySrcDir, `${slowCopySrcName}.jar`), 'slow-copy-jar', 'utf8');
+  let slowCopyStagingPath = '';
+  let signalSlowCopy = null;
+  let releaseSlowCopy = null;
+  const slowCopyStarted = new Promise((r) => { signalSlowCopy = r; });
+  const slowCopyGate = new Promise((r) => { releaseSlowCopy = r; });
+  fs.promises.cp = async function slowCopyProbe(src, dest, opts) {
+    if (!slowCopyStagingPath && path.dirname(String(dest)) === copyRoot && path.basename(String(dest)).startsWith('.spl-copying-')) {
+      slowCopyStagingPath = String(dest);
+      signalSlowCopy();
+      await slowCopyGate;
+    }
+    return origCopyCp.call(this, src, dest, opts);
+  };
+  let slowCopyRes = null;
+  try {
+    const slowCopyPromise = settle(call('versions:copy', slowCopySrcName, 'copy-slow-dst'));
+    await slowCopyStarted;
+    await call('versions:list');
+    await sleep(150);
+    const stagingPreserved = !!slowCopyStagingPath && fs.existsSync(slowCopyStagingPath);
+    releaseSlowCopy();
+    slowCopyRes = await slowCopyPromise;
+    ok('复制进行中的隐藏暂存目录不会被版本列表触发的残留清理误删，提交后可正常完成',
+      stagingPreserved && !!slowCopyRes.value && slowCopyRes.value.ok === true
+        && fs.existsSync(path.join(copyRoot, 'copy-slow-dst', 'copy-slow-dst.json'))
+        && !fs.existsSync(slowCopyStagingPath));
+  } finally {
+    if (releaseSlowCopy) releaseSlowCopy();
+    fs.promises.cp = origCopyCp;
+  }
+  await call('versions:delete', 'copy-slow-dst');
+  await call('versions:delete', slowCopySrcName);
 
   const linkedTarget = path.join(tmp, 'copy-linked-target');
   const linkedName = 'copy-linked';
@@ -987,6 +1049,19 @@ async function main() {
   ok('versions:list 后台自动清理已退出进程的删除临时目录且存档列表不出现幽灵存档',
     !fs.existsSync(staleSweepDir) && listWithSweep.some((v) => v.id === '1.0')
       && !savesWithSweep.some((s) => s.folder === '幽灵世界' || String(s.versionId).startsWith('.spl-deleting-')));
+
+  // 4.2.2b 版本复制残留暂存目录：强制退出后遗留的 .spl-copying-* 由列表刷新自动回收，不显示为版本
+  const staleCopySweepName = `.spl-copying-999999999-${Date.now()}-sweep123`;
+  const staleCopySweepDir = path.join(copyRoot, staleCopySweepName);
+  fs.mkdirSync(path.join(staleCopySweepDir, 'mods'), { recursive: true });
+  fs.writeFileSync(path.join(staleCopySweepDir, '.spl-copying'), 'spl-copy-v1\n', 'utf8');
+  fs.writeFileSync(path.join(staleCopySweepDir, 'mods', 'half.jar'), 'half', 'utf8');
+  const listWithCopySweep = await call('versions:list');
+  const copySweepDeadline = Date.now() + 3000;
+  while (fs.existsSync(staleCopySweepDir) && Date.now() < copySweepDeadline) await sleep(20);
+  ok('versions:list 后台自动清理已退出进程的复制暂存目录且不将其显示为版本',
+    !fs.existsSync(staleCopySweepDir) && listWithCopySweep.some((v) => v.id === '1.0')
+      && !listWithCopySweep.some((v) => String(v.id).startsWith('.spl-copying-')));
 
   const activeDeleteName = 'delete-active-guard';
   const activeDeleteDir = path.join(copyRoot, activeDeleteName);
@@ -1410,7 +1485,7 @@ async function main() {
     checks: [
       {
         group: 'runtime', id: 'runtime', title: '运行环境', status: 'pass',
-        detail: `StartPro 1.5.83 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
+        detail: `StartPro 1.5.84 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
       },
       {
         group: 'java', id: 'match', title: 'Java 版本匹配', status: 'warn', detail: '当前版本需要 Java 21',
@@ -1425,7 +1500,7 @@ async function main() {
     'diagnostics:copyReport 重算评分并把脱敏诊断与全部启动器日志写入剪贴板',
     diagCopy && diagCopy.ok === true && diagCopy.score === 92 && diagCopy.lines >= 3 && diagCopy.selectedFile === 'all'
       && diagCopy.scopeLabel === '全部日志（含轮转历史）' && diagCopy.bytes === Buffer.byteLength(diagClip, 'utf8')
-      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.83')
+      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.84')
       && diagClip.includes('综合评分: 92 / 100（通过 1 · 警告 1 · 失败 0 · 提示 0）')
       && diagClip.includes('检查结论: 发现 1 个建议优化项')
       && diagClip.includes('日志范围: 全部日志（含轮转历史）') && diagClip.includes('附带日志行数: ')

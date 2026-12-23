@@ -1,8 +1,8 @@
 {
-  "version": "1.5.83",
-  "notes": "修复整合包与 OptiFine 安装器 Java 选择：四个整合包入口统一通过 resolveJava 按基础游戏版本解析兼容 Java（设置中匹配的手动 Java → 已安装 Java → 本机探测 → 自动安装 Temurin），Modrinth / CurseForge 的 Forge 与 NeoForge 安装器不再固定使用最高版本 Java；CurseForge 先安装基础游戏再解析安装器 Java 并使用 installBase:false；OptiFine 安装改用 resolveJavaForVersion()，尊重手动 Java 8/25、缺 Java 自动安装并按主版本决定 --add-exports。modrinth-test 19→20、curseforge-test 29→30、java-test 22→23、main-launch-test 178→182 项，新增用例在 1.5.82 旧代码上复现失败；修复后 32 组离线回归三环境、六环境 117 步界面冒烟、1.21.4 真实网络自检与发行完整性校验 14/14 全部通过。",
-  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.83/StartPro-Launcher-1.5.83.zip",
-  "sha256": "74b4bba13e3e9d496c3852b250bcd8eb1f288bdc1c57c763ffca499dbb9697ee",
-  "size": 105537898,
+  "version": "1.5.84",
+  "notes": "修复版本复制中断后残留半成品版本目录：versions:copy 改为先在 versions/.spl-copying-<pid>-<时间戳>-<随机串> 隐藏暂存目录写入 .spl-copying 标记并完成 JSON/jar 改名与 id 改写，提交前再次检查目标冲突后把暂存目录原子重命名为目标版本，成功后再清理标记并保存配置；失败只清理本次暂存目录，已提交后配置保存失败则回滚目标目录。启动清理与 versions:list 扩展回收 .spl-copying-* 复制暂存（要求严格命名、真实目录非软链接、非活动/存活进程、非 .spl-keep 且含标记或为空目录），不显示为版本。version-test 63→68、main-launch-test 182→185 项，新增用例在 1.5.83 旧代码上复现失败；SIGKILL 探针确认旧版留下半成品 copy-dst、新版仅留隐藏暂存并可被回收；修复后 32 组离线回归四环境、六环境 117 步界面冒烟、1.21.4 真实网络自检与发行完整性校验 14/14 全部通过。",
+  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.84/StartPro-Launcher-1.5.84.zip",
+  "sha256": "04a7921d59a078ecd7c010a3490af8ecbdbcaa47f7078264c61639067c6e4bb8",
+  "size": 105539561,
   "publishedAt": "2026-12-24"
 }
