@@ -826,6 +826,48 @@ async function main() {
       && deleteSettingsAfterFail.windowWidth === 1010
       && deleteStagingAfterFail.length === 0);
 
+  // 4.2.1b 回滚失败：把目录改名为 .spl-recover-* 并写保留标记，避免后续自动清理删掉待人工恢复的版本
+  const rollbackFailName = 'delete-rollback-fail';
+  const rollbackFailDir = path.join(copyRoot, rollbackFailName);
+  fs.mkdirSync(rollbackFailDir, { recursive: true });
+  fs.writeFileSync(path.join(rollbackFailDir, `${rollbackFailName}.json`),
+    JSON.stringify({ id: rollbackFailName, type: 'release', mainClass: 'net.minecraft.client.main.Main' }), 'utf8');
+  fs.writeFileSync(path.join(rollbackFailDir, 'keep-save.dat'), 'recover-me', 'utf8');
+  const rollbackCfgKeep = cfgFile + '.rollback-keep';
+  fs.renameSync(cfgFile, rollbackCfgKeep);
+  fs.mkdirSync(cfgFile);
+  const origRenameRollback = fs.promises.rename;
+  let rollbackRenameInjected = false;
+  fs.promises.rename = async function patchedRollbackRename(from, to) {
+    if (!rollbackRenameInjected && String(from).includes('.spl-deleting-') && String(to) === rollbackFailDir) {
+      rollbackRenameInjected = true;
+      const err = new Error('mock EBUSY');
+      err.code = 'EBUSY';
+      throw err;
+    }
+    return origRenameRollback.call(this, from, to);
+  };
+  let rollbackFailRes;
+  try {
+    rollbackFailRes = await settle(call('versions:delete', rollbackFailName));
+  } finally {
+    fs.promises.rename = origRenameRollback;
+    fs.rmdirSync(cfgFile);
+    fs.renameSync(rollbackCfgKeep, cfgFile);
+  }
+  const recoverDirs = fs.readdirSync(copyRoot).filter((n) => n.startsWith('.spl-recover-'));
+  const recoverDir = recoverDirs.length === 1 ? path.join(copyRoot, recoverDirs[0]) : '';
+  await call('versions:list');
+  await sleep(80);
+  ok('删除版本回滚失败时保留目录为 .spl-recover-* 并写 .spl-keep 标记，后续版本列表清理不会删除它',
+    !!rollbackFailRes.error && /回滚失败/.test(rollbackFailRes.error.message || '')
+      && /请手动检查 \.spl-recover-/.test(rollbackFailRes.error.message || '')
+      && !fs.existsSync(rollbackFailDir) && recoverDirs.length === 1
+      && fs.existsSync(path.join(recoverDir, 'keep-save.dat'))
+      && fs.existsSync(path.join(recoverDir, 'delete-rollback-fail.json'))
+      && fs.readFileSync(path.join(recoverDir, '.spl-keep'), 'utf8') === 'rollback-failed');
+  if (recoverDir) fs.rmSync(recoverDir, { recursive: true, force: true });
+
   const deleteOkRes = await settle(call('versions:delete', deleteName));
   const deleteCfgAfterOk = await call('settings:get');
   const deleteSettingsAfterOk = await call('versions:settings:get', deleteName);
@@ -878,6 +920,64 @@ async function main() {
   for (const name of deleteWarnStaging) {
     try { fs.rmSync(path.join(copyRoot, name), { recursive: true, force: true }); } catch {}
   }
+
+  // 4.2.2 版本删除残留临时目录：列表刷新/启动清理会回收已退出进程的目录，但不误删正在提交的删除，也不显示其中的幽灵存档
+  const staleSweepName = `.spl-deleting-999999999-${Date.now()}-sweep123`;
+  const staleSweepDir = path.join(copyRoot, staleSweepName);
+  fs.mkdirSync(path.join(staleSweepDir, 'saves', '幽灵世界'), { recursive: true });
+  fs.writeFileSync(path.join(staleSweepDir, 'ghost.json'),
+    JSON.stringify({ id: 'ghost', type: 'release', mainClass: 'net.minecraft.client.main.Main' }), 'utf8');
+  fs.writeFileSync(path.join(staleSweepDir, 'saves', '幽灵世界', 'level.dat'), 'ghost', 'utf8');
+  const listWithSweep = await call('versions:list');
+  const savesWithSweep = await call('saves:list');
+  const sweepDeadline = Date.now() + 3000;
+  while (fs.existsSync(staleSweepDir) && Date.now() < sweepDeadline) await sleep(20);
+  ok('versions:list 后台自动清理已退出进程的删除临时目录且存档列表不出现幽灵存档',
+    !fs.existsSync(staleSweepDir) && listWithSweep.some((v) => v.id === '1.0')
+      && !savesWithSweep.some((s) => s.folder === '幽灵世界' || String(s.versionId).startsWith('.spl-deleting-')));
+
+  const activeDeleteName = 'delete-active-guard';
+  const activeDeleteDir = path.join(copyRoot, activeDeleteName);
+  fs.mkdirSync(path.join(activeDeleteDir, 'saves', '运行中世界'), { recursive: true });
+  fs.writeFileSync(path.join(activeDeleteDir, `${activeDeleteName}.json`),
+    JSON.stringify({ id: activeDeleteName, type: 'release', mainClass: 'net.minecraft.client.main.Main' }), 'utf8');
+  fs.writeFileSync(path.join(activeDeleteDir, 'saves', '运行中世界', 'level.dat'), 'active', 'utf8');
+  await call('settings:set', { version: activeDeleteName });
+  const origRmActive = fs.promises.rm;
+  let activeStagingPath = '';
+  let releaseActiveRm = null;
+  let activeRmStartedResolve = null;
+  const activeRmStarted = new Promise((resolve) => { activeRmStartedResolve = resolve; });
+  fs.promises.rm = async function patchedActiveRm(target, opts) {
+    if (!activeStagingPath && String(target).includes('.spl-deleting-')) {
+      activeStagingPath = String(target);
+      activeRmStartedResolve();
+      await new Promise((resolve) => { releaseActiveRm = resolve; });
+    }
+    return origRmActive.call(this, target, opts);
+  };
+  let activeDeleteRes;
+  let activeListDuring = [];
+  let activeSavesDuring = [];
+  let activeStagingAliveDuring = false;
+  try {
+    const deleting = settle(call('versions:delete', activeDeleteName));
+    await Promise.race([activeRmStarted, sleep(1500)]);
+    activeListDuring = await call('versions:list');
+    activeSavesDuring = await call('saves:list');
+    activeStagingAliveDuring = !!activeStagingPath && fs.existsSync(activeStagingPath);
+    if (releaseActiveRm) releaseActiveRm();
+    activeDeleteRes = await deleting;
+  } finally {
+    fs.promises.rm = origRmActive;
+    if (releaseActiveRm) releaseActiveRm();
+  }
+  ok('版本列表清理残留时不会误删正在提交的版本删除目录，删除期间存档列表也不显示其中的幽灵存档',
+    !!activeStagingPath && activeStagingAliveDuring
+      && !!activeDeleteRes && !!activeDeleteRes.value && activeDeleteRes.value.ok === true
+      && !fs.existsSync(activeStagingPath)
+      && activeListDuring.some((v) => v.id === '1.0')
+      && !activeSavesDuring.some((s) => s.folder === '运行中世界' || String(s.versionId).startsWith('.spl-deleting-')));
   await call('settings:set', { version: '1.0' });
 
   // 4.3 版本设置里的直连服务器地址：保存时校验 IPv6/端口，非法地址不落盘
@@ -1258,7 +1358,7 @@ async function main() {
     checks: [
       {
         group: 'runtime', id: 'runtime', title: '运行环境', status: 'pass',
-        detail: `StartPro 1.5.77 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
+        detail: `StartPro 1.5.78 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
       },
       {
         group: 'java', id: 'match', title: 'Java 版本匹配', status: 'warn', detail: '当前版本需要 Java 21',
@@ -1273,7 +1373,7 @@ async function main() {
     'diagnostics:copyReport 重算评分并把脱敏诊断与全部启动器日志写入剪贴板',
     diagCopy && diagCopy.ok === true && diagCopy.score === 92 && diagCopy.lines >= 3 && diagCopy.selectedFile === 'all'
       && diagCopy.scopeLabel === '全部日志（含轮转历史）' && diagCopy.bytes === Buffer.byteLength(diagClip, 'utf8')
-      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.77')
+      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.78')
       && diagClip.includes('综合评分: 92 / 100（通过 1 · 警告 1 · 失败 0 · 提示 0）')
       && diagClip.includes('检查结论: 发现 1 个建议优化项')
       && diagClip.includes('日志范围: 全部日志（含轮转历史）') && diagClip.includes('附带日志行数: ')

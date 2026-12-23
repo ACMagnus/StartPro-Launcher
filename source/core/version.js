@@ -437,6 +437,77 @@ async function renameVersionOnDisk(gameDir, id, newName, opts = {}) {
   return { id: name, oldId: id, updatedDependents: dependents };
 }
 
+/** 版本删除临时目录：与 main.js 中 versions:delete 的命名格式保持一致 */
+const STALE_DELETE_DIR_RE = /^\.spl-deleting-(\d+)-(\d+)-([a-z0-9]{1,12})$/;
+const STALE_DELETE_MIN_TS = 1577836800000; // 2020-01-01，用于排除明显不是本启动器生成的目录名
+
+function isPidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return !!(e && e.code === 'EPERM'); // 无权限发信号说明进程仍存在
+  }
+}
+
+/**
+ * 清理版本删除流程留下的隐藏临时目录（.spl-deleting-<pid>-<timestamp>-<random>）。
+ * 仅在确认是 SPL 生成格式、真实目录（非软链接）、内部含版本 JSON，且对应进程已退出/不在当前删除集合时删除，
+ * 避免误删用户目录或正在进行的删除事务。失败项返回给调用方记录日志，不抛出中断版本列表。
+ */
+async function cleanupStaleDeleteDirs(gameDir, opts = {}) {
+  const result = { removed: [], failed: [] };
+  if (!gameDir || typeof gameDir !== 'string') return result;
+  const dir = versionsDir(gameDir);
+  let entries;
+  try {
+    entries = await fsp.readdir(dir, { withFileTypes: true });
+  } catch {
+    return result;
+  }
+  const active = opts.active instanceof Set ? opts.active : null;
+  const now = Date.now();
+  for (const ent of entries) {
+    const m = STALE_DELETE_DIR_RE.exec(ent.name);
+    if (!m) continue;
+    const pid = Number(m[1]);
+    const ts = Number(m[2]);
+    if (!Number.isSafeInteger(pid) || !Number.isFinite(ts) || ts < STALE_DELETE_MIN_TS || ts > now + 86400000) continue;
+    if (active && active.has(ent.name)) continue;
+    // 当前进程里不在 active 集合的临时目录属于此前残留（当前新删除会在 rename 前加入 active）；
+    // 其它进程仍在运行则跳过，避免误删另一个启动器实例正在进行的删除。
+    if (pid !== process.pid && isPidAlive(pid)) continue;
+    const target = path.join(dir, ent.name);
+    let st;
+    try {
+      st = await fsp.lstat(target);
+    } catch {
+      continue;
+    }
+    if (st.isSymbolicLink() || !st.isDirectory()) continue;
+    let names;
+    try {
+      names = await fsp.readdir(target, { withFileTypes: true });
+    } catch (e) {
+      result.failed.push({ name: ent.name, error: String((e && e.message) || e) });
+      continue;
+    }
+    // 回滚失败待人工恢复的目录带 .spl-keep 标记，任何情况下都不自动删除
+    if (names.some((n) => n.isFile() && n.name === '.spl-keep')) continue;
+    // 要求含有至少一个版本 JSON（忽略常见系统文件），降低误删碰巧同名前缀目录的风险
+    const hasVersionJson = names.some((n) => n.isFile() && /\.json$/i.test(n.name) && !/^(desktop\.ini|thumbs\.db\.json)$/i.test(n.name));
+    if (!hasVersionJson) continue;
+    try {
+      await fsp.rm(target, { recursive: true, force: true });
+      result.removed.push(ent.name);
+    } catch (e) {
+      result.failed.push({ name: ent.name, error: String((e && e.message) || e) });
+    }
+  }
+  return result;
+}
+
 /** 版本根目录（版本隔离时会话目录，非隔离时游戏根目录） */
 function versionGameDir(gameDir, id, isolated) {
   return isolated ? versionDir(gameDir, id) : gameDir;
@@ -445,6 +516,7 @@ function versionGameDir(gameDir, id, isolated) {
 module.exports = {
   versionsDir,
   versionDir,
+  cleanupStaleDeleteDirs,
   sanitizeVersionName,
   validateVersionName,
   findDependentVersions,

@@ -1,8 +1,8 @@
 {
-  "version": "1.5.77",
-  "notes": "修复 OptiFine 与 Forge/NeoForge 安装健壮性：OptiFine 安装前拒绝与原版同名、目标版本已存在不再覆盖并保留原目录，安装器生成的版本 JSON 先校验后落位，缺失/语法损坏/根节点非对象给出明确中文错误，落位失败清理本轮新建目录；Forge/NeoForge 重命名安装器生成版本时校验 JSON 根节点为普通对象，不再抛原始 SyntaxError/TypeError。新增 optifine-test 10 项、loader-test 26→28 项，新增用例在 1.5.76 旧代码复现失败；修复后 32 组离线回归三环境、六环境 116 步界面冒烟、1.21.4 真实网络自检与 verify-release 12/12、14/14 全部通过。",
-  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.77/StartPro-Launcher-1.5.77.zip",
-  "sha256": "b819efeb3f6be99b0541d899e53e0eed40fc9c7d4724d8273ef02e7c186dc907",
-  "size": 105529129,
-  "publishedAt": "2026-12-23"
+  "version": "1.5.78",
+  "notes": "修复版本删除残留与幽灵存档：新增 cleanupStaleDeleteDirs() 启动后台清理/版本列表重试 versions/.spl-deleting-*，仅清理已退出进程符合格式且含版本 JSON 的真实目录，保留 .spl-keep 待恢复目录，不跟随目录内软链接；主进程登记活动删除临时目录避免误删正在提交的删除或存活实例，配置保存失败且目录回滚失败时改名为 .spl-recover-* 并写 .spl-keep 标记；core/saves.js 跳过 versions 下 .spl-* 临时目录，百宝箱不再显示幽灵隔离存档。version-test 58→63、saves-test 32→33、main-launch-test 171→174，新增用例在 1.5.77 旧代码复现失败；修复后 32 组离线回归三环境、六环境 116 步界面冒烟、1.21.4 真实网络自检与 verify-release 12/12、14/14 全部通过。",
+  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.78/StartPro-Launcher-1.5.78.zip",
+  "sha256": "6328ae782e9f16c5955b79c68b9bc7a0b98a74f525fa165fd86b79f67eeaf0aa",
+  "size": 105531782,
+  "publishedAt": "2026-12-24"
 }

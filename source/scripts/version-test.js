@@ -8,7 +8,8 @@ const fsp = fs.promises;
 const os = require('os');
 const path = require('path');
 const assert = require('assert');
-const { validateVersionName, findDependentVersions, renameVersionOnDisk, mergeVersionJson, readVersionJson, listLocalVersions, listLocalVersionsAsync, resolveLoader } = require('../core/version');
+const { spawn } = require('child_process');
+const { validateVersionName, findDependentVersions, renameVersionOnDisk, mergeVersionJson, readVersionJson, listLocalVersions, listLocalVersionsAsync, resolveLoader, cleanupStaleDeleteDirs } = require('../core/version');
 
 let passed = 0;
 function ok(name, cond) {
@@ -271,6 +272,93 @@ function makeVersion(gameDir, id, json, jar = 'jar') {
     try { deps = await findDependentVersions(gBadRoot, 'good-1.21.4'); } catch (e) { depErr = e.message; }
     ok('继承依赖查询遇到损坏版本 JSON 不崩溃并保留合法子版本',
       depErr === '' && JSON.stringify(deps) === JSON.stringify(['bad-dependent']));
+
+    // 9. 清理版本删除残留临时目录：仅删除已退出进程生成的真实目录，跳过活动事务/存活进程/异常命名/软链接/无 JSON 目录
+    const gCleanup = path.join(root, 'game-cleanup');
+    const vCleanup = path.join(gCleanup, 'versions');
+    fs.mkdirSync(vCleanup, { recursive: true });
+    const staleName = `.spl-deleting-999999999-${Date.now()}-abcd1234`;
+    const activeName = `.spl-deleting-999999998-${Date.now()}-efgh5678`;
+    const aliveChild = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 15000)'], { stdio: 'ignore' });
+    const aliveName = `.spl-deleting-${aliveChild.pid}-${Date.now()}-alive123`;
+    const noJsonName = `.spl-deleting-999999997-${Date.now()}-nojson12`;
+    const malformedName = '.spl-deleting-not-generated-by-spl';
+    const fileDeleteName = `.spl-deleting-999999996-${Date.now()}-file1234`;
+    const staleDir = path.join(vCleanup, staleName);
+    fs.mkdirSync(path.join(staleDir, 'saves', '旧世界'), { recursive: true });
+    fs.writeFileSync(path.join(staleDir, 'old.json'), JSON.stringify({ id: 'old', type: 'release' }), 'utf8');
+    fs.writeFileSync(path.join(staleDir, 'saves', '旧世界', 'level.dat'), 'old-level', 'utf8');
+    const activeDir = path.join(vCleanup, activeName);
+    fs.mkdirSync(activeDir, { recursive: true });
+    fs.writeFileSync(path.join(activeDir, 'active.json'), '{}', 'utf8');
+    const aliveDir = path.join(vCleanup, aliveName);
+    fs.mkdirSync(aliveDir, { recursive: true });
+    fs.writeFileSync(path.join(aliveDir, 'alive.json'), '{}', 'utf8');
+    const noJsonDir = path.join(vCleanup, noJsonName);
+    fs.mkdirSync(path.join(noJsonDir, 'saves'), { recursive: true });
+    fs.writeFileSync(path.join(noJsonDir, 'saves', 'keep.txt'), 'keep', 'utf8');
+    const keepMarkerName = `.spl-deleting-999999993-${Date.now()}-keep1234`;
+    const keepMarkerDir = path.join(vCleanup, keepMarkerName);
+    fs.mkdirSync(keepMarkerDir, { recursive: true });
+    fs.writeFileSync(path.join(keepMarkerDir, 'recover.json'), '{}', 'utf8');
+    fs.writeFileSync(path.join(keepMarkerDir, '.spl-keep'), 'rollback-failed', 'utf8');
+    const malformedDir = path.join(vCleanup, malformedName);
+    fs.mkdirSync(malformedDir, { recursive: true });
+    fs.writeFileSync(path.join(malformedDir, 'keep.json'), '{}', 'utf8');
+    fs.writeFileSync(path.join(vCleanup, fileDeleteName), 'not-dir', 'utf8');
+    const outsideDir = path.join(root, 'outside-cleanup-target');
+    fs.mkdirSync(outsideDir, { recursive: true });
+    fs.writeFileSync(path.join(outsideDir, 'keep.txt'), 'outside-keep', 'utf8');
+    let canLink = true;
+    try {
+      fs.symlinkSync(outsideDir, path.join(vCleanup, '.spl-deleting-999999995-' + Date.now() + '-link1234'), 'dir');
+      fs.symlinkSync(outsideDir, path.join(staleDir, 'escape-link'), 'dir');
+    } catch (e) {
+      canLink = false;
+    }
+    let cleanRes;
+    try {
+      cleanRes = await cleanupStaleDeleteDirs(gCleanup, { active: new Set([activeName]) });
+    } finally {
+      aliveChild.kill();
+    }
+    ok('清理残留删除目录只移除已退出进程遗留的真实版本目录，保留 .spl-keep 待恢复标记目录',
+      cleanRes.removed.length === 1 && cleanRes.removed[0] === staleName && cleanRes.failed.length === 0
+        && !fs.existsSync(staleDir) && fs.existsSync(activeDir) && fs.existsSync(aliveDir)
+        && fs.existsSync(noJsonDir) && fs.existsSync(malformedDir) && fs.existsSync(keepMarkerDir)
+        && fs.existsSync(path.join(vCleanup, fileDeleteName)));
+    ok('清理残留删除目录不跟随目录内软链接删除外部内容，并保留外部软链接条目',
+      fs.readFileSync(path.join(outsideDir, 'keep.txt'), 'utf8') === 'outside-keep'
+        && (!canLink || fs.readdirSync(vCleanup).some((n) => n.startsWith('.spl-deleting-') && n.endsWith('-link1234'))));
+
+    const rmFailName = `.spl-deleting-999999994-${Date.now()}-rmfail12`;
+    const rmFailDir = path.join(vCleanup, rmFailName);
+    fs.mkdirSync(rmFailDir, { recursive: true });
+    fs.writeFileSync(path.join(rmFailDir, 'fail.json'), '{}', 'utf8');
+    const origRm = fsp.rm;
+    fsp.rm = async function patchedRm(target, options) {
+      if (String(target) === rmFailDir) {
+        const err = new Error('mock EBUSY');
+        err.code = 'EBUSY';
+        throw err;
+      }
+      return origRm.call(this, target, options);
+    };
+    let failCleanRes;
+    try {
+      failCleanRes = await cleanupStaleDeleteDirs(gCleanup);
+    } finally {
+      fsp.rm = origRm;
+    }
+    ok('清理残留删除目录时删除失败会返回失败项且保留目录，不抛异常',
+      failCleanRes.failed.length === 1 && failCleanRes.failed[0].name === rmFailName
+        && /EBUSY|mock EBUSY/.test(failCleanRes.failed[0].error) && fs.existsSync(rmFailDir));
+    const retryClean = await cleanupStaleDeleteDirs(gCleanup);
+    ok('删除失败项在下次清理时重试成功',
+      retryClean.removed.includes(rmFailName) && retryClean.failed.length === 0 && !fs.existsSync(rmFailDir));
+    await cleanupStaleDeleteDirs(path.join(root, 'no-such-dir')).then((r) => {
+      ok('游戏目录不存在时清理返回空结果而不报错', r.removed.length === 0 && r.failed.length === 0);
+    });
 
     console.log(`\n版本目录操作回归：${passed}/${passed} 通过`);
   } finally {

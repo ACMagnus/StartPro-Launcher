@@ -74,6 +74,9 @@ let launcherLog = null;
 let runningGame = null;
 let runningVersionId = null;
 const launchGate = new LaunchGate();
+// 正在进行的版本删除临时目录名：版本列表清理残留时不能误删同一进程里正在提交的删除
+const activeVersionDeletes = new Set();
+const versionCleanupRuns = new Map();
 // 已取消的微软设备码流程：内存中记录一段时间，避免关闭登录弹窗后才返回的轮询结果把账号写回配置
 const cancelledMsaFlows = new Map();
 const MSA_CANCEL_TTL = 30 * 60 * 1000;
@@ -97,6 +100,30 @@ function logEvent(level, scope, message, meta) {
 const logInfo = (scope, message, meta) => logEvent('info', scope, message, meta);
 const logWarn = (scope, message, meta) => logEvent('warn', scope, message, meta);
 const logDebug = (scope, message, meta) => logEvent('debug', scope, message, meta);
+
+/** 清理上次异常退出/临时目录删除失败留下的 .spl-deleting-*，返回并记录结果；同一游戏目录并发调用复用同一次清理 */
+function sweepStaleVersionDeletes(gameDir) {
+  const key = path.resolve(String(gameDir || ''));
+  let run = versionCleanupRuns.get(key);
+  if (!run) {
+    run = versionMod.cleanupStaleDeleteDirs(gameDir, { active: activeVersionDeletes })
+      .then((r) => {
+        if (r.removed.length || r.failed.length) {
+          logEvent(r.failed.length ? 'warn' : 'info', 'version', '清理版本删除临时目录', {
+            gameDir: key, removed: r.removed, failed: r.failed,
+          });
+        }
+        return r;
+      })
+      .catch((err) => {
+        logWarn('version', '清理版本删除临时目录失败', { gameDir: key, error: String((err && err.message) || err) });
+        return { removed: [], failed: [] };
+      })
+      .finally(() => { versionCleanupRuns.delete(key); });
+    versionCleanupRuns.set(key, run);
+  }
+  return run;
+}
 
 const EXTERNAL_PROTOCOLS = new Set(['http:', 'https:', 'mailto:']);
 /** 校验交给系统打开的外部链接，阻止 file://、javascript: 等危险协议 */
@@ -1116,6 +1143,8 @@ function registerIpc() {
   // —— 版本 ——
   handle('versions:list', async () => {
     const gameDir = config.get('gameDir');
+    // 后台重试清理残留删除目录，不阻塞版本列表返回（与启动清理共用同一次任务）
+    sweepStaleVersionDeletes(gameDir);
     const locals = await versionMod.listLocalVersionsAsync(gameDir);
     const recent = new Map((config.get('versionList') || []).map((v) => [v.id, v.at]));
     const byId = new Map(locals.map((v) => [v.id, v]));
@@ -1156,35 +1185,52 @@ function registerIpc() {
     const starred = (config.get('starredVersions') || []).filter((v) => v !== id);
     const patch = { versionSettings: vs, versionList: vl, starredVersions: starred };
     if (config.get('version') === id) patch.version = '';
-    const staging = path.join(
-      versionMod.versionsDir(gameDir),
-      `.spl-deleting-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
-    );
+    const stagingName = `.spl-deleting-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    const staging = path.join(versionMod.versionsDir(gameDir), stagingName);
+    // 从 rename 前到本次删除事务结束都标记为活动，版本列表的残留清理会跳过它
+    activeVersionDeletes.add(stagingName);
     try {
-      await fsp.rename(dir, staging);
-    } catch (err) {
-      throw new Error('删除版本失败：无法移出版本目录：' + String((err && err.message) || err));
-    }
-    try {
-      saveConfigPatch(patch);
-    } catch (err) {
       try {
-        await fsp.rename(staging, dir);
-      } catch (rollbackErr) {
-        throw new Error(
-          `${String((err && err.message) || err)}；版本目录回滚失败，请手动检查 ${path.basename(staging)}：${String((rollbackErr && rollbackErr.message) || rollbackErr)}`
-        );
+        await fsp.rename(dir, staging);
+      } catch (err) {
+        throw new Error('删除版本失败：无法移出版本目录：' + String((err && err.message) || err));
       }
-      throw err;
+      try {
+        saveConfigPatch(patch);
+      } catch (err) {
+        try {
+          await fsp.rename(staging, dir);
+        } catch (rollbackErr) {
+          // 回滚失败的目录可能仍有用户的版本文件：改名为 .spl-recover-* 并写入保留标记，
+          // 防止后续自动清理把它当成普通删除残留删掉，错误提示指向实际保留的位置。
+          let leftoverName = stagingName;
+          const recoverName = `.spl-recover-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+          const recoverPath = path.join(versionMod.versionsDir(gameDir), recoverName);
+          try {
+            await fsp.rename(staging, recoverPath);
+            leftoverName = recoverName;
+          } catch {}
+          const leftoverPath = path.join(versionMod.versionsDir(gameDir), leftoverName);
+          try {
+            await fsp.writeFile(path.join(leftoverPath, '.spl-keep'), 'rollback-failed', { flag: 'wx' });
+          } catch {}
+          throw new Error(
+            `${String((err && err.message) || err)}；版本目录回滚失败，请手动检查 ${leftoverName}：${String((rollbackErr && rollbackErr.message) || rollbackErr)}`
+          );
+        }
+        throw err;
+      }
+      try {
+        await fsp.rm(staging, { recursive: true, force: true });
+      } catch (err) {
+        const detail = String((err && err.message) || err);
+        logEvent('error', 'version', '删除版本后清理临时目录失败', { id, staging: stagingName, error: detail });
+        return { ok: true, warning: `临时目录清理失败：${detail}` };
+      }
+      return { ok: true };
+    } finally {
+      activeVersionDeletes.delete(stagingName);
     }
-    try {
-      await fsp.rm(staging, { recursive: true, force: true });
-    } catch (err) {
-      const detail = String((err && err.message) || err);
-      logEvent('error', 'version', '删除版本后清理临时目录失败', { id, staging: path.basename(staging), error: detail });
-      return { ok: true, warning: `临时目录清理失败：${detail}` };
-    }
-    return { ok: true };
   });
   handle('versions:open', async (e, id) => {
     const gameDir = config.get('gameDir');
@@ -1446,7 +1492,7 @@ function registerIpc() {
     if (!acc || acc.type !== 'msa' || !acc.accessToken) return { ok: false };
     try {
       const res = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.77' },
+        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.78' },
         signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) return { ok: false };
@@ -3191,6 +3237,8 @@ app.whenReady().then(() => {
   }
   registerIpc();
   createWindow();
+  // 后台清理上次崩溃或清理失败留下的版本删除临时目录，不阻塞窗口显示；版本列表刷新时也会重试
+  sweepStaleVersionDeletes(config.get('gameDir'));
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });

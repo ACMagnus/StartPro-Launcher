@@ -2,7 +2,7 @@
 
 StartPro Launcher（简称 SPL）是以 Plain Craft Launcher 2（PCL2）界面为蓝本的开源 Minecraft 启动器：**布局与配色按 PCL2 实机截图逐页对齐**，底层是真实的 Mojang 下载与启动流程，而不是只有外壳的演示页。
 
-Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.77**。
+Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.78**。
 
 作者：**竹下一刀魂**。
 
@@ -114,7 +114,7 @@ StartPro/
 └── scripts/
     ├── selftest.js      真实下载链路自检
     ├── launch-test.js   启动链路离线回归（依赖去重 / Java 兼容 / 日志解码）
-    ├── saves-test.js    存档导入回归（正常导入 / 同名不覆盖 / 拒绝路径穿越与符号链接）
+    ├── saves-test.js    存档导入回归（正常导入 / 同名不覆盖 / 拒绝路径穿越与符号链接 / 过滤删除临时目录中的幽灵存档）
     ├── screenshots-test.js 截图路径边界回归（正常读取 / 拒绝软链接逃逸 / 允许整目录迁移）
     ├── cleaner-test.js  空间清理安全回归（软链接重定向跳过 / 版本目录软链清理 / 整目录迁移）
     ├── trash-test.js    本地回收站边界回归（正常退回 / 同名不覆盖 / 拒绝外部或内部重定向）
@@ -126,7 +126,7 @@ StartPro/
     ├── install-test.js  基础版本安装与资源失败警告回归
     ├── java-test.js     Java 自动安装、跨平台解压与深层目录探测回归
     ├── accounts-test.js 微软 Xbox/XSTS 登录请求体与账号流程回归
-    ├── version-test.js  版本重命名引用同步、版本名校验、回滚、损坏版本 JSON 跳过与继承链加载器识别回归
+    ├── version-test.js  版本重命名引用同步、版本名校验、回滚、损坏版本 JSON 跳过、继承链加载器识别与删除临时目录清理回归
     ├── servers-test.js  服务器列表版本隔离、NBT 读写与本地 Ping 回归
     ├── packexport-test.js 整合包导出隔离目录与继承链加载器依赖识别回归
     ├── launch-session-test.js 启动并发门闩与取消令牌回归
@@ -189,6 +189,14 @@ npm run dist          # 当前系统出安装包；--win / --mac / --linux 可�
 ```
 
 `package.json` 里已写好 `build` 配置（Windows NSIS、macOS dmg、Linux AppImage）。
+
+## v1.5.78 修复
+
+- 版本删除残留临时目录自动回收：删除版本时先把目录改名为 `versions/.spl-deleting-<pid>-<时间戳>-<随机串>`，若清理阶段遇到文件占用、权限不足或进程异常退出，残留隐藏目录会一直占用磁盘。现在新增 `cleanupStaleDeleteDirs()`，只清理符合 SPL 生成格式、真实目录（非软链接）、内部含版本 JSON 且对应进程已退出/不在本次删除集合的残留目录；启动后在后台清理，版本列表刷新时也会重试，失败项只记录日志不阻塞界面。清理过程不跟随目录内软链接，删除失败保留原目录供下次重试。
+- 不再误删正在进行或其它实例的删除：主进程从 rename 前到删除事务结束将临时目录登记为活动状态，同一游戏目录的清理任务复用同一次执行；运行中进程（含另一启动器实例）拥有的临时目录会跳过，避免并发删除与清理互相干扰。
+- 回滚失败目录保留：配置保存失败且目录改名回滚也失败时，临时目录改名为 `.spl-recover-*` 并写入 `.spl-keep` 标记，错误提示指向该目录；自动清理识别并跳过该标记，确保待人工恢复的版本文件不会被回收。
+- 存档列表过滤幽灵隔离存档：版本删除临时目录中的 `saves` 之前会被扫描为版本隔离存档并出现在百宝箱列表；`core/saves.js` 现在跳过 `versions` 下以 `.spl-` 开头的内部临时目录，删除事务进行中或残留清理失败期间都不会显示幽灵存档。
+- 回归：`scripts/version-test.js` 58→63 项（只清理已退出进程的真实残留，保留活动事务/存活进程/异常命名/无版本 JSON 目录/软链接条目，不跟随目录内软链接删除外部内容，删除失败返回失败项并可下次重试，游戏目录不存在安全返回）；`scripts/saves-test.js` 32→33 项（删除临时目录中的存档不进入列表，正常隔离存档保留）；`scripts/main-launch-test.js` 171→174 项（`versions:list` 后台清理残留且不显示幽灵存档；删除提交期间并发刷新版本列表不会误删活动临时目录且存档列表不出现幽灵存档；配置保存失败且目录回滚也失败时保留为 `.spl-recover-*` + `.spl-keep` 且后续清理不删除）。新增用例在 1.5.77 旧代码上复现失败（`spl1578-old-version.log`、`spl1578-old-saves.log`、`spl1578-old-main.log`），修复后全部通过；离线回归仍为 32 组。
 
 ## v1.5.77 修复
 
@@ -593,7 +601,7 @@ node scripts/lan-test.js           # 局域网发现：默认/自定义监听端
 node scripts/logger-test.js         # 启动器日志：info/debug 过滤、1 MB 轮转保留 3 份、令牌/API Key/密码/Bearer/JSON 敏感键脱敏、换行压平、不可写目录不抛出、按白名单文件名单独读取轮转文件（21 项）
 node scripts/log-viewer-test.js     # 启动器日志查看辅助：级别识别、问题/仅错误筛选、关键词搜索、统计、日志文件选择与范围、导出头部与二次脱敏（17 项）
 node scripts/window-state-test.js   # 主窗口位置/尺寸持久化：880×560 最小限制、多显示器恢复与夹紧、离屏回退、move/resize 防抖、最大化/全屏/最小化忽略、关闭立即冲刷与释放（19 项）
-NODE_PATH=/tmp/tools/node_modules node scripts/verify-release.js ../../StartPro-Launcher-1.5.77  # 发行包完整性：asar 核心文件、生产依赖（adm-zip）与干净环境模块加载校验
+NODE_PATH=/tmp/tools/node_modules node scripts/verify-release.js ../../StartPro-Launcher-1.5.78  # 发行包完整性：asar 核心文件、生产依赖（adm-zip）与干净环境模块加载校验
 node scripts/starmoon-test.js      # 游玩辅助·彗星端：版本表与别名解析、下载落盘隔离/共享目录、旧包与禁用包替换、下载失败保护（6 项）
 NODE_PATH=/tmp/tools/node_modules node scripts/content-test.js  # 内容管理：带版本号/点号的资源包与光影包文件夹启停删除、Mod 元数据与重复检测、重名与路径校验、批量启停冲突失败记录（24 项）
 node scripts/modrinth-test.js      # Modrinth 安装：资源包/数据包加载器筛选、前置兼容校验、事务式失败回滚、主/前置校验复用、整合包版本/加载器筛选、client-overrides 优先级、版本元数据保护、安装前预检与失败清理新建底座（19 项）

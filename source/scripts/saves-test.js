@@ -401,6 +401,20 @@ function makeZip(file, entries) {
       console.log('SKIP 当前系统无创建符号链接权限，跳过备份目录软链接异常用例');
     }
 
+    // 13. 版本删除临时目录中的 saves 不应作为幽灵隔离存档出现在列表里
+    const ghostGame = path.join(root, 'ghost-save-game');
+    fs.mkdirSync(path.join(ghostGame, 'saves'), { recursive: true });
+    const staleVerSave = path.join(ghostGame, 'versions', `.spl-deleting-999999999-${Date.now()}-abcd1234`, 'saves', '幽灵世界');
+    fs.mkdirSync(staleVerSave, { recursive: true });
+    fs.writeFileSync(path.join(staleVerSave, 'level.dat'), 'ghost');
+    const realIsoSave = path.join(ghostGame, 'versions', '1.21.4', 'saves', '隔离世界');
+    fs.mkdirSync(realIsoSave, { recursive: true });
+    fs.writeFileSync(path.join(realIsoSave, 'level.dat'), 'real');
+    const ghostList = await listSaves(ghostGame);
+    ok('删除临时目录中的存档不会出现在存档列表，同时保留正常隔离存档',
+      ghostList.length === 1 && ghostList[0].folder === '隔离世界' && ghostList[0].versionId === '1.21.4'
+        && !ghostList.some((s) => String(s.versionId).startsWith('.spl-deleting-')));
+
     console.log(`\n存档导入安全测试：${pass}/${pass} 通过`);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
