@@ -183,6 +183,17 @@ global.fetch = async (url) => {
   throw new Error(`unexpected fetch: ${u}`);
 };
 
+const forgeCore = require('../core/forge');
+const forgeInstallCalls = [];
+forgeCore.installForge = async (opts = {}) => {
+  forgeInstallCalls.push({ ...opts });
+  const id = `${opts.mcVersion}-Forge ${opts.forgeVersion}`;
+  const dir = path.join(opts.gameDir, 'versions', id);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, `${id}.json`), JSON.stringify({ id, type: 'release', mainClass: 'Main' }));
+  fs.writeFileSync(path.join(dir, `${id}.jar`), 'fake-forge');
+  return { id };
+};
 const modrinth = require('../core/modrinth');
 
 let passed = 0;
@@ -306,6 +317,31 @@ function ok(name, cond) {
     fs.mkdirSync(baseDir, { recursive: true });
     fs.writeFileSync(path.join(baseDir, '1.21.4.json'), JSON.stringify({ id: '1.21.4', type: 'release' }));
     fs.writeFileSync(path.join(baseDir, '1.21.4.jar'), 'fake-base-jar');
+
+    const forgePackGame = path.join(root, 'forge-pack-game');
+    const forgeBase = path.join(forgePackGame, 'versions', '1.20.1');
+    fs.mkdirSync(forgeBase, { recursive: true });
+    fs.writeFileSync(path.join(forgeBase, '1.20.1.json'), JSON.stringify({ id: '1.20.1', type: 'release' }));
+    fs.writeFileSync(path.join(forgeBase, '1.20.1.jar'), 'fake-base-jar');
+    const forgePackPath = path.join(root, 'legacy-forge.mrpack');
+    const forgeZip = new AdmZip();
+    forgeZip.addFile('modrinth.index.json', Buffer.from(JSON.stringify({
+      formatVersion: 1, game: 'minecraft', versionId: '1', name: 'Legacy Forge Pack',
+      files: [], dependencies: { minecraft: '1.20.1', forge: '47.2.0' },
+    })));
+    fs.writeFileSync(forgePackPath, forgeZip.toBuffer());
+    let forgeAsked = '';
+    const forgeCallsBefore = forgeInstallCalls.length;
+    const forgePack = await modrinth.installModpack({
+      filePath: forgePackPath, gameDir: forgePackGame, manifest: fakeManifest,
+      javaPath: '/fake/java25',
+      resolveJava: async (mcVersion) => { forgeAsked = mcVersion; return '/fake/java17'; },
+    });
+    const forgeCall = forgeInstallCalls[forgeCallsBefore];
+    ok('Forge 整合包按基础游戏版本解析兼容 Java 并传给安装器，不使用固定的最高版本 Java',
+      forgeAsked === '1.20.1' && !!forgeCall && forgeCall.javaPath === '/fake/java17'
+        && forgePack.parentId === '1.20.1-Forge 47.2.0'
+        && fs.existsSync(path.join(forgePackGame, 'versions', 'Legacy Forge Pack', 'Legacy Forge Pack.json')));
 
     const pickedPack = modrinth.pickPackVersion(versionsByProject['pack-pick'], { gameVersion: '1.21.4', loader: 'fabric' });
     ok('整合包优先选择当前版本+加载器的正式版，跳过更新的不兼容版与 alpha 版', pickedPack && pickedPack.id === 'pp-ok');

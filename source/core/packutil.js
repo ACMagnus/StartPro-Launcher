@@ -41,6 +41,15 @@ function packTarget(base, rel, packVersionId) {
   return dest;
 }
 
+/** 整合包 Forge/NeoForge 安装器按基础游戏版本解析兼容 Java；旧调用方未传回调时沿用 javaPath */
+async function resolvePackJava({ javaPath = 'java', resolveJava = null } = {}, mcVersion) {
+  if (typeof resolveJava === 'function') {
+    const resolved = await resolveJava(mcVersion);
+    if (resolved) return resolved;
+  }
+  return javaPath;
+}
+
 /** 记录安装前已存在的版本目录名，用于失败时只清理本轮新建的版本 */
 function snapshotVersionIds(gameDir) {
   try {
@@ -70,4 +79,4 @@ async function cleanupNewVersionDirs(gameDir, before) {
   return removed;
 }
 
-module.exports = { safeJoin, normalizePackPath, packTarget, snapshotVersionIds, cleanupNewVersionDirs };
+module.exports = { safeJoin, normalizePackPath, packTarget, resolvePackJava, snapshotVersionIds, cleanupNewVersionDirs };

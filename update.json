@@ -1,8 +1,8 @@
 {
-  "version": "1.5.82",
-  "notes": "修复 Java 25 等高版本 JVM 兼容与手动 Java 路径被忽略：core/launch.js 的 javaFits() 允许 Java 16+ 的版本需求由任意更高版本 JVM 运行（如 1.17/1.20.4 所需的 Java 16/17 与 1.20.5+ 所需的 Java 21 均可使用 Java 25），Java 8/11 旧需求仍保持精确匹配；自动选择仍按版本升序优先最低兼容版本。此前系统只有 Java 25 或设置里手动指定 Java 25 时会被判定为不匹配，导致忽略用户设置、改选低版本或触发自动下载 Java 21，现已直接采用。java-test 19→22 项、launch-test 新增 Java 25 兼容断言，新增用例在 1.5.81 旧代码上复现失败；修复后 32 组离线回归三环境、六环境 117 步界面冒烟与发行完整性校验全部通过。",
-  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.82/StartPro-Launcher-1.5.82.zip",
-  "sha256": "f8a5c26fb45e0fe5b9d05e1ad42d5f199e02a1999514842886bf55fc4aa9d159",
-  "size": 105536384,
+  "version": "1.5.83",
+  "notes": "修复整合包与 OptiFine 安装器 Java 选择：四个整合包入口统一通过 resolveJava 按基础游戏版本解析兼容 Java（设置中匹配的手动 Java → 已安装 Java → 本机探测 → 自动安装 Temurin），Modrinth / CurseForge 的 Forge 与 NeoForge 安装器不再固定使用最高版本 Java；CurseForge 先安装基础游戏再解析安装器 Java 并使用 installBase:false；OptiFine 安装改用 resolveJavaForVersion()，尊重手动 Java 8/25、缺 Java 自动安装并按主版本决定 --add-exports。modrinth-test 19→20、curseforge-test 29→30、java-test 22→23、main-launch-test 178→182 项，新增用例在 1.5.82 旧代码上复现失败；修复后 32 组离线回归三环境、六环境 117 步界面冒烟、1.21.4 真实网络自检与发行完整性校验 14/14 全部通过。",
+  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.83/StartPro-Launcher-1.5.83.zip",
+  "sha256": "74b4bba13e3e9d496c3852b250bcd8eb1f288bdc1c57c763ffca499dbb9697ee",
+  "size": 105537898,
   "publishedAt": "2026-12-24"
 }

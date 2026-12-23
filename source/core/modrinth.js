@@ -13,10 +13,10 @@ const { installQuilt } = require('./quilt');
 const { versionDir, listLocalVersions, versionGameDir, sanitizeVersionName } = require('./version');
 const { installFabric } = require('./fabric');
 const { installForge, installNeoForge } = require('./forge');
-const { safeJoin, packTarget, snapshotVersionIds, cleanupNewVersionDirs } = require('./packutil');
+const { safeJoin, packTarget, resolvePackJava, snapshotVersionIds, cleanupNewVersionDirs } = require('./packutil');
 
 const API = 'https://api.modrinth.com/v2';
-const UA = 'StartPro/1.5.82';
+const UA = 'StartPro/1.5.83';
 
 async function api(pathname) {
   const res = await fetch(`${API}${pathname}`, {
@@ -354,6 +354,7 @@ async function installModpack(opts) {
     onLog = () => {},
     mirror = 'official',
     javaPath = 'java',
+    resolveJava = null,
     manifest,
   } = opts;
   const AdmZip = tryRequire('adm-zip');
@@ -436,13 +437,14 @@ async function installModpack(opts) {
       parentId = r.id;
       loaderName = `Fabric ${fabricLoader}`;
     } else if (forgeVersion) {
+      const installerJava = await resolvePackJava({ javaPath, resolveJava }, baseVersion);
       const r = await installForge({
         mcVersion: baseVersion,
         forgeVersion,
         gameDir,
         mirror,
         manifest,
-        javaPath,
+        javaPath: installerJava,
         installBase: false,
         onProgress,
         onLog,
@@ -450,13 +452,14 @@ async function installModpack(opts) {
       parentId = r.id;
       loaderName = `Forge ${forgeVersion}`;
     } else if (neoForgeVersion) {
+      const installerJava = await resolvePackJava({ javaPath, resolveJava }, baseVersion);
       const r = await installNeoForge({
         mcVersion: baseVersion,
         neoVersion: neoForgeVersion,
         gameDir,
         mirror,
         manifest,
-        javaPath,
+        javaPath: installerJava,
         installBase: false,
         onProgress,
         onLog,
@@ -544,6 +547,7 @@ async function installPackProject(opts) {
     gameDir,
     mirror = 'official',
     javaPath = 'java',
+    resolveJava = null,
     manifest,
     gameVersion = '',
     loader = '',
@@ -569,6 +573,7 @@ async function installPackProject(opts) {
       gameDir,
       mirror,
       javaPath,
+      resolveJava,
       manifest,
       onProgress,
       onLog,

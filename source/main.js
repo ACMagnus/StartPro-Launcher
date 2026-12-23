@@ -1501,7 +1501,7 @@ function registerIpc() {
     if (!acc || acc.type !== 'msa' || !acc.accessToken) return { ok: false };
     try {
       const res = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.82' },
+        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.83' },
         signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) return { ok: false };
@@ -2401,12 +2401,12 @@ function registerIpc() {
   handle('modrinth:installPackProject', async (e, payload) => {
     const task = makeTask('modpack', `安装整合包 ${payload.title || ''}`.trim());
     try {
-      const javaPath = await pickJava();
+      const resolveJava = (mcVersion) => ensureJavaForVersion(mcVersion, task);
       const r = await modrinth.installPackProject({
         ...payload,
         gameDir: config.get('gameDir'),
         mirror: config.get('mirror'),
-        javaPath,
+        resolveJava,
         manifest: manifestCache ? manifestCache.data : undefined,
         onProgress: task.onProgress,
         onLog: task.log,
@@ -2572,15 +2572,14 @@ function registerIpc() {
   handle('optifine:install', async (e, payload) => {
     const task = makeTask('game', `安装 OptiFine ${payload.edition || ''}`.trim());
     try {
-      const pick = await java.pickJavaFor(payload.mcVersion, config.get('gameDir'), '', config.root);
-      const javaPath = pick.java ? pick.java.path : 'java';
+      const runtime = await resolveJavaForVersion(payload.mcVersion, task);
       const r = await optifine.installOptiFine({
         ...payload,
         gameDir: config.get('gameDir'),
         mirror: config.get('mirror'),
         manifest: manifestCache ? manifestCache.data : undefined,
-        javaPath,
-        javaMajor: pick.java ? pick.java.major : 8,
+        javaPath: runtime.path,
+        javaMajor: runtime.major,
         onProgress: task.onProgress,
         onLog: task.log,
       });
@@ -2648,13 +2647,13 @@ function registerIpc() {
   handle('curseforge:installPack', async (e, filePath) => {
     const task = makeTask('modpack', '安装 CurseForge 整合包');
     try {
-      const javaPath = await pickJava();
+      const resolveJava = (mcVersion) => ensureJavaForVersion(mcVersion, task);
       const r = await curseforge.installPack({
         key: config.get('curseForgeApiKey'),
         filePath,
         gameDir: config.get('gameDir'),
         mirror: config.get('mirror'),
-        javaPath,
+        resolveJava,
         manifest: manifestCache ? manifestCache.data : undefined,
         onProgress: task.onProgress,
         onLog: task.log,
@@ -2677,13 +2676,13 @@ function registerIpc() {
   handle('curseforge:installPackProject', async (e, payload) => {
     const task = makeTask('modpack', `安装 CurseForge 整合包 ${payload.title || ''}`.trim());
     try {
-      const javaPath = await pickJava();
+      const resolveJava = (mcVersion) => ensureJavaForVersion(mcVersion, task);
       const r = await curseforge.installPackProject({
         ...payload,
         key: config.get('curseForgeApiKey'),
         gameDir: config.get('gameDir'),
         mirror: config.get('mirror'),
-        javaPath,
+        resolveJava,
         manifest: manifestCache ? manifestCache.data : undefined,
         onProgress: task.onProgress,
         onLog: task.log,
@@ -2710,12 +2709,12 @@ function registerIpc() {
       const AdmZip = getAdmZip();
       const zip = new AdmZip(filePath);
       const isCurse = !!zip.getEntry('manifest.json');
-      const javaPath = await pickJava();
+      const resolveJava = (mcVersion) => ensureJavaForVersion(mcVersion, task);
       const common = {
         filePath,
         gameDir: config.get('gameDir'),
         mirror: config.get('mirror'),
-        javaPath,
+        resolveJava,
         manifest: manifestCache ? manifestCache.data : undefined,
         onProgress: task.onProgress,
         onLog: task.log,
@@ -3005,10 +3004,18 @@ function registerIpc() {
   handle('servers:ping', async (e, address) => serversMod.pingServer(address));
 }
 
-/** 给加载器安装器准备 Java；没有就按版本要求直接下载，不再弹确认框 */
-async function ensureJavaForVersion(versionId, task = null) {
-  const pick = await java.pickJavaFor(versionId, config.get('gameDir'), config.get('javaPath'), config.root);
-  if (pick.java) return pick.java.path;
+/** 给版本安装器准备兼容 Java：优先手动配置/已安装/本机，缺 Java 时按版本要求自动下载 */
+async function resolveJavaForVersion(versionId, task = null, settingsJava = config.get('javaPath')) {
+  const pick = await java.pickJavaFor(versionId, config.get('gameDir'), settingsJava, config.root);
+  if (pick.java) {
+    return {
+      path: pick.java.path,
+      major: Number(pick.java.major) || Number(pick.required.major) || 0,
+      java: pick.java,
+      required: pick.required,
+      installed: false,
+    };
+  }
   if (config.get('autoInstallJava') === false) {
     throw new Error(`缺少 Java ${pick.required.major}，请先在 设置 → 游戏 → Java 中安装`);
   }
@@ -3028,19 +3035,19 @@ async function ensureJavaForVersion(versionId, task = null) {
       });
     },
   });
-  return installed.path;
+  return {
+    path: installed.path,
+    major: Number(installed.major) || Number(major) || 0,
+    java: installed,
+    required: pick.required,
+    installed: true,
+  };
 }
 
-/** 选一个可用于运行 installer / 启动游戏的 Java */
-async function pickJava() {
-  const set = config.get('javaPath');
-  if (set) {
-    const info = await launchMod.probeJava(set);
-    if (info) return set;
-  }
-  const list = await launchMod.detectJavaList([]);
-  if (list.length) return list[0].path; // 已按 major 降序，优先高版本
-  return 'java';
+/** 给加载器安装器准备 Java 路径；没有就按版本要求直接下载，不再弹确认框 */
+async function ensureJavaForVersion(versionId, task = null) {
+  const r = await resolveJavaForVersion(versionId, task);
+  return r.path;
 }
 
 /** 整合包强制版本隔离，否则下载到版本目录的 Mod 不会被加载。

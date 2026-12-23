@@ -53,6 +53,10 @@ const scenario = {
   starmoonCalls: [],
   modrinthPackCalls: [],
   modrinthPackResult: { id: 'PackStub' },
+  modrinthPackResolvedJava: '',
+  modrinthPackResolveArg: '',
+  optifineCalls: [],
+  pickJavaCalls: [],
   opacityCalls: [],
   iconCalls: [],
   emptyIcons: [],
@@ -230,7 +234,8 @@ const launchStub = {
   parseServerAddress: require('../core/launch').parseServerAddress,
 };
 const javaStub = {
-  pickJavaFor: async () => {
+  pickJavaFor: async (versionId, gameDir, settingsJava, rootDir) => {
+    scenario.pickJavaCalls.push({ versionId, gameDir, settingsJava, rootDir });
     if (scenario.pickMode === 'defer') {
       await new Promise((resolve, reject) => {
         scenario.pickResolve = resolve;
@@ -239,7 +244,7 @@ const javaStub = {
       return { java: null, required: { major: 21 } };
     }
     if (scenario.pickMode === 'needJava') return { java: null, required: { major: 21 } };
-    return { java: { path: '/fake/java' }, required: { major: 21 } };
+    return { java: { path: '/fake/java', major: 21 }, required: { major: 21 } };
   },
   installJava: async (major, opts) => {
     scenario.installCalled++;
@@ -318,7 +323,20 @@ const starmoonStub = {
 const modrinthStub = {
   installPackProject: async (opts = {}) => {
     scenario.modrinthPackCalls.push({ ...opts });
+    scenario.modrinthPackResolvedJava = '';
+    scenario.modrinthPackResolveArg = '';
+    if (typeof opts.resolveJava === 'function') {
+      scenario.modrinthPackResolveArg = '1.20.1';
+      scenario.modrinthPackResolvedJava = await opts.resolveJava('1.20.1');
+    }
     return { ok: true, ...(scenario.modrinthPackResult || {}) };
+  },
+};
+const optifineStub = {
+  listVersions: async () => [],
+  installOptiFine: async (opts = {}) => {
+    scenario.optifineCalls.push({ ...opts });
+    return { id: opts.name || `${opts.mcVersion}-OptiFine` };
   },
 };
 const stubFiles = {
@@ -327,6 +345,7 @@ const stubFiles = {
   [path.resolve(__dirname, '../core/lanscan.js')]: lanscanStub,
   [path.resolve(__dirname, '../core/starmoon.js')]: starmoonStub,
   [path.resolve(__dirname, '../core/modrinth.js')]: modrinthStub,
+  [path.resolve(__dirname, '../core/optifine.js')]: optifineStub,
 };
 Module._load = function (request, parent, isMain) {
   if (request === 'electron') return electronStub;
@@ -1391,7 +1410,7 @@ async function main() {
     checks: [
       {
         group: 'runtime', id: 'runtime', title: '运行环境', status: 'pass',
-        detail: `StartPro 1.5.82 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
+        detail: `StartPro 1.5.83 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
       },
       {
         group: 'java', id: 'match', title: 'Java 版本匹配', status: 'warn', detail: '当前版本需要 Java 21',
@@ -1406,7 +1425,7 @@ async function main() {
     'diagnostics:copyReport 重算评分并把脱敏诊断与全部启动器日志写入剪贴板',
     diagCopy && diagCopy.ok === true && diagCopy.score === 92 && diagCopy.lines >= 3 && diagCopy.selectedFile === 'all'
       && diagCopy.scopeLabel === '全部日志（含轮转历史）' && diagCopy.bytes === Buffer.byteLength(diagClip, 'utf8')
-      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.82')
+      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.83')
       && diagClip.includes('综合评分: 92 / 100（通过 1 · 警告 1 · 失败 0 · 提示 0）')
       && diagClip.includes('检查结论: 发现 1 个建议优化项')
       && diagClip.includes('日志范围: 全部日志（含轮转历史）') && diagClip.includes('附带日志行数: ')
@@ -2421,6 +2440,11 @@ async function main() {
       && /1\/4 个资源文件未下载成功/.test(packOk.warning || '')
       && packOkSettings.versionSettings && packOkSettings.versionSettings.PackIsoOk
       && packOkSettings.versionSettings.PackIsoOk.isolation === 'on');
+  ok('整合包 IPC 不再固定传最高版本 Java，而是按基础游戏版本解析兼容 Java',
+    scenario.modrinthPackResolveArg === '1.20.1'
+      && scenario.modrinthPackResolvedJava === '/fake/java'
+      && typeof scenario.modrinthPackCalls[0].resolveJava === 'function'
+      && !('javaPath' in scenario.modrinthPackCalls[0]));
 
   const packCfgFile = path.join(paths.userData, 'config.json');
   const packCfgMoved = packCfgFile + '.iso-probe';
@@ -2451,6 +2475,48 @@ async function main() {
     packRestored.ok === true && !packRestored.warning
       && packRestoredSettings.versionSettings && packRestoredSettings.versionSettings.PackIsoRestored
       && packRestoredSettings.versionSettings.PackIsoRestored.isolation === 'on');
+  const installBeforePackJava = scenario.installCalled;
+  scenario.pickMode = 'needJava';
+  scenario.javaTaskMode = true;
+  scenario.modrinthPackResult = { id: 'PackAutoJava' };
+  let packAutoJava;
+  try {
+    packAutoJava = await call('modrinth:installPackProject', { idOrSlug: 'pack-java', title: '缺少 Java 的整合包' });
+  } finally {
+    scenario.pickMode = 'instant';
+    scenario.javaTaskMode = false;
+  }
+  ok('整合包安装缺少兼容 Java 时通过回调自动下载所需版本并继续',
+    packAutoJava.ok === true
+      && scenario.installCalled > installBeforePackJava
+      && scenario.modrinthPackResolvedJava === '/fake/java-21');
+
+  // OptiFine 安装器沿用设置里的手动 Java（之前硬编码空字符串而忽略），缺少兼容 Java 时自动安装并把路径/主版本交给安装器
+  const optiCfgBefore = (await call('settings:get')).javaPath || '';
+  await call('settings:set', { javaPath: '/fake/manual-java8' });
+  scenario.optifineCalls.length = 0;
+  const optiRes = await call('optifine:install', { mcVersion: '1.21.4', edition: 'HD U I7', name: 'OF' });
+  const optiCall = scenario.optifineCalls[scenario.optifineCalls.length - 1];
+  const optiPick = scenario.pickJavaCalls[scenario.pickJavaCalls.length - 1];
+  ok('OptiFine 安装沿用设置中的手动 Java 并传入正确的 Java 主版本',
+    optiRes.ok === true && !!optiPick && optiPick.settingsJava === '/fake/manual-java8'
+      && !!optiCall && optiCall.javaPath === '/fake/java' && optiCall.javaMajor === 21);
+  await call('settings:set', { javaPath: '' });
+  const installsBeforeOpti = scenario.installCalled;
+  scenario.pickMode = 'needJava';
+  scenario.javaTaskMode = true;
+  let optiAuto;
+  try {
+    optiAuto = await call('optifine:install', { mcVersion: '1.21.4', edition: 'HD U I7', name: 'OF-Auto' });
+  } finally {
+    scenario.pickMode = 'instant';
+    scenario.javaTaskMode = false;
+  }
+  const optiAutoCall = scenario.optifineCalls[scenario.optifineCalls.length - 1];
+  ok('OptiFine 安装缺少兼容 Java 时自动下载并将路径与主版本传给安装器',
+    optiAuto.ok === true && scenario.installCalled > installsBeforeOpti
+      && !!optiAutoCall && optiAutoCall.javaPath === '/fake/java-21' && optiAutoCall.javaMajor === 21);
+  await call('settings:set', { javaPath: optiCfgBefore });
 
   // 版本/游戏目录打开：等待 shell.openPath 并把失败或目录不存在明确返回给界面
   scenario.openedPaths.length = 0;

@@ -238,6 +238,17 @@ function seedBase(gameDir, version = '1.21.4') {
   return base;
 }
 
+const forgeCore = require('../core/forge');
+const forgeInstallCalls = [];
+forgeCore.installForge = async (opts = {}) => {
+  forgeInstallCalls.push({ ...opts });
+  const id = `${opts.mcVersion}-Forge ${opts.forgeVersion}`;
+  const dir = path.join(opts.gameDir, 'versions', id);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, `${id}.json`), JSON.stringify({ id, type: 'release', mainClass: 'Main' }));
+  fs.writeFileSync(path.join(dir, `${id}.jar`), 'fake-forge');
+  return { id };
+};
 const curseforge = require('../core/curseforge');
 
 let passed = 0;
@@ -458,6 +469,26 @@ function ok(name, cond) {
         && fs.existsSync(path.join(keepBase, '1.21.4.json'))
         && fs.existsSync(path.join(keepBase, '1.21.4.jar'))
         && !fs.existsSync(path.join(keepGame, 'versions', 'Rollback Keep Base')));
+
+    const forgePackGame = path.join(root, 'pack-forge-java-game');
+    seedBase(forgePackGame, '1.20.1');
+    const forgePack = path.join(root, 'forge-java-pack.zip');
+    writeCfPack(forgePack, {
+      name: 'Legacy Forge Java Pack', minecraft: { version: '1.20.1', modLoaders: [{ id: 'forge-47.2.0', primary: true }] },
+      files: [], overrides: 'overrides',
+    });
+    let forgeAsked = '';
+    const forgeCallsBefore = forgeInstallCalls.length;
+    const forgeRes = await curseforge.installPack({
+      key: 'k', filePath: forgePack, gameDir: forgePackGame, manifest: fakeManifest,
+      javaPath: '/fake/java25',
+      resolveJava: async (mcVersion) => { forgeAsked = mcVersion; return '/fake/java17'; },
+    });
+    const forgeCall = forgeInstallCalls[forgeCallsBefore];
+    ok('CurseForge Forge 整合包按基础游戏版本解析兼容 Java 并传给安装器，不使用固定的最高版本 Java',
+      forgeAsked === '1.20.1' && !!forgeCall && forgeCall.javaPath === '/fake/java17'
+        && forgeRes.parentId === '1.20.1-Forge 47.2.0'
+        && fs.existsSync(path.join(forgePackGame, 'versions', 'Legacy Forge Java Pack', 'Legacy Forge Java Pack.json')));
 
     const goodPackGame = path.join(root, 'pack-good-game');
     const goodPackBase = seedBase(goodPackGame);

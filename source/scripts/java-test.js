@@ -120,6 +120,23 @@ async function main() {
     ok('手动指定的 Java 25 满足 Java 21 版本需求并被直接采用，不再被忽略改选 Java 21/触发下载',
       !!pick25.java && pick25.java.path === j25 && pick25.java.major === 25);
 
+    // 3.7 旧版本（Java 8 需求）同样优先采用设置里手动指定且版本匹配的 Java 8
+    const j8Root = path.join(root, 'java8-manual');
+    const j8Game = path.join(j8Root, 'game');
+    const j8Ver = path.join(j8Game, 'versions', '1.7.10');
+    fs.mkdirSync(j8Ver, { recursive: true });
+    fs.writeFileSync(path.join(j8Ver, '1.7.10.json'), JSON.stringify({
+      id: '1.7.10', type: 'release', mainClass: 'net.minecraft.client.main.Main',
+      javaVersion: { majorVersion: 8, component: 'jre-legacy' }, libraries: [], arguments: { game: [], jvm: [] },
+    }));
+    const j8 = path.join(j8Root, 'bin', 'java8');
+    fs.mkdirSync(path.dirname(j8), { recursive: true });
+    fs.writeFileSync(j8, '#!/bin/sh\necho \'java version "1.8.0_431"\' >&2\n');
+    fs.chmodSync(j8, 0o755);
+    const pick8 = await java.pickJavaFor('1.7.10', j8Game, j8, path.join(j8Root, 'app'));
+    ok('手动指定的 Java 8 满足旧版本 Java 8 需求并被直接采用',
+      !!pick8.java && pick8.java.path === j8 && pick8.java.major === 8);
+
     // 4. 系统 PATH 中没有 unzip 时自动降级到 adm-zip
     const outFallback = path.join(root, 'fallback-out');
     fs.mkdirSync(outFallback, { recursive: true });

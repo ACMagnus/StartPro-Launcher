@@ -2,7 +2,7 @@
 
 StartPro Launcher（简称 SPL）是以 Plain Craft Launcher 2（PCL2）界面为蓝本的开源 Minecraft 启动器：**布局与配色按 PCL2 实机截图逐页对齐**，底层是真实的 Mojang 下载与启动流程，而不是只有外壳的演示页。
 
-Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.82**。
+Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.83**。
 
 作者：**竹下一刀魂**。
 
@@ -38,7 +38,7 @@ npm run selftest     # 命令行跑真实下载链路自检（不启动界面）
 | Fabric 安装 | ✅ | 通过 meta.fabricmc.net 安装，自动装好原版底座，版本命名同 PCL2（`1.21.4-Fabric 0.16.10`）；选 Fabric 会按 PCL 默认行为一起安装 Fabric API；安装前先校验名称冲突与 Fabric profile 配置，失败会清理本轮新建的基础版本与未完成的加载器目录（保留已有版本与共享缓存） |
 | Mod / 数据包 / 资源包 / 光影 | ✅ | Modrinth + CurseForge 全量搜索（CurseForge 默认免 Key 镜像，PCL2 同款开箱即用）；自动落到当前版本的 `mods` / `datapacks` / `resourcepacks` / `shaderpacks`；自动递归安装必需前置 |
 | 游玩辅助（彗星端） | ✅ | 下载侧栏新增「游玩辅助」，内置彗星端 Star Moon（Meteor Client）1.21 → 26.3 全正式版 17 个版本，对应 12 个「本体 + 汉化 + 依赖」单 jar 大杂烩包；只走 Star Moon 官方直链，下载时校验 SHA-256，直接放进当前版本的 `mods` 并替换旧的 Star Moon 包（含被内容管理禁用成 `.jar.disabled` 的旧包）；仅当前版本为对应 Fabric 版本时可点「下载到 mods」，其他版本行禁用并提示「先切该版本」，原版/Forge/NeoForge 提示「需 Fabric」或「版本不支持」，避免把不匹配的 jar 写进当前版本；主进程安装 IPC 也会二次校验当前版本确为 Fabric、游戏版本一致且存在对应官方包，并固定放进该版本隔离 mods |
-| 整合包 | ✅ | 支持 Modrinth `.mrpack` 与 CurseForge `.zip`：自动识别格式、安装基础版本与加载器、下载全部文件、写入 overrides；Modrinth 热门/搜索与安装按当前游戏版本+加载器筛选，`client-overrides` 始终优先于同名 `overrides`，index 与覆盖文件都经路径规范化与大小写不敏感校验，不能改写版本元数据；两个平台的整合包都会在安装基础版本/加载器前完成名称冲突、覆盖路径与清单预检，失败时清理未完成版本及本轮新建的底座版本（保留已有版本与共享缓存）；版本设置可导出 `.mrpack`，导出时沿继承链读取父加载器的元数据/依赖库坐标，自定义名称的加载器版本也能写入正确依赖 |
+| 整合包 | ✅ | 支持 Modrinth `.mrpack` 与 CurseForge `.zip`：自动识别格式、安装基础版本与加载器、下载全部文件、写入 overrides；Modrinth 热门/搜索与安装按当前游戏版本+加载器筛选，`client-overrides` 始终优先于同名 `overrides`，index 与覆盖文件都经路径规范化与大小写不敏感校验，不能改写版本元数据；两个平台的整合包都会在安装基础版本/加载器前完成名称冲突、覆盖路径与清单预检，失败时清理未完成版本及本轮新建的底座版本（保留已有版本与共享缓存）；整合包内的 Forge/NeoForge 安装器按基础游戏版本解析兼容 Java（1.12.2 等旧版缺 Java 8 时自动补装），不再统一使用系统最高版本 Java；版本设置可导出 `.mrpack`，导出时沿继承链读取父加载器的元数据/依赖库坐标，自定义名称的加载器版本也能写入正确依赖 |
 | 版本管理 | ✅ | 扫描 `versions/`，版本隔离、复制（启动/运行中拦截，软链接版本复制为独立真实目录，失败自动回滚）、重命名、删除、打开目录、查看主类 / Java 要求 / Mod 列表；加载器类型沿 `inheritsFrom` 链优先依据版本 JSON 的 `type` / `mainClass` 判定，再回退目录名关键词，自定义名称的 Fabric / Quilt / Forge / NeoForge 及其衍生整合包都能正确显示，整合包展示名不会造成误判；重命名会在改名前校验源目录/版本 JSON 与目标路径（含失效软链接），同步更新版本目录、JSON、jar、独立设置与最近使用记录，配置保存失败时连同子版本 `inheritsFrom` / `.pcl2_install.json` 的 `parentId` 一起回滚；导出单版本 ZIP 时排除存档、日志、natives、崩溃报告与符号链接，避免泄露个人数据或打进运行产物 |
 | 版本修复 | ✅ | 版本设置 → 概览 → 「检查并修复」：沿 `inheritsFrom` 回溯检查客户端 jar，0 字节、截断或与官方清单不符且不是有效 ZIP 的 jar 会重新补全（含 Fabric/Forge 底座 jar）；ZIP 校验会核对 EOCD、中央目录偏移/条目数/签名，并逐个核对全部本地文件头签名与边界，仅凭伪造 EOCD 尾部或损坏中央目录的残片会被拒绝；子版本目录已有独立且有效的客户端 jar 时直接复用，不再额外下载底座；启动、启动前检查、诊断与修复共用同一解析逻辑，损坏子 jar 不会遮蔽完整底座 jar；逐个检查依赖库与 natives、资源索引与资源对象、旧版 `virtual` / `resources` 映射，只补缺失或大小不符的文件；即使 natives 分类器 jar 完好，只要本地库缺失或被误删也会直接解压补回并写入共享标记，复用下一次启动；依赖库与补全目标先去重，重复条目不会重复统计或重复排队；支持进度条与修复结果统计（含本地库补回数量） |
 | 启动前完整性校验 | ✅ | 点击启动前先快速核对客户端 jar、当前系统所需依赖库与旧版 natives 分类器 jar；缺失、0 字节或损坏（非有效 ZIP 且大小与官方不符）的客户端 jar 会直接提示并引导到「版本设置 → 概览 → 检查并修复」，避免启动后才崩溃；重复的官方依赖条目只统计一次 |
@@ -72,8 +72,8 @@ npm run selftest     # 命令行跑真实下载链路自检（不启动界面）
 | Java 自动安装 | ✅ | 按版本所需 Java（8 / 17 / 21 / 25）从 Adoptium 拉取 Temurin JDK 最新版，自动解压、校验、探测并设为默认；下载与解压阶段都支持任务/启动取消，同一安装目录的安装流程串行执行，取消后立即重试不会与旧清理互相破坏；下载页显示所需 Java 与「已就绪 / 自动安装」，启动时缺 Java 直接自动下载并继续，不弹确认框 |
 | 内容管理 | ✅ | 版本设置 → 内容管理：Mod / 资源包 / 光影包分栏管理，启用/禁用、删除、全部启用/禁用、打开对应目录；读取 `fabric.mod.json` / `quilt.mod.json` / `mods.toml` / `mcmod.info` / `pack.mcmeta` 显示标题、版本与简介；同一 modId 重复安装会在顶部提醒；支持 `.disabled` 与资源包/光影包文件夹，名称带版本号或点号（如 `Fresh Animations 1.9`）也能单独启停与删除 |
 | Mod 加载器 | ✅ | 版本设置 → Mod 管理里，原版可直接安装 Fabric / Forge / NeoForge / Quilt；安装为新的带加载器版本，原版保留，Fabric 自动带 Fabric API |
-| Forge / NeoForge | ✅ | 优先从 BMCLAPI 镜像下载 installer（失败回退官方）并以 `--installClient` 运行，跑完把目录重命名为 PCL2 风格（`1.20.1-Forge 47.4.29`）；版本列表优先走 BMCLAPI，失败时自动回退官方 maven-metadata，并读取 promos 标记推荐版；安装前先做名称冲突预检，底座安装或安装器失败时清理本轮新建的基础版本及安装器生成的半成品目录（保留已有版本）。需要本机 Java 与网络 |
-| OptiFine / Quilt | ✅ | OptiFine 从 optifine.net 自动拿令牌下载官方安装器，headless 调用 `optifine.Installer` 完成补丁；安装前拒绝与原版同名/目标重名，安装后校验版本 JSON 再落位，失败会清理本轮新建的版本目录；Quilt 通过 meta.quiltmc.org 安装，安装前预检名称冲突与 profile 配置，失败会清理本轮新建的基础版本与加载器目录；自定义名称的 Quilt 版本也能在版本列表正确识别 |
+| Forge / NeoForge | ✅ | 优先从 BMCLAPI 镜像下载 installer（失败回退官方）并以 `--installClient` 运行，跑完把目录重命名为 PCL2 风格（`1.20.1-Forge 47.4.29`）；版本列表优先走 BMCLAPI，失败时自动回退官方 maven-metadata，并读取 promos 标记推荐版；安装前先做名称冲突预检，底座安装或安装器失败时清理本轮新建的基础版本及安装器生成的半成品目录（保留已有版本）；安装器按基础游戏版本解析兼容 Java（1.12.2 用 Java 8，1.17+ 用 Java 17，1.20.5+ 用 Java 21/25），缺 Java 时自动补装对应大版本。需要本机 Java 与网络 |
+| OptiFine / Quilt | ✅ | OptiFine 从 optifine.net 自动拿令牌下载官方安装器，headless 调用 `optifine.Installer` 完成补丁；沿用设置中手动指定且版本匹配的 Java（旧版可用 Java 8），缺少兼容 Java 时自动下载，并把实际 Java 主版本传给安装器决定 `--add-exports` 参数；安装前拒绝与原版同名/目标重名，安装后校验版本 JSON 再落位，失败会清理本轮新建的版本目录；Quilt 通过 meta.quiltmc.org 安装，安装前预检名称冲突与 profile 配置，失败会清理本轮新建的基础版本与加载器目录；自定义名称的 Quilt 版本也能在版本列表正确识别 |
 | 皮肤 | ✅ | Steve / Alex / 随机像素头像；支持自定义 64×64、128×128 皮肤 PNG；微软账号自动读取 Mojang profile 皮肤 |
 
 ## 目录结构
@@ -189,6 +189,13 @@ npm run dist          # 当前系统出安装包；--win / --mac / --linux 可�
 ```
 
 `package.json` 里已写好 `build` 配置（Windows NSIS、macOS dmg、Linux AppImage）。
+
+## v1.5.83 修复
+
+- 整合包 Forge/NeoForge 安装器按基础游戏版本选择兼容 Java：`modrinth:installPackProject`、`curseforge:installPack`/`installPackProject`、`install:pack` 之前统一调用 `pickJava()` 取“系统/设置里最高版本的 Java”并直接传给安装器。系统只装了 Java 25 时，1.12.2/1.16.5 整合包的 Forge 安装器会被错误的 Java 25 启动而失败；即使机器上装有 Java 8 也可能不选它，缺 Java 8 时也不会自动补装。现在核心整合包安装接收 `resolveJava(mcVersion)` 回调，主进程统一复用 `ensureJavaForVersion()` 按基础游戏版本解析兼容 Java（Java 16+ 需求可由高版本运行，Java 8/11 精确匹配），缺 Java 时直接安装对应 Temurin 大版本，设置中的手动 Java 仅在该版本匹配时采用。
+- CurseForge 整合包先就绪基础版本再解析 Java：之前 CurseForge 整合包在基础版本尚未安装时就要判断 Java 需求，只能依赖发布日期或再次请求官方清单猜测，镜像/离线场景可能误用 Java 8。现在与 Modrinth 一致，先安装基础版本（保留原有预检与失败清理），读取本地版本 JSON 后再确定兼容 Java，并以 `installBase:false` 交给已就绪的底座继续安装加载器。
+- OptiFine 安装器沿用手动 Java 并支持缺 Java 自动安装：`optifine:install` 之前给 `pickJavaFor()` 传空字符串，设置里手动指定的 Java 被忽略；没有可用 Java 时又回退到命令 `java` 并把主版本固定按 8 处理，导致旧版 OptiFine 在只有高版本 Java 的机器上启动失败。现在统一用 `resolveJavaForVersion()`：优先设置中匹配的手动 Java、启动器/系统已装 Java，缺失时按版本要求自动安装 Temurin；把实际路径与 Java 主版本传给安装器（Java 9+ 才添加 `--add-exports`）。
+- 回归：`scripts/modrinth-test.js` 19→20 项、`scripts/curseforge-test.js` 29→30 项（新增 Forge 整合包必须把按基础版本解析出的 Java 传给安装器，而不是固定 `javaPath`）；`scripts/main-launch-test.js` 178→182 项（整合包 IPC 传入 `resolveJava` 且不再传固定 `javaPath`、缺 Java 时通过回调自动安装；OptiFine 沿用手动 Java 并传主版本、缺 Java 时自动安装）；`scripts/java-test.js` 22→23 项（手动 Java 8 满足旧版本需求）。新增 Forge 整合包与 OptiFine 用例在 1.5.82 旧代码上复现失败（`spl1583-old-pack-probe.log` 显示旧核心把 `/fake/java25` 传给 Forge 安装器、`spl1583-old-modrinth.log`、`spl1583-old-curseforge.log`、`spl1583-old-main.log`、`spl1583-old-optifine.log`），修复后全部通过（`spl1583-fixed-pack-probe.log` 显示 `ASKED=1.20.1`、`FORGE_JAVA=/fake/java17`）；离线回归仍为 32 组，界面冒烟保持 117 步。
 
 ## v1.5.82 修复
 
@@ -621,16 +628,16 @@ node scripts/net-test.js           # 下载看门狗、分段回退、断点续�
 node scripts/launch-test.js        # 启动链路：重复依赖库去重、旧版 natives 分类器检查与安装/修复/启动共用标记及自动解压/修复/缓存、Java 16/17/21/25 兼容、本地账号 id 的真实 UUID 与 XUID、auth_session 与直连参数、参数行引号解析、UTF-8 拆块与日志行拼接
 node scripts/repair-test.js        # 版本修复：缺失/0 字节/截断客户端 jar 自动补全、继承版本回溯底座 jar、独立有效子 jar 复用、损坏子 jar 不遮蔽底座、自建版本不按体积阈值误判、ZIP 中央目录结构与全量本地文件头校验、natives 共享标记与本地库补回（31 项）
 node scripts/launch-session-test.js # 启动并发门闩与取消令牌：并发启动拒绝、取消幂等、已取消旧流程可安全接管、旧取消不污染新启动、运行进程归属（24 项）
-node scripts/main-launch-test.js    # 真实 main.js 启动 IPC 集成：并发拒绝、准备阶段取消、自动 Java 取消与立即接管、微软续期取消失效、任务全局取消后立即新开任务、运行状态清理、全局/版本窗口模式与窗口尺寸/内存上限/窗口不透明度规范化、设置返回运行时字段、联机发现开关与端口、监听失败/告警/中断事件、剪贴板写入 IPC、配置备份导入校验与生效、彗星端安装兜底校验、账号 IPC 不返回令牌、微软登录取消后晚到轮询不写账号、启动器日志、诊断报告、隔离截图目录、主窗口位置/尺寸持久化、自定义启动器图标与配置写入失败严格回滚、整合包安装后版本隔离保存失败警告与回滚、版本内容批量启停记录失败项、打开版本/游戏/崩溃目录校验目标文件夹并等待返回明确错误、截图/备份目录打开失败回传、外部链接协议校验与系统打开失败提示、崩溃目录限定当前游戏目录并返回实际路径、按崩溃分析版本打开隔离目录与符号链接越界拒绝、崩溃分析忽略外部链接日志并允许目录内软链接、存档元数据与备份内部软链接边界、本地回收站 .spl-trash 重定向拒绝与正常退回、别名存档/截图删除移动真实目标并清理别名、备份槽异常时列表/新建备份/打开目录明确报错、顶层 saves 导入报错、游戏目录为文件时明确报错、复制版本运行中拦截/软链接独立复制/失败回滚、版本重命名配置提交失败回滚与失效目标拒绝、非法直连服务器地址保存拒绝、删除版本配置保存失败回滚与残留临时目录警告、配置导入非法版本直连地址/枚举字段过滤与全无效版本设置跳过、运行时保存非法主题色/全局枚举/版本设置规范化与非法版本枚举拒绝、损坏版本 JSON 跳过与详情错误提示、版本复制目标并发创建保护与截图列表过滤隐藏临时目录、下载源回退后安装镜像沿用实际源与全面检查建议方向（178 项，含 IPC 通道唯一注册、日志查看按文件读取/非法回退/单文件导出与审计、诊断报告复制/预览/导出/取消/自动重查、预览快照一致、自定义游戏文件夹/Java/未知绝对路径脱敏、空白/非法游戏目录防护、版本隔离截图目录与全局回退、多显示器恢复与离屏回退、图标选择校验/无效图片回退/重启恢复/恢复默认）
+node scripts/main-launch-test.js    # 真实 main.js 启动 IPC 集成：并发拒绝、准备阶段取消、自动 Java 取消与立即接管、微软续期取消失效、任务全局取消后立即新开任务、运行状态清理、全局/版本窗口模式与窗口尺寸/内存上限/窗口不透明度规范化、设置返回运行时字段、联机发现开关与端口、监听失败/告警/中断事件、剪贴板写入 IPC、配置备份导入校验与生效、彗星端安装兜底校验、账号 IPC 不返回令牌、微软登录取消后晚到轮询不写账号、启动器日志、诊断报告、隔离截图目录、主窗口位置/尺寸持久化、自定义启动器图标与配置写入失败严格回滚、整合包安装后版本隔离保存失败警告与回滚、版本内容批量启停记录失败项、打开版本/游戏/崩溃目录校验目标文件夹并等待返回明确错误、截图/备份目录打开失败回传、外部链接协议校验与系统打开失败提示、崩溃目录限定当前游戏目录并返回实际路径、按崩溃分析版本打开隔离目录与符号链接越界拒绝、崩溃分析忽略外部链接日志并允许目录内软链接、存档元数据与备份内部软链接边界、本地回收站 .spl-trash 重定向拒绝与正常退回、别名存档/截图删除移动真实目标并清理别名、备份槽异常时列表/新建备份/打开目录明确报错、顶层 saves 导入报错、游戏目录为文件时明确报错、复制版本运行中拦截/软链接独立复制/失败回滚、版本重命名配置提交失败回滚与失效目标拒绝、非法直连服务器地址保存拒绝、删除版本配置保存失败回滚与残留临时目录警告、配置导入非法版本直连地址/枚举字段过滤与全无效版本设置跳过、运行时保存非法主题色/全局枚举/版本设置规范化与非法版本枚举拒绝、损坏版本 JSON 跳过与详情错误提示、版本复制目标并发创建保护与截图列表过滤隐藏临时目录、下载源回退后安装镜像沿用实际源与全面检查建议方向、整合包安装按基础版本解析 Java/缺 Java 自动安装、OptiFine 沿用手动 Java 与缺 Java 自动安装并传入主版本（182 项，含 IPC 通道唯一注册、日志查看按文件读取/非法回退/单文件导出与审计、诊断报告复制/预览/导出/取消/自动重查、预览快照一致、自定义游戏文件夹/Java/未知绝对路径脱敏、空白/非法游戏目录防护、版本隔离截图目录与全局回退、多显示器恢复与离屏回退、图标选择校验/无效图片回退/重启恢复/恢复默认）
 node scripts/lan-test.js           # 局域网发现：默认/自定义监听端口、非法端口回退、MOTD 解析与颜色清洗、真实来源主机与稳定房间键、绑定失败/组播告警/运行中中断/提前停止处理与真实 UDP 收包（20 项）
 node scripts/logger-test.js         # 启动器日志：info/debug 过滤、1 MB 轮转保留 3 份、令牌/API Key/密码/Bearer/JSON 敏感键脱敏、换行压平、不可写目录不抛出、按白名单文件名单独读取轮转文件（21 项）
 node scripts/log-viewer-test.js     # 启动器日志查看辅助：级别识别、问题/仅错误筛选、关键词搜索、统计、日志文件选择与范围、导出头部与二次脱敏（17 项）
 node scripts/window-state-test.js   # 主窗口位置/尺寸持久化：880×560 最小限制、多显示器恢复与夹紧、离屏回退、move/resize 防抖、最大化/全屏/最小化忽略、关闭立即冲刷与释放（19 项）
-NODE_PATH=/tmp/tools/node_modules node scripts/verify-release.js ../../StartPro-Launcher-1.5.82  # 发行包完整性：asar 核心文件、生产依赖（adm-zip）与干净环境模块加载校验
+NODE_PATH=/tmp/tools/node_modules node scripts/verify-release.js ../../StartPro-Launcher-1.5.83  # 发行包完整性：asar 核心文件、生产依赖（adm-zip）与干净环境模块加载校验
 node scripts/starmoon-test.js      # 游玩辅助·彗星端：版本表与别名解析、下载落盘隔离/共享目录、旧包与禁用包替换、下载失败保护（6 项）
 NODE_PATH=/tmp/tools/node_modules node scripts/content-test.js  # 内容管理：带版本号/点号的资源包与光影包文件夹启停删除、Mod 元数据与重复检测、重名与路径校验、批量启停冲突失败记录（24 项）
-node scripts/modrinth-test.js      # Modrinth 安装：资源包/数据包加载器筛选、前置兼容校验、事务式失败回滚、主/前置校验复用、整合包版本/加载器筛选、client-overrides 优先级、版本元数据保护、安装前预检与失败清理新建底座（19 项）
-node scripts/curseforge-test.js    # CurseForge 安装：Search/Server 文件名、版本与加载器严格校验、覆盖目录、事务式失败回滚、前置元数据失败回滚、主/前置校验复用、整合包覆盖路径保护与安装前预检/失败清理（29 项）
+node scripts/modrinth-test.js      # Modrinth 安装：资源包/数据包加载器筛选、前置兼容校验、事务式失败回滚、主/前置校验复用、整合包版本/加载器筛选、Forge 整合包按基础版本解析 Java、client-overrides 优先级、版本元数据保护、安装前预检与失败清理新建底座（20 项）
+node scripts/curseforge-test.js    # CurseForge 安装：Search/Server 文件名、版本与加载器严格校验、覆盖目录、事务式失败回滚、前置元数据失败回滚、主/前置校验复用、Forge 整合包按基础版本解析 Java、整合包覆盖路径保护与安装前预检/失败清理（30 项）
 node scripts/accounts-test.js      # 账号：Xbox Live/XSTS/Minecraft 请求体、XUID 采集、设备码轮询、refresh 续期与取消信号、外置登录（22 项）
 node scripts/authlib-test.js       # authlib-injector：SHA-256 校验、缓存复用、下载取消与立即重试不误删（4 项）
 node scripts/version-test.js       # 版本目录：版本名校验、继承依赖查询、重命名同步 inheritsFrom/安装元数据与失败回滚、损坏版本 JSON 跳过与错误提示、继承链加载器识别、删除临时目录清理（63 项）
@@ -645,7 +652,7 @@ node scripts/crash-test.js         # 崩溃分析：2MB+ latest.log 尾部异常
 node scripts/installer-test.js     # 加载器：自定义版本名规范化、Forge 独立临时目录与失败清理、跨块 UTF-8 日志
 NODE_PATH=/tmp/tools/node_modules node scripts/loader-test.js # 加载器安装事务：Fabric / Quilt / Forge / NeoForge 名称冲突预检、配置/下载/安装器失败清理、已有底座保护、自动名复用、自定义名称识别与损坏安装器 JSON 报错（28 项）
 NODE_PATH=/tmp/tools/node_modules node scripts/optifine-test.js # OptiFine 安装：正常/自定义名称安装、已有版本不覆盖、JSON 损坏与缺失校验、与原版同名提前拒绝、安装器/下载失败及落位失败回滚（10 项）
-NODE_PATH=/tmp/tools/node_modules node scripts/java-test.js  # Java 安装：选择优先级（含只有 Java 25 时的兼容回退与多版本优先最低兼容）、手动 Java 25 直接采用、Windows/Linux/macOS 解压命令、unzip 降级、macOS 深层目录探测、模拟完整安装与失败清理、下载/解压取消、同目录取消后立即重试（22 项）
+NODE_PATH=/tmp/tools/node_modules node scripts/java-test.js  # Java 安装：选择优先级（含只有 Java 25 时的兼容回退与多版本优先最低兼容）、手动 Java 25/Java 8 直接采用、Windows/Linux/macOS 解压命令、unzip 降级、macOS 深层目录探测、模拟完整安装与失败清理、下载/解压取消、同目录取消后立即重试（23 项）
 NODE_PATH=/tmp/tools/node_modules node scripts/install-test.js  # 基础版本安装：自定义命名落盘、部分资源失败返回警告、安装即解压 natives 并写入共享标记、架构规则精确匹配（7 项）
 NODE_PATH=/tmp/tools/node_modules node scripts/updater-test.js  # 更新检查、暂存解压安全与更新包续传复用、size 写错自动重探（19 项）
 ```

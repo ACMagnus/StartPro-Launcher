@@ -15,15 +15,15 @@ const { installVersion } = require('./install');
 const { installFabric } = require('./fabric');
 const { installForge, installNeoForge } = require('./forge');
 const { installQuilt } = require('./quilt');
-const { versionDir, sanitizeVersionName } = require('./version');
-const { safeJoin, packTarget, snapshotVersionIds, cleanupNewVersionDirs } = require('./packutil');
+const { versionDir, listLocalVersions, sanitizeVersionName } = require('./version');
+const { safeJoin, packTarget, resolvePackJava, snapshotVersionIds, cleanupNewVersionDirs } = require('./packutil');
 
 const OFFICIAL_API = 'https://api.curseforge.com/v1';
 const MIRROR_API = 'https://mod.mcimirror.top/curseforge/v1';
 const GAME_ID = 432;
 const CLASS_ID = { mod: 6, modpack: 4471, resourcepack: 12 };
 const LOADER_ID = { forge: 1, fabric: 4, quilt: 5, neoforge: 6 };
-const UA = 'StartPro/1.5.82';
+const UA = 'StartPro/1.5.83';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function normalizeKey(key) {
@@ -452,6 +452,7 @@ async function installPack(opts) {
     gameDir,
     mirror = 'official',
     javaPath = 'java',
+    resolveJava = null,
     manifest,
     onProgress = () => {},
     onLog = () => {},
@@ -506,21 +507,27 @@ async function installPack(opts) {
 
   const versionsBefore = snapshotVersionIds(gameDir);
   try {
+    // 先确保基础版本就绪，再按本地版本元数据选择兼容 Java；避免基础版本尚未安装时只能按发布日期/网络清单猜测 Java 需求
+    const installedIds = listLocalVersions(gameDir).map((v) => v.id);
+    if (!installedIds.includes(gameVersion)) {
+      onProgress({ phase: 'base', title: '安装原版', detail: gameVersion, current: 0, total: 1 });
+      await installVersion(gameVersion, { gameDir, mirror, manifest, onProgress });
+    }
     let parentId = gameVersion;
+    const needsInstaller = !!(loader && (loader.type === 'forge' || loader.type === 'neoforge' || loader.type === 'neo'));
+    const installerJava = needsInstaller ? await resolvePackJava({ javaPath, resolveJava }, gameVersion) : javaPath;
     if (loader && loader.type === 'fabric') {
-      const r = await installFabric({ gameVersion, loaderVersion: loader.version, gameDir, mirror, manifest, installBase: true, onProgress });
+      const r = await installFabric({ gameVersion, loaderVersion: loader.version, gameDir, mirror, manifest, installBase: false, onProgress });
       parentId = r.id;
     } else if (loader && loader.type === 'forge') {
-      const r = await installForge({ mcVersion: gameVersion, forgeVersion: loader.version, gameDir, mirror, javaPath, manifest, installBase: true, onProgress, onLog });
+      const r = await installForge({ mcVersion: gameVersion, forgeVersion: loader.version, gameDir, mirror, javaPath: installerJava, manifest, installBase: false, onProgress, onLog });
       parentId = r.id;
     } else if (loader && (loader.type === 'neoforge' || loader.type === 'neo')) {
-      const r = await installNeoForge({ mcVersion: gameVersion, neoVersion: loader.version, gameDir, mirror, javaPath, manifest, installBase: true, onProgress, onLog });
+      const r = await installNeoForge({ mcVersion: gameVersion, neoVersion: loader.version, gameDir, mirror, javaPath: installerJava, manifest, installBase: false, onProgress, onLog });
       parentId = r.id;
     } else if (loader && loader.type === 'quilt') {
-      const r = await installQuilt({ gameVersion, loaderVersion: loader.version, gameDir, mirror, manifest, installBase: true, onProgress });
+      const r = await installQuilt({ gameVersion, loaderVersion: loader.version, gameDir, mirror, manifest, installBase: false, onProgress });
       parentId = r.id;
-    } else {
-      await installVersion(gameVersion, { gameDir, mirror, manifest, onProgress });
     }
 
     if (fs.existsSync(vdir)) throw new Error(`整合包版本已存在：${packId}，请先改名或删除旧版本`);
