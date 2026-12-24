@@ -11,7 +11,7 @@ const zlib = require('zlib');
 const crypto = require('crypto');
 const { execFile } = require('child_process');
 const { readNbt } = require('./nbt');
-const { versionsDir } = require('./version');
+const { versionsDir, isInternalVersionTempName } = require('./version');
 const { inside, realpathOrNull, assertDirectoryRoot } = require('./path-safety');
 
 const GAME_TYPES = ['生存模式', '创造模式', '冒险模式', '旁观模式'];
@@ -44,9 +44,10 @@ async function saveRoots(gameDir) {
     return roots;
   }
   // 真实版本目录排在软链接版本目录之前，多个版本指向同一磁盘目录时优先归属真实版本
-  // 删除版本时临时改名的 .spl-deleting-* 不是有效版本，不能把其中的 saves 当成幽灵隔离存档列出来
+  // 版本删除/复制/回滚事务临时目录不是有效版本，不能把其中的 saves 当成幽灵隔离存档列出来；
+  // 只过滤严格内部命名，手工创建的点前缀版本（如 .spl-my-version）仍应展示其存档
   const ordered = entries
-    .filter((ent) => (ent.isDirectory() || ent.isSymbolicLink()) && !ent.name.startsWith('.spl-'))
+    .filter((ent) => (ent.isDirectory() || ent.isSymbolicLink()) && !isInternalVersionTempName(ent.name))
     .sort((a, b) => (Number(a.isSymbolicLink()) - Number(b.isSymbolicLink())) || a.name.localeCompare(b.name, 'zh-CN'));
   for (const ent of ordered) {
     const sd = path.join(vdir, ent.name, 'saves');

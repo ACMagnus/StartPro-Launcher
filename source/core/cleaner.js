@@ -6,6 +6,7 @@ const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
 const { realpathOrNull } = require('./path-safety');
+const { isInternalVersionTempName } = require('./version');
 
 const CATEGORIES = [
   {
@@ -105,8 +106,9 @@ async function rootDirs(gameDir) {
   try {
     const vs = await fsp.readdir(versionsRoot, { withFileTypes: true });
     for (const v of vs) {
-      // 版本删除临时目录与回滚保留目录（.spl-*）不属于可清理的有效版本范围，跳过其日志/崩溃/回收站
-      if (v.name.startsWith('.spl-')) continue;
+      // 仅跳过本启动器严格命名的版本事务临时目录（.spl-deleting/copying/recover-<pid>-<ts>-<rand>），
+      // 手工创建的普通点前缀版本仍应正常统计和清理其日志/崩溃/回收站
+      if (isInternalVersionTempName(v.name)) continue;
       // 整个版本目录被用户软链到其他磁盘时仍纳入清理范围（path-safety 同样允许）；
       // 按真实路径去重，避免版本软链接指回游戏根目录或同一目标时重复统计与清理。
       if (v.isSymbolicLink()) await addRoot(path.join(versionsRoot, v.name), `版本目录 versions/${v.name}`);

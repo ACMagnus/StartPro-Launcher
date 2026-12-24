@@ -214,6 +214,28 @@ const { resolveShotFile, listScreenshots, ensureShotDir } = require('../core/scr
     ok('版本删除临时目录中的截图也被路径校验拒绝',
       !!hiddenGhostErr && /不在当前游戏目录内/.test(hiddenGhostErr.message));
 
+    const dotShotGame = path.join(root, 'dot-shot-game');
+    const dotUserShotDir = path.join(dotShotGame, 'versions', '.spl-my-version', 'screenshots');
+    const dotMalformedShotDir = path.join(dotShotGame, 'versions', '.spl-recover-not-generated', 'screenshots');
+    const dotInternalShotId = `.spl-recover-999999-${Date.now()}-abc12345`;
+    const dotInternalShotDir = path.join(dotShotGame, 'versions', dotInternalShotId, 'screenshots');
+    for (const d of [dotUserShotDir, dotMalformedShotDir, dotInternalShotDir]) fs.mkdirSync(d, { recursive: true });
+    fs.writeFileSync(path.join(dotUserShotDir, 'User.png'), 'user');
+    fs.writeFileSync(path.join(dotMalformedShotDir, 'Malformed.png'), 'malformed');
+    fs.writeFileSync(path.join(dotInternalShotDir, 'Internal.png'), 'internal');
+    const dotShotList = await listScreenshots(dotShotGame);
+    ok('手工点前缀版本与格式不符名称的隔离截图正常列出，内部回滚保留目录仍被过滤',
+      dotShotList.length === 2
+        && dotShotList.some((x) => x.name === 'User.png' && x.versionId === '.spl-my-version')
+        && dotShotList.some((x) => x.name === 'Malformed.png' && x.versionId === '.spl-recover-not-generated')
+        && !dotShotList.some((x) => x.name === 'Internal.png' || x.versionId === dotInternalShotId));
+    const dotUserResolved = await resolveShotFile(dotShotGame, path.join(dotUserShotDir, 'User.png')).catch(() => null);
+    let dotInternalErr = null;
+    try { await resolveShotFile(dotShotGame, path.join(dotInternalShotDir, 'Internal.png')); } catch (e) { dotInternalErr = e; }
+    ok('手工点前缀版本截图可通过路径校验，内部回滚保留目录截图仍被拒绝',
+      dotUserResolved === path.join(dotUserShotDir, 'User.png')
+        && !!dotInternalErr && /不在当前游戏目录内/.test(dotInternalErr.message));
+
     console.log(`\n截图路径安全测试：${pass}/${pass} 组通过`);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });

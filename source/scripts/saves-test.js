@@ -431,6 +431,22 @@ function makeZip(file, entries) {
       ghostList.length === 1 && ghostList[0].folder === '隔离世界' && ghostList[0].versionId === '1.21.4'
         && !ghostList.some((s) => String(s.versionId).startsWith('.spl-deleting-')));
 
+    // 13.5 手工创建的点前缀版本目录（如 .spl-my-version）应正常显示存档；内部复制移存与格式不符名称按普通版本处理
+    const dotGame = path.join(root, 'dot-save-game');
+    const dotUserSave = path.join(dotGame, 'versions', '.spl-my-version', 'saves', '点前缀世界');
+    const dotMalformedSave = path.join(dotGame, 'versions', '.spl-deleting-not-generated', 'saves', '误穿世界');
+    const dotInternalSave = path.join(dotGame, 'versions', `.spl-copying-999999999-${Date.now()}-abcd1234`, 'saves', '暂存世界');
+    for (const d of [dotUserSave, dotMalformedSave, dotInternalSave]) {
+      fs.mkdirSync(d, { recursive: true });
+      fs.writeFileSync(path.join(d, 'level.dat'), 'save');
+    }
+    const dotList = await listSaves(dotGame);
+    ok('手工点前缀版本与格式不符名称的隔离存档正常列出，内部复制暂存目录仍被过滤',
+      dotList.length === 2
+        && dotList.some((s) => s.folder === '点前缀世界' && s.versionId === '.spl-my-version')
+        && dotList.some((s) => s.folder === '误穿世界' && s.versionId === '.spl-deleting-not-generated')
+        && !dotList.some((s) => s.folder === '暂存世界' || String(s.versionId).startsWith('.spl-copying-')));
+
     console.log(`\n存档导入安全测试：${pass}/${pass} 通过`);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });

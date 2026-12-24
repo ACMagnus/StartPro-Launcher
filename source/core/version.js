@@ -437,6 +437,13 @@ async function renameVersionOnDisk(gameDir, id, newName, opts = {}) {
   return { id: name, oldId: id, updatedDependents: dependents };
 }
 
+/** 内部版本事务临时目录（删除/复制暂存/回滚保留）的严格命名格式；手工创建的普通点前缀版本不应被误当成内部目录 */
+const INTERNAL_VERSION_TEMP_RE = /^\.spl-(?:deleting|copying|recover)-\d+-\d+-[a-z0-9]{1,12}$/;
+
+function isInternalVersionTempName(name) {
+  return typeof name === 'string' && INTERNAL_VERSION_TEMP_RE.test(name);
+}
+
 /** 版本复制暂存目录：在隐藏目录里完成全部复制与改写后再原子改名为目标版本，避免中断留下半成品目标目录 */
 const STALE_COPY_DIR_RE = /^\.spl-copying-(\d+)-(\d+)-([a-z0-9]{1,12})$/;
 const COPY_STAGING_MARKER = '.spl-copying';
@@ -620,6 +627,7 @@ module.exports = {
   versionsDir,
   versionDir,
   cleanupStaleDeleteDirs,
+  isInternalVersionTempName,
   sanitizeVersionName,
   validateVersionName,
   findDependentVersions,

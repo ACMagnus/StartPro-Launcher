@@ -9,7 +9,8 @@ const os = require('os');
 const path = require('path');
 const assert = require('assert');
 const { spawn } = require('child_process');
-const { validateVersionName, findDependentVersions, renameVersionOnDisk, copyVersionOnDisk, mergeVersionJson, readVersionJson, listLocalVersions, listLocalVersionsAsync, resolveLoader, cleanupStaleDeleteDirs } = require('../core/version');
+const versionMod = require('../core/version');
+const { validateVersionName, findDependentVersions, renameVersionOnDisk, copyVersionOnDisk, mergeVersionJson, readVersionJson, listLocalVersions, listLocalVersionsAsync, resolveLoader, cleanupStaleDeleteDirs } = versionMod;
 
 let passed = 0;
 function ok(name, cond) {
@@ -499,6 +500,30 @@ function makeVersion(gameDir, id, json, jar = 'jar') {
         && fs.existsSync(unmarkedCopyDir) && fs.existsSync(keepCopyDir)
         && (!copyLinkName || fs.existsSync(path.join(vCopyCleanup, copyLinkName)))
         && fs.readFileSync(path.join(outsideCopyDir, 'keep.txt'), 'utf8') === 'outside-keep');
+
+    // 11. 内部临时版本目录识别：只匹配本启动器严格生成的三种事务目录名，普通点前缀版本不误伤
+    const tempNameOk = ['isInternalVersionTempName', 'isInternalVersionTempName']
+      .length === 2 && typeof versionMod.isInternalVersionTempName === 'function';
+    ok('版本模块导出内部临时目录识别函数', tempNameOk);
+    const isTempName = versionMod.isInternalVersionTempName;
+    const internalNames = [
+      '.spl-deleting-12345-1700000000000-abc123',
+      '.spl-copying-999999-1798064505579-plyg1wy1',
+      '.spl-recover-12345-1700000000000-def456',
+    ];
+    ok('严格匹配内部删除/复制/回滚保留临时目录名',
+      internalNames.every((n) => isTempName(n) === true));
+    const userNames = [
+      '.spl-my-version',
+      '.spl-keep-1.21.4',
+      '.spl-deleting-not-generated-by-spl',
+      '.spl-copying-123-1700000000000-ABC123',
+      '.spl-deleting-123-1700000000000-abc123.bak',
+      'spl-deleting-123-1700000000000-abc123',
+      '', null, undefined, 123,
+    ];
+    ok('普通点前缀版本与不符合内部格式的名称不被判定为临时目录',
+      userNames.every((n) => isTempName(n) === false));
 
     console.log(`\n版本目录操作回归：${passed}/${passed} 通过`);
   } finally {

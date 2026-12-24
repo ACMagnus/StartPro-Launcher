@@ -7,7 +7,7 @@ const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
 const crypto = require('crypto');
-const { versionsDir, versionDir } = require('./version');
+const { versionsDir, versionDir, isInternalVersionTempName } = require('./version');
 const { inside, realpathOrNull, assertDirectoryRoot } = require('./path-safety');
 
 const SHOT_RE = /\.(png|jpe?g|webp|bmp)$/i;
@@ -25,9 +25,10 @@ async function shotRoots(gameDir) {
     return roots;
   }
   // 真实版本目录排在软链接版本目录之前，多个版本指向同一磁盘目录时优先归属真实版本；
-  // 版本删除临时目录与回滚保留目录（.spl-*）不是有效版本，不能把其中的截图当成幽灵隔离截图列出来
+  // 版本删除/复制/回滚事务临时目录不是有效版本，不能把其中的截图当成幽灵隔离截图列出来；
+  // 只过滤严格内部命名，手工创建的点前缀版本（如 .spl-my-version）仍应展示其截图
   const ordered = entries
-    .filter((ent) => (ent.isDirectory() || ent.isSymbolicLink()) && !ent.name.startsWith('.spl-'))
+    .filter((ent) => (ent.isDirectory() || ent.isSymbolicLink()) && !isInternalVersionTempName(ent.name))
     .sort((a, b) => (Number(a.isSymbolicLink()) - Number(b.isSymbolicLink())) || a.name.localeCompare(b.name, 'zh-CN'));
   for (const ent of ordered) {
     const sd = path.join(vdir, ent.name, 'screenshots');

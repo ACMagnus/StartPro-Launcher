@@ -203,6 +203,27 @@ const { scan, clean } = require('../core/cleaner');
       fs.existsSync(hiddenOldLog) && fs.existsSync(hiddenOldCrash) && fs.existsSync(hiddenOldTrash) &&
       fs.existsSync(hiddenRecoverLog));
 
+    const dotCleanGame = path.join(root, 'dot-cleaner-game');
+    const dotMk = (rel, data = 'x') => {
+      const file = path.join(dotCleanGame, rel);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, data);
+      return file;
+    };
+    const dotUserLog = dotMk('versions/.spl-my-version/logs/user.log', '1234');
+    const dotMalformedLog = dotMk('versions/.spl-deleting-not-generated/logs/malformed.log', '123');
+    const dotInternalCopyLog = dotMk(`versions/.spl-copying-999999-${Date.now()}-abcd1234/logs/copy.log`, '12345');
+    const dotInternalDeletingLog = dotMk('versions/.spl-deleting-999999-1700000000000-abc123/logs/delete.log', '12345');
+    const dotInternalRecoverLog = dotMk('versions/.spl-recover-999999-1700000000000-def456/logs/recover.log', '12345');
+    const dcs = await scan(dotCleanGame);
+    ok('空间清理只跳过严格格式的内部临时目录，普通点前缀版本与格式不符名称仍纳入统计',
+      cat(dcs, 'logs').files === 2 && cat(dcs, 'logs').bytes === 7 && dcs.skipped.length === 0);
+    const dcc = await clean(dotCleanGame, ['logs']);
+    ok('清理点前缀普通版本日志但不触碰内部临时目录日志',
+      dcc.removedFiles === 2 && dcc.freedBytes === 7 && dcc.errors.length === 0
+        && !fs.existsSync(dotUserLog) && !fs.existsSync(dotMalformedLog)
+        && fs.existsSync(dotInternalCopyLog) && fs.existsSync(dotInternalDeletingLog) && fs.existsSync(dotInternalRecoverLog));
+
     console.log(`\n空间清理安全测试：${pass}/${pass} 组通过`);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
