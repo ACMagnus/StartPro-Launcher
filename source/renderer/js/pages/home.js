@@ -271,7 +271,10 @@
   };
 
   /* ---------------------- 微软正版登录（设备码） ---------------------- */
+  // 设备码请求在弹窗创建前异步发起：快速连点入口时用标记挡住第二个流程，避免叠弹窗并遗留无人关闭的轮询
+  let msLoginOpen = false;
   async function microsoftLoginModal() {
+    if (msLoginOpen) return;
     const clientId = String((PCL.state.settings && PCL.state.settings.msClientId) || '').trim();
     if (!clientId) {
       PCL.toast('请先在 设置 → 启动器 填写 Azure 应用 Client ID', 'info', 4000);
@@ -279,11 +282,18 @@
       PCL.go('settings');
       return;
     }
+    msLoginOpen = true;
     let flow;
     try {
       flow = await API.accounts.msaStart();
     } catch (e) {
+      msLoginOpen = false;
       PCL.toast(String(e.message || e).replace(/^Error invoking remote method .*?: /, ''), 'error', 5000);
+      return;
+    }
+    if (!flow || !flow.device_code) {
+      msLoginOpen = false;
+      PCL.toast('没有获取到微软登录设备码，请稍后重试', 'error', 5000);
       return;
     }
     let stopped = false;
@@ -299,6 +309,7 @@
       }
     };
     PCL.modal({
+      key: 'microsoft-login',
       title: '微软正版登录',
       width: 480,
       body: `<div class="tiny muted" style="line-height:1.8">在浏览器打开下面的地址，输入设备码完成登录：</div>
@@ -309,7 +320,10 @@
         </div>
         <div class="tiny muted" id="msStatus" style="line-height:1.8">等待浏览器完成验证…</div>`,
       footer: '<button class="btn" data-close>取消</button>',
-      onClose: () => stopPolling(true),
+      onClose: () => {
+        msLoginOpen = false;
+        stopPolling(true);
+      },
       onMount: (wrap, close) => {
         PCL.$('#msOpen', wrap)?.addEventListener('click', () => PCL.openExternal(flow.verification_uri, '打开微软登录页'));
         const status = PCL.$('#msStatus', wrap);

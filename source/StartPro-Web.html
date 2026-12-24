@@ -3323,7 +3323,7 @@ body:has(.launch-power) .web-note{display:none}
       <div class="brand">
         <span class="brand-mark">SPL</span>
         <span class="brand-logo">StartPro</span>
-        <span class="brand-ver" id="brandVer">1.5.92</span><span class="web-tag">WEB</span>
+        <span class="brand-ver" id="brandVer">1.5.93</span><span class="web-tag">WEB</span>
       </div>
       <div class="vdtb" id="vdBar" hidden>
         <button class="vd-back" id="vdBack" title="返回">
@@ -3659,7 +3659,7 @@ window.Icons = (() => {
   ]);
 
   const MOCK_LAUNCHER_LOGS = [
-    '2026-12-21T07:30:00.000Z [INFO] [app] 启动器已启动 | {"version":"1.5.92","platform":"linux","logLevel":"info"}',
+    '2026-12-21T07:30:00.000Z [INFO] [app] 启动器已启动 | {"version":"1.5.93","platform":"linux","logLevel":"info"}',
     '2026-12-21T07:30:00.120Z [INFO] [window] 创建主窗口 | {"width":1024,"height":640}',
     '2026-12-21T07:30:01.200Z [INFO] [settings] 保存设置 | {"keys":["logLevel"],"logLevel":"debug"}',
     '2026-12-21T07:30:01.250Z [INFO] [settings] 日志级别已切换 | {"level":"debug","file":"浏览器预览不写入本地日志"}',
@@ -3669,7 +3669,7 @@ window.Icons = (() => {
     '2026-12-21T07:30:15.000Z [INFO] [settings] 保存设置 | {"keys":["aiApiKey"],"aiApiKey":"***"}',
   ];
   const MOCK_LAUNCHER_HISTORY = [
-    '2026-12-21T07:20:00.000Z [INFO] [app] 历史轮转日志：启动器上次运行记录 | {"version":"1.5.92","note":"rotated"}',
+    '2026-12-21T07:20:00.000Z [INFO] [app] 历史轮转日志：启动器上次运行记录 | {"version":"1.5.93","note":"rotated"}',
     '2026-12-21T07:20:02.000Z [INFO] [update] 更新检查完成 | {"hasUpdate":false}',
   ];
   const mockLogSummary = (lines) => {
@@ -3731,7 +3731,7 @@ window.Icons = (() => {
     const conclusion = counts.fail ? `发现 ${counts.fail} 个必须处理的问题` : counts.warn ? `发现 ${counts.warn} 个建议优化项` : '全部通过，可以放心启动';
     const text = [
       'StartPro Launcher 诊断与日志报告',
-      '启动器版本: 1.5.92',
+      '启动器版本: 1.5.93',
       '运行平台: 浏览器预览 · 网页版',
       `生成时间: ${new Date().toLocaleString('zh-CN', { hour12: false })}`,
       `诊断时间: ${new Date(result.generatedAt || Date.now()).toLocaleString('zh-CN', { hour12: false })}`,
@@ -5921,7 +5921,10 @@ window.Icons = (() => {
   };
 
   /* ---------------------- 微软正版登录（设备码） ---------------------- */
+  // 设备码请求在弹窗创建前异步发起：快速连点入口时用标记挡住第二个流程，避免叠弹窗并遗留无人关闭的轮询
+  let msLoginOpen = false;
   async function microsoftLoginModal() {
+    if (msLoginOpen) return;
     const clientId = String((PCL.state.settings && PCL.state.settings.msClientId) || '').trim();
     if (!clientId) {
       PCL.toast('请先在 设置 → 启动器 填写 Azure 应用 Client ID', 'info', 4000);
@@ -5929,11 +5932,18 @@ window.Icons = (() => {
       PCL.go('settings');
       return;
     }
+    msLoginOpen = true;
     let flow;
     try {
       flow = await API.accounts.msaStart();
     } catch (e) {
+      msLoginOpen = false;
       PCL.toast(String(e.message || e).replace(/^Error invoking remote method .*?: /, ''), 'error', 5000);
+      return;
+    }
+    if (!flow || !flow.device_code) {
+      msLoginOpen = false;
+      PCL.toast('没有获取到微软登录设备码，请稍后重试', 'error', 5000);
       return;
     }
     let stopped = false;
@@ -5949,6 +5959,7 @@ window.Icons = (() => {
       }
     };
     PCL.modal({
+      key: 'microsoft-login',
       title: '微软正版登录',
       width: 480,
       body: `<div class="tiny muted" style="line-height:1.8">在浏览器打开下面的地址，输入设备码完成登录：</div>
@@ -5959,7 +5970,10 @@ window.Icons = (() => {
         </div>
         <div class="tiny muted" id="msStatus" style="line-height:1.8">等待浏览器完成验证…</div>`,
       footer: '<button class="btn" data-close>取消</button>',
-      onClose: () => stopPolling(true),
+      onClose: () => {
+        msLoginOpen = false;
+        stopPolling(true);
+      },
       onMount: (wrap, close) => {
         PCL.$('#msOpen', wrap)?.addEventListener('click', () => PCL.openExternal(flow.verification_uri, '打开微软登录页'));
         const status = PCL.$('#msStatus', wrap);
@@ -6831,9 +6845,19 @@ window.Icons = (() => {
         });
       }
 
-      PCL.$('#btnReload', root)?.addEventListener('click', async () => {
-        state.versions = await API.versions.list();
-        PCL.render();
+      PCL.$('#btnReload', root)?.addEventListener('click', async (e) => {
+        const btn = e.currentTarget;
+        if (btn.disabled) return;
+        btn.disabled = true;
+        try {
+          const list = await API.versions.list();
+          if (!Array.isArray(list)) throw new Error('版本列表返回格式异常');
+          state.versions = list;
+          PCL.render();
+        } catch (err) {
+          PCL.toast('刷新版本列表失败：' + PCL.errorText(err), 'error', 5000);
+          if (btn.isConnected) btn.disabled = false;
+        }
       });
       PCL.$('#btnOpenDir', root)?.addEventListener('click', () => PCL.openDir('打开游戏目录', () => API.versions.open('')));
       PCL.$('#btnGoDownload', root)?.addEventListener('click', () => PCL.go('download'));
@@ -10747,35 +10771,43 @@ window.Icons = (() => {
       const btn = e.currentTarget;
       btn.disabled = true;
       btn.textContent = '读取中…';
-      if (!(await saveAiFields())) return;
-      const r = await API.ai.models();
-      btn.disabled = false;
-      btn.textContent = '刷新模型';
-      if (!r.ok) {
-        PCL.toast(r.error || '读取模型列表失败', 'error', 6000);
-        return;
+      try {
+        if (!(await saveAiFields())) return;
+        const r = await API.ai.models();
+        if (!r || r.ok === false) throw new Error((r && r.error) || '读取模型列表失败');
+        const list = PCL.$('#aiModelList', root);
+        if (list) list.innerHTML = (r.models || []).map((m) => `<option value="${PCL.esc(m)}"></option>`).join('');
+        if ((r.models || []).length && !aiField('setAiModel').value) {
+          aiField('setAiModel').value = r.models[0];
+          await saveAiFields();
+        }
+        PCL.toast(`已读取 ${r.models.length} 个模型`, 'success', 2200);
+      } catch (err) {
+        PCL.toast('读取模型列表失败：' + PCL.errorText(err), 'error', 6000);
+      } finally {
+        if (btn.isConnected) {
+          btn.disabled = false;
+          btn.textContent = '刷新模型';
+        }
       }
-      const list = PCL.$('#aiModelList', root);
-      if (list) list.innerHTML = (r.models || []).map((m) => `<option value="${PCL.esc(m)}"></option>`).join('');
-      if ((r.models || []).length && !aiField('setAiModel').value) {
-        aiField('setAiModel').value = r.models[0];
-        await saveAiFields();
-      }
-      PCL.toast(`已读取 ${r.models.length} 个模型`, 'success', 2200);
     });
     PCL.$('#btnAiTest', root)?.addEventListener('click', async (e) => {
       const btn = e.currentTarget;
       btn.disabled = true;
       btn.textContent = '测试中…';
-      if (!(await saveAiFields())) return;
-      const r = await API.ai.test();
-      btn.disabled = false;
-      btn.textContent = '测试连接';
-      if (!r.ok) {
-        PCL.toast(r.error || 'AI 连接失败', 'error', 7000);
-        return;
+      try {
+        if (!(await saveAiFields())) return;
+        const r = await API.ai.test();
+        if (!r || r.ok === false) throw new Error((r && r.error) || 'AI 连接失败');
+        PCL.toast(`AI 连接成功：${r.reply || 'OK'}`, 'success', 4000);
+      } catch (err) {
+        PCL.toast('测试 AI 连接失败：' + PCL.errorText(err), 'error', 7000);
+      } finally {
+        if (btn.isConnected) {
+          btn.disabled = false;
+          btn.textContent = '测试连接';
+        }
       }
-      PCL.toast(`AI 连接成功：${r.reply || 'OK'}`, 'success', 4000);
     });
 
     bindOnceClick(PCL.$('#btnPickDir', root), async (e) => {
@@ -11174,6 +11206,7 @@ window.Icons = (() => {
           const g = GUIDES.find((x) => x.key === el.dataset.guide);
           if (g)
             PCL.modal({
+              key: `guide:${g.key}`,
               title: g.title,
               width: 560,
               body: `<div style="font-size:13px;line-height:1.95;white-space:pre-wrap">${PCL.esc(g.body)}</div>`,
@@ -11186,6 +11219,7 @@ window.Icons = (() => {
         el.addEventListener('click', () => {
           const [t, d] = FAQ[Number(el.dataset.faq)];
           PCL.modal({
+            key: `faq:${el.dataset.faq}`,
             title: t,
             width: 520,
             body: `<div style="font-size:13px;line-height:1.9">${PCL.esc(d)}</div>`,
@@ -11649,6 +11683,7 @@ window.Icons = (() => {
     const title = item ? item.name : '截图预览';
     const meta = item ? `${PCL.fmtSize(item.size)} · ${shortTime(item.mtime)}` : '';
     PCL.modal({
+      key: `shot-view:${file}`,
       title,
       width: 960,
       body: `<div class="shot-view"><div class="feature-loading"><span class="spinner"></span><span>正在加载大图…</span></div></div>
@@ -12007,6 +12042,7 @@ window.Icons = (() => {
     if (!r.ok) {
       if (auto) return r;
       PCL.modal({
+        key: 'update-check-error',
         title: '检查更新',
         width: 520,
         body: `<div style="font-size:13px;line-height:1.9">${PCL.esc(r.error || '检查更新失败')}</div>
@@ -12025,6 +12061,7 @@ window.Icons = (() => {
       return { ...r, deferred: true };
     }
     PCL.modal({
+      key: 'update-available',
       title: `发现新版本 ${r.version}`,
       width: 620,
       body: `<div class="tiny muted">当前版本 ${PCL.esc(r.current)} → 新版本 ${PCL.esc(r.version)}</div>
@@ -12033,38 +12070,57 @@ window.Icons = (() => {
       footer: `<button class="btn" data-open-update>打开更新目录</button><button class="btn" data-dl-update>仅下载</button><button class="btn primary" data-install-update>立即更新并重启</button>`,
       onMount: (wrap, close) => {
         wrap.querySelector('[data-open-update]')?.addEventListener('click', () => PCL.openDir('打开更新目录', () => API.update.openDir()));
+        const dlBtn = wrap.querySelector('[data-dl-update]');
+        const instBtn = wrap.querySelector('[data-install-update]');
         const updateErr = (e, fallback) => {
           const msg = String((e && e.message) || e || fallback).replace(/^Error invoking remote method .*?: /, '').replace(/^Error:\s*/, '').trim();
           return msg || fallback;
         };
-        wrap.querySelector('[data-dl-update]')?.addEventListener('click', async (e) => {
-          const btn = e.currentTarget;
-          btn.disabled = true;
-          btn.textContent = '下载中…';
+        // 下载与安装共用同一更新包路径：任一操作在途时两个按钮都禁用，避免并发下载/安装互相覆盖同一 zip
+        let downloading = false;
+        let installing = false;
+        let downloaded = false;
+        const syncButtons = () => {
+          if (dlBtn) {
+            dlBtn.disabled = downloading || installing || downloaded;
+            if (!downloading && !downloaded) dlBtn.textContent = '仅下载';
+          }
+          if (instBtn) instBtn.disabled = downloading || installing;
+        };
+        dlBtn?.addEventListener('click', async () => {
+          if (downloading || installing) return;
+          downloading = true;
+          if (dlBtn) dlBtn.textContent = '下载中…';
+          syncButtons();
           try {
             const d = await API.update.download(r);
             if (!d || d.ok === false) throw new Error((d && d.error) || '下载失败');
-            btn.textContent = '已下载';
+            downloading = false;
+            downloaded = true;
+            if (dlBtn) dlBtn.textContent = '已下载';
+            syncButtons();
             PCL.toast(`更新包已下载：${d.file || ''}`, 'success', 5000);
           } catch (err) {
-            btn.disabled = false;
-            btn.textContent = '仅下载';
+            downloading = false;
+            syncButtons();
             PCL.toast(updateErr(err, '下载失败'), 'error', 5000);
           }
         });
-        wrap.querySelector('[data-install-update]')?.addEventListener('click', async (e) => {
-          const btn = e.currentTarget;
-          btn.disabled = true;
-          btn.textContent = '下载并准备更新…';
+        instBtn?.addEventListener('click', async () => {
+          if (downloading || installing) return;
+          installing = true;
+          if (instBtn) instBtn.textContent = '下载并准备更新…';
+          syncButtons();
           try {
             const d = await API.update.install(r);
             if (!d || d.ok === false) throw new Error((d && d.error) || '自动更新失败');
-            btn.textContent = '正在重启…';
+            if (instBtn) instBtn.textContent = '正在重启…';
             PCL.toast('更新已准备，启动器即将重启完成安装', 'success', 4000);
             close();
           } catch (err) {
-            btn.disabled = false;
-            btn.textContent = '立即更新并重启';
+            installing = false;
+            if (instBtn) instBtn.textContent = '立即更新并重启';
+            syncButtons();
             PCL.toast(updateErr(err, '自动更新失败'), 'error', 6000);
           }
         });
@@ -12082,6 +12138,7 @@ window.Icons = (() => {
     const r = await API.crash.analyze(versionId);
     if (!r.ok) {
       PCL.modal({
+        key: `crash-analysis-error:${versionId}`,
         title: '崩溃分析',
         width: 520,
         body: `<div style="font-size:13px;line-height:1.9">${PCL.esc(r.error || '没有可分析的日志')}</div>`,
@@ -12094,6 +12151,7 @@ window.Icons = (() => {
       : '<div class="tiny muted">日志里没有提取到明确的 Caused by 行。</div>';
     const tips = (r.tips || []).map((t) => `<li>${PCL.esc(t)}</li>`).join('');
     PCL.modal({
+      key: `crash-analysis:${versionId}`,
       title: '崩溃分析',
       width: 760,
       body: `
@@ -12120,6 +12178,7 @@ window.Icons = (() => {
 
   async function openCleaner() {
     PCL.modal({
+      key: 'space-cleaner',
       title: '空间清理',
       width: 620,
       body: `<div class="clean-head tiny muted">只清理可安全重建的日志、崩溃报告和启动器回收站，不会碰存档、Mod 与资源文件。</div><div id="cleanerBody"><div class="tiny muted">正在扫描…</div></div>`,
@@ -12195,6 +12254,7 @@ window.Icons = (() => {
     if (!ver) return PCL.toast('尚未选择版本', 'error');
     const r = await API.launch.preview(ver.id);
     PCL.modal({
+      key: 'launch-preview',
       title: '启动参数预览',
       width: 720,
       body: r.ok
@@ -12215,6 +12275,7 @@ window.Icons = (() => {
 
   function showLauncherLog() {
     PCL.modal({
+      key: 'launcher-log-viewer',
       title: '启动器日志',
       width: 920,
       body: `
@@ -12468,6 +12529,7 @@ window.Icons = (() => {
   function showLog(state) {
     const text = (state.logs || []).join('\n') || '暂无日志：启动一次游戏后会在这里显示输出。';
     PCL.modal({
+      key: 'run-log',
       title: '运行日志',
       width: 720,
       body: `<pre style="font:12px/1.7 'Cascadia Mono',Consolas,monospace;white-space:pre-wrap;word-break:break-all;background:#f6f9fc;border:1px solid var(--line);border-radius:6px;padding:12px;max-height:420px;overflow:auto;user-select:text">${PCL.esc(text)}</pre>`,
@@ -12478,6 +12540,7 @@ window.Icons = (() => {
   function showConfig(state) {
     const cfg = { ...state.settings, accounts: state.accounts, versions: state.versions.map((v) => v.id) };
     PCL.modal({
+      key: 'config-summary',
       title: '当前配置',
       width: 680,
       body: `<pre style="font:12px/1.7 'Cascadia Mono',Consolas,monospace;white-space:pre-wrap;background:#f6f9fc;border:1px solid var(--line);border-radius:6px;padding:12px;max-height:420px;overflow:auto;user-select:text">${PCL.esc(JSON.stringify(cfg, null, 2))}</pre>`,
@@ -12497,6 +12560,7 @@ window.Icons = (() => {
       ['BMCLAPI 镜像', 'https://bmclapi2.bangbang93.com'],
     ];
     PCL.modal({
+      key: 'related-links',
       title: '相关链接',
       width: 520,
       body: links
@@ -12896,6 +12960,7 @@ window.Icons = (() => {
   function open() {
     let wrapRef = null;
     const modal = PCL.modal({
+      key: 'full-diagnostics',
       title: '全面检查',
       width: 680,
       body: `<div class="dg-shell">

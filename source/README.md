@@ -2,7 +2,7 @@
 
 StartPro Launcher（简称 SPL）是以 Plain Craft Launcher 2（PCL2）界面为蓝本的开源 Minecraft 启动器：**布局与配色按 PCL2 实机截图逐页对齐**，底层是真实的 Mojang 下载与启动流程，而不是只有外壳的演示页。
 
-Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.92**。
+Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.93**。
 
 作者：**竹下一刀魂**。
 
@@ -189,6 +189,15 @@ npm run dist          # 当前系统出安装包；--win / --mac / --linux 可�
 ```
 
 `package.json` 里已写好 `build` 配置（Windows NSIS、macOS dmg、Linux AppImage）。
+
+## v1.5.93 修复
+
+- 修复设置页「刷新模型」与「测试连接」异常后按钮卡在禁用状态的问题：`renderer/js/pages/settings.js` 的两个 AI 按钮改用 `try/catch/finally`，接口拒绝、返回失败或保存失败时恢复按钮可用与原文案，并分别提示「读取模型列表失败：…」「测试 AI 连接失败：…」（清理 Electron IPC 前缀），不再只弹笼统的「操作失败」。
+- 修复主页快速连点「微软登录」会发起多次设备码请求并叠加弹窗的问题：`renderer/js/pages/home.js` 为微软正版登录增加进行中标记与 `microsoft-login` 弹窗 key；请求设备码期间重复点击直接忽略，失败或关闭弹窗后复位，设备码响应缺少 `device_code` 时也会提示并恢复入口。
+- 修复更新弹窗「仅下载」与「立即更新并重启」可同时触发的问题：`renderer/js/pages/more.js` 让两个按钮共享更新操作状态，任一操作在途时同时禁用，避免并发下载/安装覆盖同一个更新 zip；下载成功保持「已下载」禁用态，安装失败后两个按钮按各自状态恢复。更新弹窗同时使用 `update-available` key，重复检查不会叠层。
+- 修复版本管理页「刷新」失败只弹「操作失败」且重复点击可并发请求的问题：`renderer/js/pages/versions.js` 刷新期间禁用按钮，校验返回列表为数组，失败提示「刷新版本列表失败：…」并恢复按钮。
+- 继续为剩余弹窗入口补充 `key` 去重：`more.js` 的新手引导、常见问题、截图预览、检查更新失败、崩溃分析、空间清理、启动参数预览、启动器日志、运行日志、当前配置、相关链接，以及 `diagnostics.js` 的全面检查弹窗，重复打开只保留一层。
+- 回归：`scripts/ui-smoke.js` 132→136 步，新增「设置页·AI 刷新模型和测试连接异常后按钮恢复并提示原因」「更新弹窗·下载与安装期间互斥并恢复按钮状态」「主页·重复点击微软登录只发起一次设备码请求且不叠加弹窗」「版本管理·刷新失败提示清理后的原因并恢复按钮」；4 个新用例在 1.5.92 代码上均复现失败（按钮卡在「读取中…」、下载中安装按钮未禁用、设备码请求 2 次、刷新失败提示「操作失败」），修复后源码 136 步界面冒烟通过。
 
 ## v1.5.92 修复
 
@@ -689,7 +698,7 @@ node scripts/lan-test.js           # 局域网发现：默认/自定义监听端
 node scripts/logger-test.js         # 启动器日志：info/debug 过滤、1 MB 轮转保留 3 份、令牌/API Key/密码/Bearer/JSON 敏感键脱敏、换行压平、不可写目录不抛出、按白名单文件名单独读取轮转文件（21 项）
 node scripts/log-viewer-test.js     # 启动器日志查看辅助：级别识别、问题/仅错误筛选、关键词搜索、统计、日志文件选择与范围、导出头部与二次脱敏（17 项）
 node scripts/window-state-test.js   # 主窗口位置/尺寸持久化：880×560 最小限制、多显示器恢复与夹紧、离屏回退、move/resize 防抖、最大化/全屏/最小化忽略、关闭立即冲刷与释放（19 项）
-NODE_PATH=/tmp/tools/node_modules node scripts/verify-release.js ../../StartPro-Launcher-1.5.92  # 发行包完整性：asar 核心文件、生产依赖（adm-zip）与干净环境模块加载校验
+NODE_PATH=/tmp/tools/node_modules node scripts/verify-release.js ../../StartPro-Launcher-1.5.93  # 发行包完整性：asar 核心文件、生产依赖（adm-zip）与干净环境模块加载校验
 node scripts/starmoon-test.js      # 游玩辅助·彗星端：版本表与别名解析、下载落盘隔离/共享目录、旧包与禁用包替换、下载失败保护（6 项）
 NODE_PATH=/tmp/tools/node_modules node scripts/content-test.js  # 内容管理：带版本号/点号的资源包与光影包文件夹启停删除、Mod 元数据与重复检测、重名与路径校验、批量启停冲突失败记录（24 项）
 node scripts/modrinth-test.js      # Modrinth 安装：资源包/数据包加载器筛选、前置兼容校验、事务式失败回滚、主/前置校验复用、整合包版本/加载器筛选、Forge 整合包按基础版本解析 Java、client-overrides 优先级、版本元数据保护、安装前预检与失败清理新建底座（20 项）

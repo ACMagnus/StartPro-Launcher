@@ -68,9 +68,19 @@
         });
       }
 
-      PCL.$('#btnReload', root)?.addEventListener('click', async () => {
-        state.versions = await API.versions.list();
-        PCL.render();
+      PCL.$('#btnReload', root)?.addEventListener('click', async (e) => {
+        const btn = e.currentTarget;
+        if (btn.disabled) return;
+        btn.disabled = true;
+        try {
+          const list = await API.versions.list();
+          if (!Array.isArray(list)) throw new Error('版本列表返回格式异常');
+          state.versions = list;
+          PCL.render();
+        } catch (err) {
+          PCL.toast('刷新版本列表失败：' + PCL.errorText(err), 'error', 5000);
+          if (btn.isConnected) btn.disabled = false;
+        }
       });
       PCL.$('#btnOpenDir', root)?.addEventListener('click', () => PCL.openDir('打开游戏目录', () => API.versions.open('')));
       PCL.$('#btnGoDownload', root)?.addEventListener('click', () => PCL.go('download'));

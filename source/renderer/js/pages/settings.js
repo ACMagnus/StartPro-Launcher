@@ -1046,35 +1046,43 @@
       const btn = e.currentTarget;
       btn.disabled = true;
       btn.textContent = '读取中…';
-      if (!(await saveAiFields())) return;
-      const r = await API.ai.models();
-      btn.disabled = false;
-      btn.textContent = '刷新模型';
-      if (!r.ok) {
-        PCL.toast(r.error || '读取模型列表失败', 'error', 6000);
-        return;
+      try {
+        if (!(await saveAiFields())) return;
+        const r = await API.ai.models();
+        if (!r || r.ok === false) throw new Error((r && r.error) || '读取模型列表失败');
+        const list = PCL.$('#aiModelList', root);
+        if (list) list.innerHTML = (r.models || []).map((m) => `<option value="${PCL.esc(m)}"></option>`).join('');
+        if ((r.models || []).length && !aiField('setAiModel').value) {
+          aiField('setAiModel').value = r.models[0];
+          await saveAiFields();
+        }
+        PCL.toast(`已读取 ${r.models.length} 个模型`, 'success', 2200);
+      } catch (err) {
+        PCL.toast('读取模型列表失败：' + PCL.errorText(err), 'error', 6000);
+      } finally {
+        if (btn.isConnected) {
+          btn.disabled = false;
+          btn.textContent = '刷新模型';
+        }
       }
-      const list = PCL.$('#aiModelList', root);
-      if (list) list.innerHTML = (r.models || []).map((m) => `<option value="${PCL.esc(m)}"></option>`).join('');
-      if ((r.models || []).length && !aiField('setAiModel').value) {
-        aiField('setAiModel').value = r.models[0];
-        await saveAiFields();
-      }
-      PCL.toast(`已读取 ${r.models.length} 个模型`, 'success', 2200);
     });
     PCL.$('#btnAiTest', root)?.addEventListener('click', async (e) => {
       const btn = e.currentTarget;
       btn.disabled = true;
       btn.textContent = '测试中…';
-      if (!(await saveAiFields())) return;
-      const r = await API.ai.test();
-      btn.disabled = false;
-      btn.textContent = '测试连接';
-      if (!r.ok) {
-        PCL.toast(r.error || 'AI 连接失败', 'error', 7000);
-        return;
+      try {
+        if (!(await saveAiFields())) return;
+        const r = await API.ai.test();
+        if (!r || r.ok === false) throw new Error((r && r.error) || 'AI 连接失败');
+        PCL.toast(`AI 连接成功：${r.reply || 'OK'}`, 'success', 4000);
+      } catch (err) {
+        PCL.toast('测试 AI 连接失败：' + PCL.errorText(err), 'error', 7000);
+      } finally {
+        if (btn.isConnected) {
+          btn.disabled = false;
+          btn.textContent = '测试连接';
+        }
       }
-      PCL.toast(`AI 连接成功：${r.reply || 'OK'}`, 'success', 4000);
     });
 
     bindOnceClick(PCL.$('#btnPickDir', root), async (e) => {

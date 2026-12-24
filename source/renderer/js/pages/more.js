@@ -247,6 +247,7 @@
           const g = GUIDES.find((x) => x.key === el.dataset.guide);
           if (g)
             PCL.modal({
+              key: `guide:${g.key}`,
               title: g.title,
               width: 560,
               body: `<div style="font-size:13px;line-height:1.95;white-space:pre-wrap">${PCL.esc(g.body)}</div>`,
@@ -259,6 +260,7 @@
         el.addEventListener('click', () => {
           const [t, d] = FAQ[Number(el.dataset.faq)];
           PCL.modal({
+            key: `faq:${el.dataset.faq}`,
             title: t,
             width: 520,
             body: `<div style="font-size:13px;line-height:1.9">${PCL.esc(d)}</div>`,
@@ -722,6 +724,7 @@
     const title = item ? item.name : '截图预览';
     const meta = item ? `${PCL.fmtSize(item.size)} · ${shortTime(item.mtime)}` : '';
     PCL.modal({
+      key: `shot-view:${file}`,
       title,
       width: 960,
       body: `<div class="shot-view"><div class="feature-loading"><span class="spinner"></span><span>正在加载大图…</span></div></div>
@@ -1080,6 +1083,7 @@
     if (!r.ok) {
       if (auto) return r;
       PCL.modal({
+        key: 'update-check-error',
         title: '检查更新',
         width: 520,
         body: `<div style="font-size:13px;line-height:1.9">${PCL.esc(r.error || '检查更新失败')}</div>
@@ -1098,6 +1102,7 @@
       return { ...r, deferred: true };
     }
     PCL.modal({
+      key: 'update-available',
       title: `发现新版本 ${r.version}`,
       width: 620,
       body: `<div class="tiny muted">当前版本 ${PCL.esc(r.current)} → 新版本 ${PCL.esc(r.version)}</div>
@@ -1106,38 +1111,57 @@
       footer: `<button class="btn" data-open-update>打开更新目录</button><button class="btn" data-dl-update>仅下载</button><button class="btn primary" data-install-update>立即更新并重启</button>`,
       onMount: (wrap, close) => {
         wrap.querySelector('[data-open-update]')?.addEventListener('click', () => PCL.openDir('打开更新目录', () => API.update.openDir()));
+        const dlBtn = wrap.querySelector('[data-dl-update]');
+        const instBtn = wrap.querySelector('[data-install-update]');
         const updateErr = (e, fallback) => {
           const msg = String((e && e.message) || e || fallback).replace(/^Error invoking remote method .*?: /, '').replace(/^Error:\s*/, '').trim();
           return msg || fallback;
         };
-        wrap.querySelector('[data-dl-update]')?.addEventListener('click', async (e) => {
-          const btn = e.currentTarget;
-          btn.disabled = true;
-          btn.textContent = '下载中…';
+        // 下载与安装共用同一更新包路径：任一操作在途时两个按钮都禁用，避免并发下载/安装互相覆盖同一 zip
+        let downloading = false;
+        let installing = false;
+        let downloaded = false;
+        const syncButtons = () => {
+          if (dlBtn) {
+            dlBtn.disabled = downloading || installing || downloaded;
+            if (!downloading && !downloaded) dlBtn.textContent = '仅下载';
+          }
+          if (instBtn) instBtn.disabled = downloading || installing;
+        };
+        dlBtn?.addEventListener('click', async () => {
+          if (downloading || installing) return;
+          downloading = true;
+          if (dlBtn) dlBtn.textContent = '下载中…';
+          syncButtons();
           try {
             const d = await API.update.download(r);
             if (!d || d.ok === false) throw new Error((d && d.error) || '下载失败');
-            btn.textContent = '已下载';
+            downloading = false;
+            downloaded = true;
+            if (dlBtn) dlBtn.textContent = '已下载';
+            syncButtons();
             PCL.toast(`更新包已下载：${d.file || ''}`, 'success', 5000);
           } catch (err) {
-            btn.disabled = false;
-            btn.textContent = '仅下载';
+            downloading = false;
+            syncButtons();
             PCL.toast(updateErr(err, '下载失败'), 'error', 5000);
           }
         });
-        wrap.querySelector('[data-install-update]')?.addEventListener('click', async (e) => {
-          const btn = e.currentTarget;
-          btn.disabled = true;
-          btn.textContent = '下载并准备更新…';
+        instBtn?.addEventListener('click', async () => {
+          if (downloading || installing) return;
+          installing = true;
+          if (instBtn) instBtn.textContent = '下载并准备更新…';
+          syncButtons();
           try {
             const d = await API.update.install(r);
             if (!d || d.ok === false) throw new Error((d && d.error) || '自动更新失败');
-            btn.textContent = '正在重启…';
+            if (instBtn) instBtn.textContent = '正在重启…';
             PCL.toast('更新已准备，启动器即将重启完成安装', 'success', 4000);
             close();
           } catch (err) {
-            btn.disabled = false;
-            btn.textContent = '立即更新并重启';
+            installing = false;
+            if (instBtn) instBtn.textContent = '立即更新并重启';
+            syncButtons();
             PCL.toast(updateErr(err, '自动更新失败'), 'error', 6000);
           }
         });
@@ -1155,6 +1179,7 @@
     const r = await API.crash.analyze(versionId);
     if (!r.ok) {
       PCL.modal({
+        key: `crash-analysis-error:${versionId}`,
         title: '崩溃分析',
         width: 520,
         body: `<div style="font-size:13px;line-height:1.9">${PCL.esc(r.error || '没有可分析的日志')}</div>`,
@@ -1167,6 +1192,7 @@
       : '<div class="tiny muted">日志里没有提取到明确的 Caused by 行。</div>';
     const tips = (r.tips || []).map((t) => `<li>${PCL.esc(t)}</li>`).join('');
     PCL.modal({
+      key: `crash-analysis:${versionId}`,
       title: '崩溃分析',
       width: 760,
       body: `
@@ -1193,6 +1219,7 @@
 
   async function openCleaner() {
     PCL.modal({
+      key: 'space-cleaner',
       title: '空间清理',
       width: 620,
       body: `<div class="clean-head tiny muted">只清理可安全重建的日志、崩溃报告和启动器回收站，不会碰存档、Mod 与资源文件。</div><div id="cleanerBody"><div class="tiny muted">正在扫描…</div></div>`,
@@ -1268,6 +1295,7 @@
     if (!ver) return PCL.toast('尚未选择版本', 'error');
     const r = await API.launch.preview(ver.id);
     PCL.modal({
+      key: 'launch-preview',
       title: '启动参数预览',
       width: 720,
       body: r.ok
@@ -1288,6 +1316,7 @@
 
   function showLauncherLog() {
     PCL.modal({
+      key: 'launcher-log-viewer',
       title: '启动器日志',
       width: 920,
       body: `
@@ -1541,6 +1570,7 @@
   function showLog(state) {
     const text = (state.logs || []).join('\n') || '暂无日志：启动一次游戏后会在这里显示输出。';
     PCL.modal({
+      key: 'run-log',
       title: '运行日志',
       width: 720,
       body: `<pre style="font:12px/1.7 'Cascadia Mono',Consolas,monospace;white-space:pre-wrap;word-break:break-all;background:#f6f9fc;border:1px solid var(--line);border-radius:6px;padding:12px;max-height:420px;overflow:auto;user-select:text">${PCL.esc(text)}</pre>`,
@@ -1551,6 +1581,7 @@
   function showConfig(state) {
     const cfg = { ...state.settings, accounts: state.accounts, versions: state.versions.map((v) => v.id) };
     PCL.modal({
+      key: 'config-summary',
       title: '当前配置',
       width: 680,
       body: `<pre style="font:12px/1.7 'Cascadia Mono',Consolas,monospace;white-space:pre-wrap;background:#f6f9fc;border:1px solid var(--line);border-radius:6px;padding:12px;max-height:420px;overflow:auto;user-select:text">${PCL.esc(JSON.stringify(cfg, null, 2))}</pre>`,
@@ -1570,6 +1601,7 @@
       ['BMCLAPI 镜像', 'https://bmclapi2.bangbang93.com'],
     ];
     PCL.modal({
+      key: 'related-links',
       title: '相关链接',
       width: 520,
       body: links

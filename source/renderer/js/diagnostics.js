@@ -377,6 +377,7 @@
   function open() {
     let wrapRef = null;
     const modal = PCL.modal({
+      key: 'full-diagnostics',
       title: '全面检查',
       width: 680,
       body: `<div class="dg-shell">
