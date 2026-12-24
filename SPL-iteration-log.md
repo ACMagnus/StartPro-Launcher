@@ -2988,3 +2988,43 @@
   - 线上核对（02:46:20）：GitHub Pages `index.html`（`1da2342a…`）、`update.json`（`a1fa211c…`，version 1.5.92、size 105548372、sha256 `1f2f93e3…`）、`SHA256SUMS.txt`（`9c63a534…`）均 HTTP 200 且与本地逐字节一致。
 - 遗留问题：本轮未引入新的已知缺陷；`PCL.modal` 的 `key` 去重已覆盖版本设置、重命名、安装加载器、版本选择器、Java 管理与添加/编辑服务器，其余未显式传 key 的弹窗仍保持原有多层能力；豆包 CDN 链接为本次上传生成的短链（302 到带有效期签名地址），若后续短链失效需重新上传并同步 `update.json`、下载站与 Release 说明，GitHub Release 附件继续保留；Windows 实机 NTFS junction / `shell.trashItem` / 真实跨盘复制与更新替换脚本仍未实机验证；`core/diagnostics-report.js` normalize 只保留 fix `{label}`、BMCLAPI Quilt meta 镜像 404/超时、版本隔离异常路径边界、深层目录别名、`dirSize()` 忽略符号链接、`servers.dat` 硬链接边界、ZIP64/分卷/特殊 ZIP、分段 `.tmp` 跨进程恢复、真实 Forge/NeoForge/OptiFine 安装器与 Adoptium 自动下载、下载站移动端 390px 布局等历史遗留继续保留；外部网络 503/超时/限速偶发。
 - 本轮结束：2026-12-25 02:50（自 2026-12-25 02:07:40 起实际迭代约 42 分钟）。
+### 1.5.93：修复 AI/更新/登录按钮假死与重入并继续补齐弹窗去重
+
+- 起始检查（2026-12-25 04:11:44）：工作区干净，`HEAD=origin/main=3366ad009cd13945a8588d0381a2e10e783fad84`（`Log 1.5.92 iteration`），源码 `package.json` 版本 1.5.92；两份 `SPL-iteration-log.md` 逐字节一致（2,990 行）；`gh auth status` 为 ACMagnus 已登录，远端无错峰新提交；上轮 1.5.92 已发布完成。
+- 排查与旧代码复现：
+  - 复核设置页 AI 操作：`renderer/js/pages/settings.js` 的「刷新模型」「测试连接」没有 `try/catch/finally`，接口拒绝或抛异常时按钮永久禁用并卡在「读取中… / 测试中…」，失败只弹笼统「操作失败：…」，未清理 Electron IPC 前缀，也没有具体原因。
+  - 复核更新弹窗：`renderer/js/pages/more.js` 的「仅下载」与「立即更新并重启」互不禁用，下载在途时仍可点击安装，两次操作共用同一个更新 zip，存在并发覆盖；更新弹窗也未传 `key`。
+  - 复核主页微软登录：快速连点会发起 2 次设备码请求，并叠出两层「微软正版登录」弹窗（`microsoftLoginModal` 无入口保护）。
+  - 复核版本管理页：`#btnReload` 刷新没有 `catch` 与禁用，失败时只提示「操作失败：…」，没有「刷新版本列表失败」的具体原因，连续点击可并发请求。
+  - 先在 `scripts/ui-smoke.js` 末尾新增 4 步（132→136），在 1.5.92 旧代码上运行：`spl1593-ui-before.log` 出现 4 个 EVAL 错误——「刷新模型异常未提示清理后的原因」「下载期间未同时禁用更新按钮: dl=true inst=false」「重复点击微软登录发起了 2 次设备码请求」「刷新版本列表失败未提示清理后的原因」。
+- 本轮实现：
+  - `source/renderer/js/pages/settings.js`：「刷新模型」「测试连接」改用 `try/catch/finally`，`saveAiFields` 失败、接口拒绝或返回 `ok:false` 时恢复按钮原文案与可用态；分别提示「读取模型列表失败：…」「测试 AI 连接失败：…」（`PCL.errorText` 清理 IPC 前缀）。
+  - `source/renderer/js/pages/home.js`：微软登录新增模块级 `msLoginOpen` 进行中标记与 `key: 'microsoft-login'`；请求设备码期间重复点击直接忽略；`msaStart` 失败或响应缺少 `device_code` 时复位并提示；`onClose` 复位标记并 `stopPolling(true)`。
+  - `source/renderer/js/pages/more.js`：更新弹窗新增 `key: 'update-available'`；以共享 `downloading/installing/downloaded` 状态和 `syncButtons()` 控制两按钮，任一更新操作在途同时禁用；下载成功保持「已下载」禁用，安装失败按各自状态恢复。另为新手引导、FAQ、截图预览、检查更新失败、崩溃分析、空间清理、启动参数预览、启动器日志、运行日志、当前配置、相关链接补 `key`。
+  - `source/renderer/js/pages/versions.js`：`#btnReload` 禁用重入、校验返回数组，失败提示「刷新版本列表失败：…」并恢复按钮。
+  - `source/renderer/js/diagnostics.js`：全面检查弹窗新增 `key: 'full-diagnostics'`。
+  - `source/scripts/ui-smoke.js`：132→136 步，新增「设置页·AI 刷新模型和测试连接异常后按钮恢复并提示原因」「更新弹窗·下载与安装期间互斥并恢复按钮状态」「主页·重复点击微软登录只发起一次设备码请求且不叠加弹窗」「版本管理·刷新失败提示清理后的原因并恢复按钮」。
+  - 版本与文档：16 个含版本号文件升至 1.5.93（`package.json`、`package-lock.json`、`main.js`、`core/{accounts,curseforge,diagnostics,modrinth,net}.js`、`renderer/index.html`、`renderer/js/api.js`、`scripts/{diagnostics-report-test,logger-test,log-viewer-test,main-launch-test,ui-smoke}.js`、`运行说明.txt`）；两份 `README.md` 一致（190,177 B，SHA-256 `791a9d165cf62885cb9268b634fb4b23ff275d360ca0ae3b63cd5eae5cf39aec`），新增 `## v1.5.93 修复`，`verify-release` 示例路径更新为 1.5.93；`node scripts/build-web.js` 生成 `StartPro-Web.html`（713,707 B，SHA-256 `f74760802228503b7d71db907e65d33467227f05a1314edc2a02550d278d222e`）。
+- 发布前验证（全部通过）：
+  - 语法与格式：全部 91 个 JS 文件 `node --check` 通过；`package.json`/`package-lock.json` JSON 解析通过；`git diff --check` 通过。
+  - 离线回归：32 组在源码（`spl1593-tests-src.log`）、asar 解包 `.spl1593-asar-env`（`spl1593-tests-asar-env.log`，`env -u NODE_PATH`）、源码包解压 `.spl1593-src-unzip`（`spl1593-tests-srcunzip.log`，设置 `NODE_PATH`）、完整包解压展开 asar `.spl1593-full-unzip/app`（`spl1593-tests-full-unzip-app.log`，`env -u NODE_PATH`）均 `FILES=32 FAIL=0`。
+  - 界面冒烟：136 步在 5 个最终 1.5.93 环境全部通过（每份日志 136 条步骤行、尾行「界面冒烟测试通过：无 JS 异常」、RC=0）：源码 `spl1593-ui-src.log`、asar 解包 `spl1593-ui-asar.log`、源码包解压 `spl1593-ui-srcunzip.log`、完整包解压展开 `spl1593-ui-fullunzip.log`、网页版 `spl1593-ui-web.log`（运行器 `.spl1593-ui-web.js` 由当前 136 步脚本生成，端口 9363）。
+  - 真实网络自检：`PCL2_TEST_DIR=.spl1593-selftest node scripts/selftest.js 1.21.4` RC=0、12.0 秒（`spl1593-selftest.log`）：1.21.4 客户端 27.0 MB 且 SHA-1 与官方一致、classpath 71 项缺失 0 / Java 21、命令行含 `-Dminecraft.launcher.version=1.5.93`、Fabric 0.20.1 classpath 79 项、Modrinth 39 条首条 Sodium、`[7/7] 启动链路 OK`。
+  - 发行完整性：asar 单独 `verify-release` 12/12（`spl1593-verify-asar.log`：1,832,141 B、95 条目、39 个 core、版本 1.5.93，SHA-256 `15ae82de6b38ab20d0bc3c76d1ed3afe04e063588d4f3c40703d591dbb934497`）；发行目录 `spl1593-verify-stage.log` 14/14。
+- 构建与发布：
+  - `.spl1593-asar-stage/` 打包 `.spl1593-app.asar`，1,832,141 B、95 条目、39 个 core；完整发行目录 `.spl1593-full-stage/StartPro-Launcher-1.5.93/` 由 1.5.92 发行目录复制并替换 `resources/app.asar`、`README.md`、`StartPro-Web.html`、`运行说明.txt`，完整包顶层 25 个条目且 `unzip -tq` 通过；源码包由功能提交树 `b897e6044ba02eaf87e8afe78f34be300f4b902a` 在 `site-repo` 根执行 `git archive "$TREE:source"` 导出为 `.spl1593-dist/StartPro-Launcher-1.5.93-source.zip`，115 个文件且 `unzip -tq` 通过。
+  - 完整包 `StartPro-Launcher-1.5.93.zip` 105,550,343 B，SHA-256 `3c05d2feb14293401c90e6fcf1233c648cf79b8242cacbf17a19d596f7ea922a`；源码包 1,278,168 B，SHA-256 `a31ba93a4b6a56dea11e077665ea36e5e9c22bcfed0671a8dfdc7eec35d2f2dd`；校验文件 197 B，SHA-256 `c8cbcc86d822515f45139294f9eaf5b3f37de5ba97365bdae64497eea06c18cf`。
+  - 功能提交 `0d0402e898ad49ebd3306924e3be177f50633428`（`Release 1.5.93: recover AI/update/login buttons and dedupe modals`，24 files changed，278 insertions/126 deletions）；附注标签 `v1.5.93`（tag 对象 `bf106b625518b5a2fc0f24e30ed958570e5f1fe1`，指向 `0d0402e`）；`git push origin HEAD:main` 与 `git push origin v1.5.93` 成功。
+  - `gh release create v1.5.93 --repo ACMagnus/StartPro-Launcher` 成功：非 draft/非 prerelease，`published_at=2026-12-24T20:45:31Z`（北京时间 2026-12-25 04:45:31），三个附件 state 均为 `uploaded`（完整包 105,550,343 B、source.zip 1,278,168 B、SHA256SUMS.txt 197 B）；URL `https://github.com/ACMagnus/StartPro-Launcher/releases/tag/v1.5.93`。
+- 下载站同步与豆包 CDN 镜像：
+  - 本轮完整包、源码包与校验文件上传豆包 CDN 并切换下载站主按钮：完整包 `https://aka.doubaocdn.com/s/GaLeIOUEYE`、源码包 `https://aka.doubaocdn.com/s/at8VPgPQSN`、校验文件 `https://aka.doubaocdn.com/s/tU8Pbc1BGT`；实测（`.spl1593-cdn-check`）完整包回下载 105,550,343 B、22.90 秒、SHA-256 与本地一致、Range 返回 `content-range: bytes 0-1023/105550343`，源码包 1.02 秒且 `cmp` 一致，校验文件 `cmp` 一致。
+  - `site-repo/index.html` 436,278 B，SHA-256 `b7180f55c835fe04da6af0576dc87513b3a4035cd37bd781fafe674ee2871447`；导航/首屏/流程说明/下载卡与全部版本切到 1.5.93，文案「失败可恢复 操作不重叠」，主下载按钮与源码按钮改为本轮豆包 CDN，GitHub 官方直链保留；两包真实哈希写入下载卡；新增 1.5.93 当前日志卡，1.5.92 卡改为 `log-card` +「版本回顾」，全页唯一 `log-card current`。
+  - `site-repo/update.json` 888 B，SHA-256 `a24a6ca2965cccf583eb44da0f63eb2aae9c4728b70cb5b197d0a9e522cd4de1`；version 1.5.93、size `105550343`、sha256 `3c05d2fe…`、url 指向豆包 CDN 镜像、publishedAt `2026-12-25`。
+  - `site-repo/SHA256SUMS.txt` 197 B，SHA-256 `c8cbcc86d822515f45139294f9eaf5b3f37de5ba97365bdae64497eea06c18cf`，与根校验文件逐字节一致。
+  - 下载站同步提交 `bc8051ec26ba4a104468d883ac09f7ef211bec33`（`Publish 1.5.93: sync download page, update manifest and Doubao CDN mirror`，3 files changed）；推送后 `HEAD=origin/main=bc8051ec26ba4a104468d883ac09f7ef211bec33`。
+- 发布后复核：
+  - Release 附件回下载至 `.spl1593-release-download`：三个附件与 `.spl1593-dist` 逐字节一致，`sha256sum -c` 两包 OK；完整包回下载解压后 `verify-release` 14/14（`spl1593-verify-release-download.log`）、与发行目录 `diff -qr` RC=0（`spl1593-diff-release-full.log`）；在线暂存目录 `verify-release` 14/14（`spl1593-verify-online-stage.log`）。
+  - 在线更新链路（`.spl1593-online-update.js`，日志 `spl1593-online-update.log`，04:46:14–04:46:34，输出 `ONLINE_UPDATE_CHAIN_OK`）：`updater.check('', '1.5.92')` 第 1 次即识别 1.5.93（`hasUpdate:true`、`size:105550343`、`sha256:3c05d2fe…`、`url` 为豆包 CDN 镜像），`check('', '1.5.93')` 返回 `hasUpdate:false`；`downloadUpdate` 8,346 ms 下载 105,550,343 B 且 SHA-256 一致；`stageUpdate` 10,517 ms 解压到 `.spl1593-online-stage/staging-1.5.93/StartPro-Launcher-1.5.93`，asar（`15ae82de…`）、`StartPro-Web.html`（`f7476080…`）、`StartPro.exe`（188,856,832 B）、`start.bat`（2,690 B）、`README.md`、`运行说明.txt` 与发行目录一致。
+  - 线上核对（04:46:40–04:46:50）：GitHub Pages `index.html`（`b7180f55…`）、`update.json`（`a24a6ca2…`，version 1.5.93、size 105550343、sha256 `3c05d2fe…`）均 HTTP 200 且与本地逐字节一致；`SHA256SUMS.txt` 首次遇到临时 503（`upstream connect error or disconnect/reset before headers. reset reason: connection timeout`），重试 HTTP 200 且一致（`c8cbcc86…`）。
+- 遗留问题：本轮未引入新的已知缺陷；更新弹窗、微软登录、全面检查与一批次级弹窗已补 `key`，其余未显式传 key 的弹窗仍保持原有多层能力；豆包 CDN 链接为本次上传生成的短链（302 到带有效期签名地址），后续失效需重新上传并同步 `update.json`、下载站与 Release 说明，GitHub Release 附件继续保留作备用；Windows 实机 NTFS junction、`shell.trashItem`、真实跨盘复制与更新替换脚本仍未实机验证；BMCLAPI Quilt meta 镜像 404/超时、版本隔离异常路径边界、深层目录别名、`dirSize()` 忽略符号链接、`servers.dat` 硬链接边界、ZIP64/分卷/特殊 ZIP、分段 `.tmp` 跨进程恢复、真实 Forge/NeoForge/OptiFine 安装器与 Adoptium 自动下载、移动端 390px 布局等历史边界仍在；外部网络偶发 503/超时/限速。
+- 本轮结束：2026-12-25 04:51（自 2026-12-25 04:11:44 起实际迭代约 39 分钟）。
