@@ -959,7 +959,7 @@
         if (out) out.textContent = PCL.state.pageData.configBackupMsg;
         PCL.toast('启动器配置已导出', 'success', 2400);
       } catch (e) {
-        PCL.toast(safeErr(e, '导出失败'), 'error');
+        PCL.reportActionError('导出配置', e);
       }
     });
     PCL.$('#btnImportConfig', root)?.addEventListener('click', async () => {
@@ -997,7 +997,7 @@
         const freshOut = PCL.$('#configBackupResult');
         if (freshOut) freshOut.textContent = msg;
       } catch (e) {
-        PCL.toast(safeErr(e, '导入失败'), 'error');
+        PCL.reportActionError('导入配置', e);
       }
     });
     const saveAiFields = async () => {

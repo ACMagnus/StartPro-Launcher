@@ -1,8 +1,8 @@
 {
-  "version": "1.5.85",
-  "notes": "修复手工创建的点前缀版本被误判为内部临时目录：core/version.js 新增 isInternalVersionTempName()，仅匹配 .spl-deleting-<pid>-<时间戳>-<随机串>、.spl-copying-<pid>-<时间戳>-<随机串>、.spl-recover-<pid>-<时间戳>-<随机串> 三类内部事务目录；core/cleaner.js、core/saves.js、core/screenshots.js 改用该函数过滤版本根目录。手工点前缀版本（如 .spl-my-version）的隔离存档、截图恢复显示并可校验读取，空间清理正常统计日志/崩溃/回收站；内部临时目录仍隐藏且不被清理。version-test 68→71、saves-test 34→35、screenshots-test 21→23、cleaner-test 14→16 项，新增用例在 1.5.84 旧代码上全部复现失败；修复后 32 组离线回归四环境、六环境 117 步界面冒烟、1.21.4 真实网络自检与发行完整性校验 14/14 全部通过。",
-  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.85/StartPro-Launcher-1.5.85.zip",
-  "sha256": "70f386ba5d5c35ce25c00cddd24556956f764be80398fc015f685697601452d1",
-  "size": 105182537,
+  "version": "1.5.86",
+  "notes": "修复设置页配置导出/导入失败时没有提示并抛出 ReferenceError：renderer/js/pages/settings.js 的两个失败分支调用了仅存在于更多页局部作用域的 safeErr，导致 Uncaught (in promise) ReferenceError: safeErr is not defined 且界面无任何提示；现统一改用 PCL.reportActionError('导出配置' / '导入配置', e)，清理远程调用前缀并提示具体原因。ui-smoke 117→118 步，新增模拟无写入权限与 JSON 格式错误两种失败，新增用例在 1.5.85 旧代码上复现失败；修复后 32 组离线回归四环境、六环境 118 步界面冒烟、1.21.4 真实网络自检与发行完整性校验 14/14 全部通过。",
+  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.86/StartPro-Launcher-1.5.86.zip",
+  "sha256": "72db74fc51c06ee21f5bf802c0f6553e3ce5da689e2ec3f0b99f34fafdfa051c",
+  "size": 105182917,
   "publishedAt": "2026-12-24"
 }
