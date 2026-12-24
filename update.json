@@ -1,8 +1,8 @@
 {
-  "version": "1.5.90",
-  "notes": "修复多层弹窗叠加时按 Esc 连带关闭全部弹窗的问题：PCL.modal 改为集中维护弹窗栈，Esc 只关闭当前最上层弹窗，再次按 Esc 才关闭下一层；在账号管理上打开删除确认后按一次 Esc 不再连带关闭账号管理，关闭按钮、遮罩点击与异步确认仍按原逻辑关闭对应层。ui-smoke 123→124 步新增「弹窗·按 Esc 只关闭最上层弹窗」，在 1.5.89 旧代码上复现失败；124 步界面冒烟五环境、32 组离线回归四环境、91 个 JS 语法检查、1.21.4 真实网络自检与 verify-release 12/12、14/14 全部通过。",
-  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.90/StartPro-Launcher-1.5.90.zip",
-  "sha256": "689eb70a5697225065a5158fc95eb45b4b7c1b61eba5ab52ef91366841b3e1dc",
-  "size": 105545030,
+  "version": "1.5.91",
+  "notes": "修复百宝箱存档/截图并发刷新丢失、账号弹窗重复叠加，以及设置页文件选择按钮重复触发的问题：loadSaves/loadShots 将加载期间的静默刷新合并为一次补刷新，当前加载完成后自动拉取最新列表并返回 Promise；账号管理与添加账号弹窗增加打开标记防叠加；设置页皮肤、背景、图标、音乐与游戏目录按钮异步选择期间禁用并忽略重复点击。ui-smoke 124→128 步，4 个新用例在 1.5.90 旧代码上复现失败；128 步界面冒烟五环境、32 组离线回归四环境、91 个 JS 语法检查、1.21.4 真实网络自检与 verify-release 12/12、14/14 全部通过。",
+  "url": "https://aka.doubaocdn.com/s/dpX72EAV65",
+  "sha256": "d460dd54c9bf1da84bc9993c864f6b82e09153bf03ca3d4cc9201ca30d95e0ff",
+  "size": 105547044,
   "publishedAt": "2026-12-24"
 }
