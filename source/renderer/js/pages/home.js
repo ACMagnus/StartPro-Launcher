@@ -429,6 +429,7 @@
   /* ---------------------- 添加账号弹窗 ---------------------- */
   function addAccountModal() {
     let tab = 'offline';
+    let submitting = false;
     const m = PCL.modal({
       title: '添加账号',
       width: 460,
@@ -458,13 +459,25 @@
           </span>`;
         PCL.$$('[data-tab]', wrap).forEach((b) =>
           b.addEventListener('click', () => {
+            if (submitting) return;
             tab = b.dataset.tab;
             draw();
           })
         );
         draw();
 
-        wrap.querySelector('#accOk').addEventListener('click', async () => {
+        const okBtn = wrap.querySelector('#accOk');
+        const setSubmitting = (busy) => {
+          submitting = busy;
+          okBtn.disabled = busy;
+          okBtn.textContent = busy ? '添加中…' : '添加';
+          PCL.$$('[data-tab]', wrap).forEach((b) => {
+            b.disabled = busy;
+          });
+        };
+        okBtn.addEventListener('click', async () => {
+          if (submitting) return;
+          setSubmitting(true);
           try {
             if (tab === 'offline') {
               const name = wrap.querySelector('#accName').value.trim();
@@ -485,6 +498,7 @@
             close();
             PCL.render();
           } catch (e) {
+            if (okBtn.isConnected) setSubmitting(false);
             PCL.toast(String(e.message || e).replace('Error invoking remote method \'accounts:authlib\': Error: ', ''), 'error', 4500);
           }
         });
