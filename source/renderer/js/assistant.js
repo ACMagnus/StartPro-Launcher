@@ -471,6 +471,7 @@
     if (action.act === 'showLog') {
       const logs = (PCL.state.logs || []).join('\n') || '暂无日志：启动一次游戏后会在这里显示输出。';
       PCL.modal({
+        key: 'assistant-run-log',
         title: '运行日志',
         width: 720,
         body: `<pre style="font:12px/1.7 'Cascadia Mono',Consolas,monospace;white-space:pre-wrap;word-break:break-all;background:#f6f9fc;border:1px solid var(--line);border-radius:6px;padding:12px;max-height:420px;overflow:auto;user-select:text">${PCL.esc(logs)}</pre>`,
@@ -637,7 +638,7 @@
         const send = () => ask(input.value, wrap);
         wrap.querySelector('#aiSend').addEventListener('click', send);
         input.addEventListener('keydown', (e) => {
-          if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); send(); }
+          if (PCL.isSubmitEnter(e)) { e.preventDefault(); send(); }
         });
         PCL.$$('[data-ai-q]', wrap).forEach((b) =>
           b.addEventListener('click', () => { input.value = b.dataset.aiQ; ask(b.dataset.aiQ, wrap); })

@@ -159,6 +159,7 @@
     const host = PCL.$('#modals');
     const wrap = document.createElement('div');
     wrap.className = 'overlay';
+    const openedAt = performance.now();
     wrap.innerHTML = `
       <div class="modal" style="width:${width}px">
         <div class="modal-head">
@@ -182,13 +183,18 @@
     entry.close = close;
     modalStack.push(entry);
     wrap.addEventListener('mousedown', (e) => {
-      if (e.target === wrap) close();
+      if (e.target !== wrap) return;
+      // 点击按钮打开弹窗时，双击的第二次按下会落到刚出现的遮罩上；给新弹窗一个短暂防误触窗口，避免弹窗闪现即被关闭
+      if (performance.now() - openedAt < 350) return;
+      close();
     });
     PCL.$$('[data-close]', wrap).forEach((b) => b.addEventListener('click', close));
     if (onMount) onMount(wrap, close);
     return { el: wrap, close };
   };
 
+  // 输入框回车提交统一入口：中文输入法组合期间（isComposing / keyCode 229）按回车是在选词，不能当作提交
+  PCL.isSubmitEnter = (e) => !!e && e.key === 'Enter' && !e.isComposing && e.keyCode !== 229;
   // 去除 Electron IPC 包装前缀，供弹窗确认/输入回调等异步操作统一展示失败原因
   PCL.errorText = (e) => {
     const raw = e && typeof e === 'object' && 'message' in e ? e.message : e;
@@ -243,14 +249,19 @@
     }
   });
 
-  PCL.confirm = (title, text, onOk, okText = '确定') =>
+  PCL.confirm = (title, text, onOk, okText = '确定', key) =>
     PCL.modal({
+      // 同一确认框重复触发（双击、键盘连按等）复用已有弹窗，避免叠出多层确认
+      key: key || `confirm:${title}:${text}`,
       title,
       width: 420,
       body: `<div style="line-height:1.8;font-size:13px">${PCL.esc(text)}</div>`,
       footer: `<button class="btn" data-close>取消</button><button class="btn primary" data-ok>${PCL.esc(okText)}</button>`,
       onMount: (wrap, close) => {
+        let accepted = false;
         wrap.querySelector('[data-ok]').addEventListener('click', async () => {
+          if (accepted) return;
+          accepted = true;
           close();
           try {
             await onOk();
@@ -262,8 +273,9 @@
       },
     });
 
-  PCL.prompt = (title, label, value, onOk, placeholder = '') =>
+  PCL.prompt = (title, label, value, onOk, placeholder = '', key) =>
     PCL.modal({
+      key: key || `prompt:${title}:${label}`,
       title,
       width: 440,
       body: `<label class="tiny muted">${PCL.esc(label)}</label>
@@ -272,7 +284,10 @@
       onMount: (wrap, close) => {
         const input = wrap.querySelector('#promptInput');
         setTimeout(() => input.focus(), 30);
+        let submitted = false;
         const submit = async () => {
+          if (submitted || !wrap.isConnected) return;
+          submitted = true;
           const v = input.value.trim();
           close();
           try {
@@ -282,7 +297,11 @@
           }
         };
         wrap.querySelector('[data-ok]').addEventListener('click', submit);
-        input.addEventListener('keydown', (e) => e.key === 'Enter' && submit());
+        input.addEventListener('keydown', (e) => {
+          if (!PCL.isSubmitEnter(e)) return;
+          e.preventDefault();
+          submit();
+        });
       },
     });
 

@@ -1006,7 +1006,7 @@
         okBtn.addEventListener('click', save);
         [nameI, ipI].forEach((inp) =>
           inp.addEventListener('keydown', (e) => {
-            if (e.key === 'Enter') save();
+            if (PCL.isSubmitEnter(e)) save();
           })
         );
       },

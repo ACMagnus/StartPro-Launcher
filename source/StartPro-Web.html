@@ -3323,7 +3323,7 @@ body:has(.launch-power) .web-note{display:none}
       <div class="brand">
         <span class="brand-mark">SPL</span>
         <span class="brand-logo">StartPro</span>
-        <span class="brand-ver" id="brandVer">1.5.93</span><span class="web-tag">WEB</span>
+        <span class="brand-ver" id="brandVer">1.5.94</span><span class="web-tag">WEB</span>
       </div>
       <div class="vdtb" id="vdBar" hidden>
         <button class="vd-back" id="vdBack" title="返回">
@@ -3659,7 +3659,7 @@ window.Icons = (() => {
   ]);
 
   const MOCK_LAUNCHER_LOGS = [
-    '2026-12-21T07:30:00.000Z [INFO] [app] 启动器已启动 | {"version":"1.5.93","platform":"linux","logLevel":"info"}',
+    '2026-12-21T07:30:00.000Z [INFO] [app] 启动器已启动 | {"version":"1.5.94","platform":"linux","logLevel":"info"}',
     '2026-12-21T07:30:00.120Z [INFO] [window] 创建主窗口 | {"width":1024,"height":640}',
     '2026-12-21T07:30:01.200Z [INFO] [settings] 保存设置 | {"keys":["logLevel"],"logLevel":"debug"}',
     '2026-12-21T07:30:01.250Z [INFO] [settings] 日志级别已切换 | {"level":"debug","file":"浏览器预览不写入本地日志"}',
@@ -3669,7 +3669,7 @@ window.Icons = (() => {
     '2026-12-21T07:30:15.000Z [INFO] [settings] 保存设置 | {"keys":["aiApiKey"],"aiApiKey":"***"}',
   ];
   const MOCK_LAUNCHER_HISTORY = [
-    '2026-12-21T07:20:00.000Z [INFO] [app] 历史轮转日志：启动器上次运行记录 | {"version":"1.5.93","note":"rotated"}',
+    '2026-12-21T07:20:00.000Z [INFO] [app] 历史轮转日志：启动器上次运行记录 | {"version":"1.5.94","note":"rotated"}',
     '2026-12-21T07:20:02.000Z [INFO] [update] 更新检查完成 | {"hasUpdate":false}',
   ];
   const mockLogSummary = (lines) => {
@@ -3731,7 +3731,7 @@ window.Icons = (() => {
     const conclusion = counts.fail ? `发现 ${counts.fail} 个必须处理的问题` : counts.warn ? `发现 ${counts.warn} 个建议优化项` : '全部通过，可以放心启动';
     const text = [
       'StartPro Launcher 诊断与日志报告',
-      '启动器版本: 1.5.93',
+      '启动器版本: 1.5.94',
       '运行平台: 浏览器预览 · 网页版',
       `生成时间: ${new Date().toLocaleString('zh-CN', { hour12: false })}`,
       `诊断时间: ${new Date(result.generatedAt || Date.now()).toLocaleString('zh-CN', { hour12: false })}`,
@@ -4592,6 +4592,7 @@ window.Icons = (() => {
     const host = PCL.$('#modals');
     const wrap = document.createElement('div');
     wrap.className = 'overlay';
+    const openedAt = performance.now();
     wrap.innerHTML = `
       <div class="modal" style="width:${width}px">
         <div class="modal-head">
@@ -4615,13 +4616,18 @@ window.Icons = (() => {
     entry.close = close;
     modalStack.push(entry);
     wrap.addEventListener('mousedown', (e) => {
-      if (e.target === wrap) close();
+      if (e.target !== wrap) return;
+      // 点击按钮打开弹窗时，双击的第二次按下会落到刚出现的遮罩上；给新弹窗一个短暂防误触窗口，避免弹窗闪现即被关闭
+      if (performance.now() - openedAt < 350) return;
+      close();
     });
     PCL.$$('[data-close]', wrap).forEach((b) => b.addEventListener('click', close));
     if (onMount) onMount(wrap, close);
     return { el: wrap, close };
   };
 
+  // 输入框回车提交统一入口：中文输入法组合期间（isComposing / keyCode 229）按回车是在选词，不能当作提交
+  PCL.isSubmitEnter = (e) => !!e && e.key === 'Enter' && !e.isComposing && e.keyCode !== 229;
   // 去除 Electron IPC 包装前缀，供弹窗确认/输入回调等异步操作统一展示失败原因
   PCL.errorText = (e) => {
     const raw = e && typeof e === 'object' && 'message' in e ? e.message : e;
@@ -4676,14 +4682,19 @@ window.Icons = (() => {
     }
   });
 
-  PCL.confirm = (title, text, onOk, okText = '确定') =>
+  PCL.confirm = (title, text, onOk, okText = '确定', key) =>
     PCL.modal({
+      // 同一确认框重复触发（双击、键盘连按等）复用已有弹窗，避免叠出多层确认
+      key: key || `confirm:${title}:${text}`,
       title,
       width: 420,
       body: `<div style="line-height:1.8;font-size:13px">${PCL.esc(text)}</div>`,
       footer: `<button class="btn" data-close>取消</button><button class="btn primary" data-ok>${PCL.esc(okText)}</button>`,
       onMount: (wrap, close) => {
+        let accepted = false;
         wrap.querySelector('[data-ok]').addEventListener('click', async () => {
+          if (accepted) return;
+          accepted = true;
           close();
           try {
             await onOk();
@@ -4695,8 +4706,9 @@ window.Icons = (() => {
       },
     });
 
-  PCL.prompt = (title, label, value, onOk, placeholder = '') =>
+  PCL.prompt = (title, label, value, onOk, placeholder = '', key) =>
     PCL.modal({
+      key: key || `prompt:${title}:${label}`,
       title,
       width: 440,
       body: `<label class="tiny muted">${PCL.esc(label)}</label>
@@ -4705,7 +4717,10 @@ window.Icons = (() => {
       onMount: (wrap, close) => {
         const input = wrap.querySelector('#promptInput');
         setTimeout(() => input.focus(), 30);
+        let submitted = false;
         const submit = async () => {
+          if (submitted || !wrap.isConnected) return;
+          submitted = true;
           const v = input.value.trim();
           close();
           try {
@@ -4715,7 +4730,11 @@ window.Icons = (() => {
           }
         };
         wrap.querySelector('[data-ok]').addEventListener('click', submit);
-        input.addEventListener('keydown', (e) => e.key === 'Enter' && submit());
+        input.addEventListener('keydown', (e) => {
+          if (!PCL.isSubmitEnter(e)) return;
+          e.preventDefault();
+          submit();
+        });
       },
     });
 
@@ -5909,6 +5928,7 @@ window.Icons = (() => {
         el.addEventListener('click', () => {
           const n = state.news[Number(el.dataset.news)];
           PCL.modal({
+            key: 'news:' + Number(el.dataset.news),
             title: n.title,
             width: 560,
             body: `<div class="tiny muted" style="margin-bottom:10px">${PCL.esc(n.tag)} · ${PCL.esc(n.date)}</div>
@@ -7622,7 +7642,7 @@ window.Icons = (() => {
               await PCL.go('version', { id: r.id });
             };
             saveBtn?.addEventListener('click', submit);
-            input?.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
+            input?.addEventListener('keydown', (e) => { if (PCL.isSubmitEnter(e)) submit(); });
           },
         });
       });
@@ -9154,7 +9174,7 @@ window.Icons = (() => {
     });
     PCL.$('#btnSearch', root)?.addEventListener('click', doSearch);
     PCL.$('[data-retry]', root)?.addEventListener('click', doSearch);
-    input?.addEventListener('keydown', (e) => e.key === 'Enter' && doSearch());
+    input?.addEventListener('keydown', (e) => { if (PCL.isSubmitEnter(e)) doSearch(); });
 
     PCL.$$('[data-install]', root).forEach((btn) =>
       btn.addEventListener('click', async () => {
@@ -9369,7 +9389,7 @@ window.Icons = (() => {
     );
     PCL.$('#btnPackSearch', root)?.addEventListener('click', search);
     PCL.$('[data-retry]', root)?.addEventListener('click', search);
-    input?.addEventListener('keydown', (e) => e.key === 'Enter' && search());
+    input?.addEventListener('keydown', (e) => { if (PCL.isSubmitEnter(e)) search(); });
 
     const localPackBtn = PCL.$('#btnLocalPack', root);
     localPackBtn?.addEventListener('click', async () => {
@@ -11965,7 +11985,7 @@ window.Icons = (() => {
         okBtn.addEventListener('click', save);
         [nameI, ipI].forEach((inp) =>
           inp.addEventListener('keydown', (e) => {
-            if (e.key === 'Enter') save();
+            if (PCL.isSubmitEnter(e)) save();
           })
         );
       },
@@ -12797,6 +12817,7 @@ window.Icons = (() => {
         </div>`
       : '';
     return PCL.modal({
+      key: 'diagnostics-report-preview',
       title: '诊断与日志报告预览',
       width: 760,
       body: `<div class="dg-preview-shell">
@@ -12949,6 +12970,7 @@ window.Icons = (() => {
       if (closeModal) closeModal();
       const logs = (PCL.state.logs || []).join('\n') || '暂无日志：启动一次游戏后会在这里显示输出。';
       PCL.modal({
+        key: 'diagnostics-run-log',
         title: '运行日志',
         width: 720,
         body: `<pre style="font:12px/1.7 'Cascadia Mono',Consolas,monospace;white-space:pre-wrap;word-break:break-all;background:#f6f9fc;border:1px solid var(--line);border-radius:6px;padding:12px;max-height:420px;overflow:auto;user-select:text">${esc(logs)}</pre>`,
@@ -13474,6 +13496,7 @@ window.Icons = (() => {
     if (action.act === 'showLog') {
       const logs = (PCL.state.logs || []).join('\n') || '暂无日志：启动一次游戏后会在这里显示输出。';
       PCL.modal({
+        key: 'assistant-run-log',
         title: '运行日志',
         width: 720,
         body: `<pre style="font:12px/1.7 'Cascadia Mono',Consolas,monospace;white-space:pre-wrap;word-break:break-all;background:#f6f9fc;border:1px solid var(--line);border-radius:6px;padding:12px;max-height:420px;overflow:auto;user-select:text">${PCL.esc(logs)}</pre>`,
@@ -13640,7 +13663,7 @@ window.Icons = (() => {
         const send = () => ask(input.value, wrap);
         wrap.querySelector('#aiSend').addEventListener('click', send);
         input.addEventListener('keydown', (e) => {
-          if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); send(); }
+          if (PCL.isSubmitEnter(e)) { e.preventDefault(); send(); }
         });
         PCL.$$('[data-ai-q]', wrap).forEach((b) =>
           b.addEventListener('click', () => { input.value = b.dataset.aiQ; ask(b.dataset.aiQ, wrap); })

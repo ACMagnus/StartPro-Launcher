@@ -845,7 +845,7 @@
               await PCL.go('version', { id: r.id });
             };
             saveBtn?.addEventListener('click', submit);
-            input?.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
+            input?.addEventListener('keydown', (e) => { if (PCL.isSubmitEnter(e)) submit(); });
           },
         });
       });

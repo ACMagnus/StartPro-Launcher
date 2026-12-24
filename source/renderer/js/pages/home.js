@@ -259,6 +259,7 @@
         el.addEventListener('click', () => {
           const n = state.news[Number(el.dataset.news)];
           PCL.modal({
+            key: 'news:' + Number(el.dataset.news),
             title: n.title,
             width: 560,
             body: `<div class="tiny muted" style="margin-bottom:10px">${PCL.esc(n.tag)} · ${PCL.esc(n.date)}</div>

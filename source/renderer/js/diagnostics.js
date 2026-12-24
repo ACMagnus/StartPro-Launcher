@@ -214,6 +214,7 @@
         </div>`
       : '';
     return PCL.modal({
+      key: 'diagnostics-report-preview',
       title: '诊断与日志报告预览',
       width: 760,
       body: `<div class="dg-preview-shell">
@@ -366,6 +367,7 @@
       if (closeModal) closeModal();
       const logs = (PCL.state.logs || []).join('\n') || '暂无日志：启动一次游戏后会在这里显示输出。';
       PCL.modal({
+        key: 'diagnostics-run-log',
         title: '运行日志',
         width: 720,
         body: `<pre style="font:12px/1.7 'Cascadia Mono',Consolas,monospace;white-space:pre-wrap;word-break:break-all;background:#f6f9fc;border:1px solid var(--line);border-radius:6px;padding:12px;max-height:420px;overflow:auto;user-select:text">${esc(logs)}</pre>`,

@@ -1242,7 +1242,7 @@
     });
     PCL.$('#btnSearch', root)?.addEventListener('click', doSearch);
     PCL.$('[data-retry]', root)?.addEventListener('click', doSearch);
-    input?.addEventListener('keydown', (e) => e.key === 'Enter' && doSearch());
+    input?.addEventListener('keydown', (e) => { if (PCL.isSubmitEnter(e)) doSearch(); });
 
     PCL.$$('[data-install]', root).forEach((btn) =>
       btn.addEventListener('click', async () => {
@@ -1457,7 +1457,7 @@
     );
     PCL.$('#btnPackSearch', root)?.addEventListener('click', search);
     PCL.$('[data-retry]', root)?.addEventListener('click', search);
-    input?.addEventListener('keydown', (e) => e.key === 'Enter' && search());
+    input?.addEventListener('keydown', (e) => { if (PCL.isSubmitEnter(e)) search(); });
 
     const localPackBtn = PCL.$('#btnLocalPack', root);
     localPackBtn?.addEventListener('click', async () => {
