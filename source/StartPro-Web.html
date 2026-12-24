@@ -3323,7 +3323,7 @@ body:has(.launch-power) .web-note{display:none}
       <div class="brand">
         <span class="brand-mark">SPL</span>
         <span class="brand-logo">StartPro</span>
-        <span class="brand-ver" id="brandVer">1.5.91</span><span class="web-tag">WEB</span>
+        <span class="brand-ver" id="brandVer">1.5.92</span><span class="web-tag">WEB</span>
       </div>
       <div class="vdtb" id="vdBar" hidden>
         <button class="vd-back" id="vdBack" title="返回">
@@ -3659,7 +3659,7 @@ window.Icons = (() => {
   ]);
 
   const MOCK_LAUNCHER_LOGS = [
-    '2026-12-21T07:30:00.000Z [INFO] [app] 启动器已启动 | {"version":"1.5.91","platform":"linux","logLevel":"info"}',
+    '2026-12-21T07:30:00.000Z [INFO] [app] 启动器已启动 | {"version":"1.5.92","platform":"linux","logLevel":"info"}',
     '2026-12-21T07:30:00.120Z [INFO] [window] 创建主窗口 | {"width":1024,"height":640}',
     '2026-12-21T07:30:01.200Z [INFO] [settings] 保存设置 | {"keys":["logLevel"],"logLevel":"debug"}',
     '2026-12-21T07:30:01.250Z [INFO] [settings] 日志级别已切换 | {"level":"debug","file":"浏览器预览不写入本地日志"}',
@@ -3669,7 +3669,7 @@ window.Icons = (() => {
     '2026-12-21T07:30:15.000Z [INFO] [settings] 保存设置 | {"keys":["aiApiKey"],"aiApiKey":"***"}',
   ];
   const MOCK_LAUNCHER_HISTORY = [
-    '2026-12-21T07:20:00.000Z [INFO] [app] 历史轮转日志：启动器上次运行记录 | {"version":"1.5.91","note":"rotated"}',
+    '2026-12-21T07:20:00.000Z [INFO] [app] 历史轮转日志：启动器上次运行记录 | {"version":"1.5.92","note":"rotated"}',
     '2026-12-21T07:20:02.000Z [INFO] [update] 更新检查完成 | {"hasUpdate":false}',
   ];
   const mockLogSummary = (lines) => {
@@ -3731,7 +3731,7 @@ window.Icons = (() => {
     const conclusion = counts.fail ? `发现 ${counts.fail} 个必须处理的问题` : counts.warn ? `发现 ${counts.warn} 个建议优化项` : '全部通过，可以放心启动';
     const text = [
       'StartPro Launcher 诊断与日志报告',
-      '启动器版本: 1.5.91',
+      '启动器版本: 1.5.92',
       '运行平台: 浏览器预览 · 网页版',
       `生成时间: ${new Date().toLocaleString('zh-CN', { hour12: false })}`,
       `诊断时间: ${new Date(result.generatedAt || Date.now()).toLocaleString('zh-CN', { hour12: false })}`,
@@ -4573,7 +4573,22 @@ window.Icons = (() => {
     const top = modalStack[modalStack.length - 1];
     if (top) top.close();
   });
-  PCL.modal = ({ title, body, footer, width = 520, onMount, onClose }) => {
+  PCL.modal = ({ title, body, footer, width = 520, onMount, onClose, key }) => {
+    // 可选的 key 用于入口防重入：同一 key 的弹窗尚在栈中时复用最上层实例，避免双击叠出多层相同弹窗
+    if (key) {
+      while (modalStack.length && !modalStack[modalStack.length - 1].wrap.isConnected) modalStack.pop();
+      const existing = modalStack.find((item) => item.key === key && item.wrap.isConnected);
+      if (existing) {
+        const box = existing.wrap.querySelector('.modal');
+        if (box && typeof box.animate === 'function') {
+          box.animate(
+            [{ transform: 'scale(1)' }, { transform: 'scale(1.012)' }, { transform: 'scale(1)' }],
+            { duration: 180, easing: 'ease-out' }
+          );
+        }
+        return { el: existing.wrap, close: existing.close, reused: true };
+      }
+    }
     const host = PCL.$('#modals');
     const wrap = document.createElement('div');
     wrap.className = 'overlay';
@@ -4587,7 +4602,7 @@ window.Icons = (() => {
         ${footer ? `<div class="modal-foot">${footer}</div>` : ''}
       </div>`;
     host.appendChild(wrap);
-    const entry = { wrap, close: null };
+    const entry = { wrap, close: null, key: key || null };
     const close = () => {
       const idx = modalStack.indexOf(entry);
       if (idx >= 0) modalStack.splice(idx, 1);
@@ -6950,6 +6965,7 @@ window.Icons = (() => {
       <div class="set-row"><label>安装后名称</label><input class="input" id="liName" value="${PCL.esc(base + '-Fabric')}" /></div>
       <div class="tiny muted mt-8" id="liHint">安装会新建一个带加载器的版本，原版保留。Fabric 会按 PCL 的习惯自动安装 Fabric API。</div>`;
     PCL.modal({
+      key: `loader-install:${id}`,
       title: `安装 Mod 加载器 · ${id}`,
       width: 560,
       body,
@@ -7115,6 +7131,7 @@ window.Icons = (() => {
     };
 
     PCL.modal({
+      key: `version-settings:${id}`,
       title: `版本设置 · ${id}`,
       width: 600,
       body: `<div class="flex gap-8" style="margin-bottom:14px">
@@ -7142,11 +7159,14 @@ window.Icons = (() => {
         );
         draw();
 
+        let saving = false;
         wrap.querySelector('#verSave').addEventListener('click', async () => {
+          if (saving) return;
           if (tab !== 'launch') {
             close();
             return;
           }
+          const saveBtn = wrap.querySelector('#verSave');
           const wInput = wrap.querySelector('#vW');
           const hInput = wrap.querySelector('#vH');
           const rawW = wInput ? wInput.value : '';
@@ -7170,9 +7190,19 @@ window.Icons = (() => {
             jvmArgs: wrap.querySelector('#vJvm').value.trim(),
             isolation: iso ? 'on' : 'off',
           };
+          saving = true;
+          if (saveBtn) {
+            saveBtn.disabled = true;
+            saveBtn.textContent = '保存中…';
+          }
           try {
             await API.versions.setSettings(id, patch);
           } catch (e) {
+            saving = false;
+            if (saveBtn && saveBtn.isConnected) {
+              saveBtn.disabled = false;
+              saveBtn.textContent = '保存';
+            }
             PCL.toast('保存版本设置失败：' + PCL.errorText(e), 'error', 4200);
             return;
           }
@@ -7516,6 +7546,7 @@ window.Icons = (() => {
           <div class="tiny muted mt-8">只修改版本文件夹、JSON 与 jar 的名称，Mod、存档和独立设置都会保留。</div>
           <div class="tiny mt-8" id="vdRenameErr" style="color:var(--danger)"></div>`;
         PCL.modal({
+          key: `version-rename:${id}`,
           title: `重命名版本 · ${id}`,
           width: 500,
           body,
@@ -7524,12 +7555,15 @@ window.Icons = (() => {
             const input = PCL.$('#vdRenameInput', wrap);
             const saveBtn = PCL.$('#vdRenameSave', wrap);
             const err = PCL.$('#vdRenameErr', wrap);
+            let saving = false;
             input?.focus();
             input?.select();
             const submit = async () => {
+              if (saving) return;
               const name = String(input?.value || '').trim();
               if (!name) { if (err) err.textContent = '请输入新版本名称'; return; }
               if (name === id) { if (err) err.textContent = '新名称和原版本相同'; return; }
+              saving = true;
               saveBtn.disabled = true;
               saveBtn.textContent = '重命名中…';
               let r;
@@ -7537,6 +7571,7 @@ window.Icons = (() => {
                 r = await API.versions.rename(id, name);
                 if (!r || r.ok === false) throw new Error((r && r.error) || '重命名失败');
               } catch (e) {
+                saving = false;
                 if (err) err.textContent = PCL.errorText(e);
                 saveBtn.disabled = false;
                 saveBtn.textContent = '重命名';
@@ -8368,6 +8403,7 @@ window.Icons = (() => {
     const defaultGv = preset || selectIds[0];
 
     PCL.modal({
+      key: `loader-wizard:${loader}`,
       title: `安装 ${meta.label}`,
       width: 540,
       body: `
@@ -9411,6 +9447,7 @@ window.Icons = (() => {
     let type = 'all';
 
     const m = PCL.modal({
+      key: 'game-version-picker',
       title: '选择游戏版本',
       width: 620,
       body: `<div class="search-bar" style="margin-bottom:10px">
@@ -10091,6 +10128,7 @@ window.Icons = (() => {
       : '<div class="tiny muted">未检测到本机 Java</div>';
 
     PCL.modal({
+      key: 'java-manage',
       title: 'Java 管理',
       width: 600,
       body: `
@@ -11849,6 +11887,7 @@ window.Icons = (() => {
     const d = pd.serversData;
     const cur = index != null ? serverByIndex(d, index) : null;
     PCL.modal({
+      key: cur ? `server-edit:${index}` : 'server-add',
       title: cur ? '编辑服务器' : '添加服务器',
       width: 480,
       body: `<label class="tiny muted">名称</label>

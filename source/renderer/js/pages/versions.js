@@ -202,6 +202,7 @@
       <div class="set-row"><label>安装后名称</label><input class="input" id="liName" value="${PCL.esc(base + '-Fabric')}" /></div>
       <div class="tiny muted mt-8" id="liHint">安装会新建一个带加载器的版本，原版保留。Fabric 会按 PCL 的习惯自动安装 Fabric API。</div>`;
     PCL.modal({
+      key: `loader-install:${id}`,
       title: `安装 Mod 加载器 · ${id}`,
       width: 560,
       body,
@@ -367,6 +368,7 @@
     };
 
     PCL.modal({
+      key: `version-settings:${id}`,
       title: `版本设置 · ${id}`,
       width: 600,
       body: `<div class="flex gap-8" style="margin-bottom:14px">
@@ -394,11 +396,14 @@
         );
         draw();
 
+        let saving = false;
         wrap.querySelector('#verSave').addEventListener('click', async () => {
+          if (saving) return;
           if (tab !== 'launch') {
             close();
             return;
           }
+          const saveBtn = wrap.querySelector('#verSave');
           const wInput = wrap.querySelector('#vW');
           const hInput = wrap.querySelector('#vH');
           const rawW = wInput ? wInput.value : '';
@@ -422,9 +427,19 @@
             jvmArgs: wrap.querySelector('#vJvm').value.trim(),
             isolation: iso ? 'on' : 'off',
           };
+          saving = true;
+          if (saveBtn) {
+            saveBtn.disabled = true;
+            saveBtn.textContent = '保存中…';
+          }
           try {
             await API.versions.setSettings(id, patch);
           } catch (e) {
+            saving = false;
+            if (saveBtn && saveBtn.isConnected) {
+              saveBtn.disabled = false;
+              saveBtn.textContent = '保存';
+            }
             PCL.toast('保存版本设置失败：' + PCL.errorText(e), 'error', 4200);
             return;
           }
@@ -768,6 +783,7 @@
           <div class="tiny muted mt-8">只修改版本文件夹、JSON 与 jar 的名称，Mod、存档和独立设置都会保留。</div>
           <div class="tiny mt-8" id="vdRenameErr" style="color:var(--danger)"></div>`;
         PCL.modal({
+          key: `version-rename:${id}`,
           title: `重命名版本 · ${id}`,
           width: 500,
           body,
@@ -776,12 +792,15 @@
             const input = PCL.$('#vdRenameInput', wrap);
             const saveBtn = PCL.$('#vdRenameSave', wrap);
             const err = PCL.$('#vdRenameErr', wrap);
+            let saving = false;
             input?.focus();
             input?.select();
             const submit = async () => {
+              if (saving) return;
               const name = String(input?.value || '').trim();
               if (!name) { if (err) err.textContent = '请输入新版本名称'; return; }
               if (name === id) { if (err) err.textContent = '新名称和原版本相同'; return; }
+              saving = true;
               saveBtn.disabled = true;
               saveBtn.textContent = '重命名中…';
               let r;
@@ -789,6 +808,7 @@
                 r = await API.versions.rename(id, name);
                 if (!r || r.ok === false) throw new Error((r && r.error) || '重命名失败');
               } catch (e) {
+                saving = false;
                 if (err) err.textContent = PCL.errorText(e);
                 saveBtn.disabled = false;
                 saveBtn.textContent = '重命名';

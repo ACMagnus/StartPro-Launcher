@@ -427,6 +427,7 @@
       : '<div class="tiny muted">未检测到本机 Java</div>';
 
     PCL.modal({
+      key: 'java-manage',
       title: 'Java 管理',
       width: 600,
       body: `

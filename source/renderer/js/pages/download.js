@@ -515,6 +515,7 @@
     const defaultGv = preset || selectIds[0];
 
     PCL.modal({
+      key: `loader-wizard:${loader}`,
       title: `安装 ${meta.label}`,
       width: 540,
       body: `
@@ -1558,6 +1559,7 @@
     let type = 'all';
 
     const m = PCL.modal({
+      key: 'game-version-picker',
       title: '选择游戏版本',
       width: 620,
       body: `<div class="search-bar" style="margin-bottom:10px">

@@ -960,6 +960,7 @@
     const d = pd.serversData;
     const cur = index != null ? serverByIndex(d, index) : null;
     PCL.modal({
+      key: cur ? `server-edit:${index}` : 'server-add',
       title: cur ? '编辑服务器' : '添加服务器',
       width: 480,
       body: `<label class="tiny muted">名称</label>

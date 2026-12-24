@@ -140,7 +140,22 @@
     const top = modalStack[modalStack.length - 1];
     if (top) top.close();
   });
-  PCL.modal = ({ title, body, footer, width = 520, onMount, onClose }) => {
+  PCL.modal = ({ title, body, footer, width = 520, onMount, onClose, key }) => {
+    // 可选的 key 用于入口防重入：同一 key 的弹窗尚在栈中时复用最上层实例，避免双击叠出多层相同弹窗
+    if (key) {
+      while (modalStack.length && !modalStack[modalStack.length - 1].wrap.isConnected) modalStack.pop();
+      const existing = modalStack.find((item) => item.key === key && item.wrap.isConnected);
+      if (existing) {
+        const box = existing.wrap.querySelector('.modal');
+        if (box && typeof box.animate === 'function') {
+          box.animate(
+            [{ transform: 'scale(1)' }, { transform: 'scale(1.012)' }, { transform: 'scale(1)' }],
+            { duration: 180, easing: 'ease-out' }
+          );
+        }
+        return { el: existing.wrap, close: existing.close, reused: true };
+      }
+    }
     const host = PCL.$('#modals');
     const wrap = document.createElement('div');
     wrap.className = 'overlay';
@@ -154,7 +169,7 @@
         ${footer ? `<div class="modal-foot">${footer}</div>` : ''}
       </div>`;
     host.appendChild(wrap);
-    const entry = { wrap, close: null };
+    const entry = { wrap, close: null, key: key || null };
     const close = () => {
       const idx = modalStack.indexOf(entry);
       if (idx >= 0) modalStack.splice(idx, 1);

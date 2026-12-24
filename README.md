@@ -2,7 +2,7 @@
 
 StartPro Launcher（简称 SPL）是以 Plain Craft Launcher 2（PCL2）界面为蓝本的开源 Minecraft 启动器：**布局与配色按 PCL2 实机截图逐页对齐**，底层是真实的 Mojang 下载与启动流程，而不是只有外壳的演示页。
 
-Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.91**。
+Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.92**。
 
 作者：**竹下一刀魂**。
 
@@ -189,6 +189,12 @@ npm run dist          # 当前系统出安装包；--win / --mac / --linux 可�
 ```
 
 `package.json` 里已写好 `build` 配置（Windows NSIS、macOS dmg、Linux AppImage）。
+
+## v1.5.92 修复
+
+- 修复多个入口快速连点会叠加相同弹窗的问题：`renderer/js/app.js` 的 `PCL.modal` 新增可选 `key` 去重参数，同一 `key` 的弹窗仍在栈中时复用现有实例并短暂缩放提示，不再重复创建节点；关闭后恢复正常重新打开，不传 `key` 的弹窗保持原有多层能力。已应用于版本设置、重命名版本、安装 Mod 加载器、版本选择器、Java 管理以及添加/编辑服务器弹窗。
+- 修复版本设置与重命名保存期间可重复提交的问题：`renderer/js/pages/versions.js` 的版本设置保存按钮与重命名提交（保存按钮和输入框回车）新增保存互斥、按钮禁用与「保存中… / 重命名中…」文案，保存中重复点击或按回车只提交一次；保存失败时恢复按钮并保留重试能力，不再并发写入同一版本配置。
+- 回归：`scripts/ui-smoke.js` 128→132 步，新增「弹窗·同一 key 的重复打开只保留一层」「版本页·重复点击版本设置不叠加且保存期间不重复提交」「版本页·重复点击重命名不叠加且保存期间回车不重复提交」「服务器·重复点击添加与编辑服务器不叠加弹窗」；源码 132 步界面冒烟通过，并完成全量离线回归、多环境界面冒烟、发行包完整性校验与在线更新链路检查。
 
 ## v1.5.91 修复
 
@@ -683,7 +689,7 @@ node scripts/lan-test.js           # 局域网发现：默认/自定义监听端
 node scripts/logger-test.js         # 启动器日志：info/debug 过滤、1 MB 轮转保留 3 份、令牌/API Key/密码/Bearer/JSON 敏感键脱敏、换行压平、不可写目录不抛出、按白名单文件名单独读取轮转文件（21 项）
 node scripts/log-viewer-test.js     # 启动器日志查看辅助：级别识别、问题/仅错误筛选、关键词搜索、统计、日志文件选择与范围、导出头部与二次脱敏（17 项）
 node scripts/window-state-test.js   # 主窗口位置/尺寸持久化：880×560 最小限制、多显示器恢复与夹紧、离屏回退、move/resize 防抖、最大化/全屏/最小化忽略、关闭立即冲刷与释放（19 项）
-NODE_PATH=/tmp/tools/node_modules node scripts/verify-release.js ../../StartPro-Launcher-1.5.91  # 发行包完整性：asar 核心文件、生产依赖（adm-zip）与干净环境模块加载校验
+NODE_PATH=/tmp/tools/node_modules node scripts/verify-release.js ../../StartPro-Launcher-1.5.92  # 发行包完整性：asar 核心文件、生产依赖（adm-zip）与干净环境模块加载校验
 node scripts/starmoon-test.js      # 游玩辅助·彗星端：版本表与别名解析、下载落盘隔离/共享目录、旧包与禁用包替换、下载失败保护（6 项）
 NODE_PATH=/tmp/tools/node_modules node scripts/content-test.js  # 内容管理：带版本号/点号的资源包与光影包文件夹启停删除、Mod 元数据与重复检测、重名与路径校验、批量启停冲突失败记录（24 项）
 node scripts/modrinth-test.js      # Modrinth 安装：资源包/数据包加载器筛选、前置兼容校验、事务式失败回滚、主/前置校验复用、整合包版本/加载器筛选、Forge 整合包按基础版本解析 Java、client-overrides 优先级、版本元数据保护、安装前预检与失败清理新建底座（20 项）
