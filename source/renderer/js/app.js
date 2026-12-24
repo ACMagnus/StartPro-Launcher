@@ -132,6 +132,14 @@
   };
 
   /* ------------------------------ Modal ------------------------------ */
+  // 多个弹窗可叠加（如账号管理上再弹删除确认）；Esc 只关闭当前最上层弹窗，避免连带关闭下层弹窗
+  const modalStack = [];
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    while (modalStack.length && !modalStack[modalStack.length - 1].wrap.isConnected) modalStack.pop();
+    const top = modalStack[modalStack.length - 1];
+    if (top) top.close();
+  });
   PCL.modal = ({ title, body, footer, width = 520, onMount, onClose }) => {
     const host = PCL.$('#modals');
     const wrap = document.createElement('div');
@@ -146,18 +154,18 @@
         ${footer ? `<div class="modal-foot">${footer}</div>` : ''}
       </div>`;
     host.appendChild(wrap);
+    const entry = { wrap, close: null };
     const close = () => {
+      const idx = modalStack.indexOf(entry);
+      if (idx >= 0) modalStack.splice(idx, 1);
       if (!wrap.isConnected) return;
       wrap.remove();
-      document.removeEventListener('keydown', onKey);
       if (onClose) {
         try { onClose(); } catch (e) { console.error('[StartPro] modal onClose', e); }
       }
     };
-    const onKey = (e) => {
-      if (e.key === 'Escape') close();
-    };
-    document.addEventListener('keydown', onKey);
+    entry.close = close;
+    modalStack.push(entry);
     wrap.addEventListener('mousedown', (e) => {
       if (e.target === wrap) close();
     });
