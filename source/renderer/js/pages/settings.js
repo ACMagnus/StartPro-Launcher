@@ -26,6 +26,25 @@
     }
   }
 
+  // 选择文件/目录或弹窗类按钮统一防重入：在异步操作（例如系统选择器）返回前禁用并忽略后续点击，
+  // 避免双击并发打开多个弹窗/选择器，或晚到的旧结果覆盖用户新选择
+  function bindOnceClick(el, handler) {
+    if (!el) return;
+    let busy = false;
+    el.addEventListener('click', async (e) => {
+      if (busy) return;
+      busy = true;
+      const prevDisabled = !!el.disabled;
+      el.disabled = true;
+      try {
+        await handler(e);
+      } finally {
+        busy = false;
+        if (el.isConnected) el.disabled = prevDisabled;
+      }
+    });
+  }
+
   // 更改游戏目录后主进程会清空旧目录的版本选择；若新目录已有版本，自动选中最新的第一个，
   // 避免主页显示着版本但「版本设置」因 settings.version 为空而无反应、下载页一直显示未选择版本。
   async function applyGameDirChange(state, dir) {
@@ -270,7 +289,7 @@
       PCL.render();
     };
     PCL.$$('[data-skin]', root).forEach((el) =>
-      el.addEventListener('click', async () => {
+      bindOnceClick(el, async () => {
         if (el.dataset.skin === 'custom' && !state.settings.skinFile) {
           let r;
           try {
@@ -291,7 +310,7 @@
         PCL.render();
       })
     );
-    PCL.$('#setSkinPick', root)?.addEventListener('click', async () => {
+    bindOnceClick(PCL.$('#setSkinPick', root), async () => {
       let r;
       try {
         r = await API.personal.pickSkin();
@@ -667,7 +686,7 @@
         PCL.render();
       })
     );
-    PCL.$('#persBgPick', root)?.addEventListener('click', async () => {
+    bindOnceClick(PCL.$('#persBgPick', root), async () => {
       let r;
       try {
         r = await API.personal.pickBackground();
@@ -731,7 +750,7 @@
       PCL.toast('已清除背景', 'success');
       PCL.render();
     });
-    PCL.$('#persIconPick', root)?.addEventListener('click', async () => {
+    bindOnceClick(PCL.$('#persIconPick', root), async () => {
       let r;
       try {
         r = await API.personal.pickIcon();
@@ -763,7 +782,7 @@
       PCL.toast('已恢复默认图标', 'success');
       PCL.render();
     });
-    PCL.$('#persMusicPick', root)?.addEventListener('click', async () => {
+    bindOnceClick(PCL.$('#persMusicPick', root), async () => {
       let r;
       try {
         r = await API.personal.pickMusic();
@@ -1057,7 +1076,7 @@
       PCL.toast(`AI 连接成功：${r.reply || 'OK'}`, 'success', 4000);
     });
 
-    PCL.$('#btnPickDir', root)?.addEventListener('click', async (e) => {
+    bindOnceClick(PCL.$('#btnPickDir', root), async (e) => {
       const btn = e.currentTarget;
       try {
         const dir = await API.dir.choose();

@@ -2,7 +2,7 @@
 
 StartPro Launcher（简称 SPL）是以 Plain Craft Launcher 2（PCL2）界面为蓝本的开源 Minecraft 启动器：**布局与配色按 PCL2 实机截图逐页对齐**，底层是真实的 Mojang 下载与启动流程，而不是只有外壳的演示页。
 
-Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.90**。
+Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.91**。
 
 作者：**竹下一刀魂**。
 
@@ -189,6 +189,14 @@ npm run dist          # 当前系统出安装包；--win / --mac / --linux 可�
 ```
 
 `package.json` 里已写好 `build` 配置（Windows NSIS、macOS dmg、Linux AppImage）。
+
+## v1.5.91 修复
+
+- 修复百宝箱存档/截图在已有加载进行时丢弃新刷新请求的问题：`renderer/js/pages/more.js` 的 `loadSaves` / `loadShots` 此前遇到 `_savesLoading` / `_shotsLoading` 为真会直接 `return`。当备份、删除、导入、还原或截图手动/静默刷新尚未返回时又触发删除等操作，收尾的静默刷新会被吞掉，较早发起、仍包含已删除条目的旧结果返回后会把已删除的存档或截图重新显示出来；手动刷新撞上在途静默请求时也会被直接忽略。现在加载期间的新请求会按「静默优先合并、非静默升级为可见加载」合并为当前加载结束后的一次补刷新，并让调用方等待补刷新完成，旧的过期结果不会再成为最终画面。
+- 修复账号管理与添加账号弹窗重复触发叠加多层的问题：`renderer/js/pages/home.js` 为 `manageAccountsModal()` 与 `addAccountModal()` 增加打开状态互斥（关闭/取消/Esc/遮罩时复位），连续点击入口或键盘回车重复触发时只保留一层弹窗，关闭后仍可正常重新打开。
+- 修复设置页文件/目录选择按钮在选择器返回前可被重复触发的问题：`renderer/js/pages/settings.js` 新增 `bindOnceClick` 统一防重入，覆盖皮肤 PNG、自定义皮肤模型、背景图片、启动器图标、背景音乐与游戏目录选择；异步选择期间按钮禁用且忽略后续点击，取消或失败后恢复可用，成功重绘后由新按钮接管。
+- 回归：`scripts/ui-smoke.js` 124→128 步，新增「百宝箱·存档静默刷新期间删除不丢补刷新」「百宝箱·截图静默刷新期间删除不丢补刷新」「主页·重复触发账号管理与添加账号入口不叠加弹窗」「设置页·文件与目录选择期间重复点击只触发一次」；4 个新用例在 1.5.90 发行包旧代码上均复现失败（`spl1591-old2-ui.log`：存档/截图补刷新被丢弃 `calls=1`、重复点击叠加 2 层弹窗、选择背景重复触发 2 次请求），修复后源码 128 步界面冒烟通过。
+- 本版本同时完成全量离线回归、源码/完整发行包/网页版界面冒烟、发行包完整性校验与在线更新链路检查。
 
 ## v1.5.90 修复
 
@@ -675,7 +683,7 @@ node scripts/lan-test.js           # 局域网发现：默认/自定义监听端
 node scripts/logger-test.js         # 启动器日志：info/debug 过滤、1 MB 轮转保留 3 份、令牌/API Key/密码/Bearer/JSON 敏感键脱敏、换行压平、不可写目录不抛出、按白名单文件名单独读取轮转文件（21 项）
 node scripts/log-viewer-test.js     # 启动器日志查看辅助：级别识别、问题/仅错误筛选、关键词搜索、统计、日志文件选择与范围、导出头部与二次脱敏（17 项）
 node scripts/window-state-test.js   # 主窗口位置/尺寸持久化：880×560 最小限制、多显示器恢复与夹紧、离屏回退、move/resize 防抖、最大化/全屏/最小化忽略、关闭立即冲刷与释放（19 项）
-NODE_PATH=/tmp/tools/node_modules node scripts/verify-release.js ../../StartPro-Launcher-1.5.90  # 发行包完整性：asar 核心文件、生产依赖（adm-zip）与干净环境模块加载校验
+NODE_PATH=/tmp/tools/node_modules node scripts/verify-release.js ../../StartPro-Launcher-1.5.91  # 发行包完整性：asar 核心文件、生产依赖（adm-zip）与干净环境模块加载校验
 node scripts/starmoon-test.js      # 游玩辅助·彗星端：版本表与别名解析、下载落盘隔离/共享目录、旧包与禁用包替换、下载失败保护（6 项）
 NODE_PATH=/tmp/tools/node_modules node scripts/content-test.js  # 内容管理：带版本号/点号的资源包与光影包文件夹启停删除、Mod 元数据与重复检测、重名与路径校验、批量启停冲突失败记录（24 项）
 node scripts/modrinth-test.js      # Modrinth 安装：资源包/数据包加载器筛选、前置兼容校验、事务式失败回滚、主/前置校验复用、整合包版本/加载器筛选、Forge 整合包按基础版本解析 Java、client-overrides 优先级、版本元数据保护、安装前预检与失败清理新建底座（20 项）

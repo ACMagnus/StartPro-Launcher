@@ -416,7 +416,14 @@
 
   async function loadSaves(state, silent = false) {
     const pd = state.pageData;
-    if (pd._savesLoading) return;
+    if (pd._savesLoading) {
+      // 加载期间的新请求不能静默丢弃：合并为当前加载结束后的一次补刷新，并让调用方等待补刷新完成
+      pd._savesPendingSilent = pd._savesPendingSilent === undefined ? silent : pd._savesPendingSilent && silent;
+      return new Promise((resolve) => {
+        if (!pd._savesPendingWaiters) pd._savesPendingWaiters = [];
+        pd._savesPendingWaiters.push(resolve);
+      });
+    }
     pd._savesLoading = true;
     const gen = (pd._savesGen || 0) + 1;
     pd._savesGen = gen;
@@ -436,6 +443,17 @@
       if (pd._savesGen === gen) pd._savesLoading = false;
     }
     if (onSavesPage(state)) PCL.render();
+    if (pd._savesPendingSilent !== undefined) {
+      const nextSilent = pd._savesPendingSilent;
+      const waiters = pd._savesPendingWaiters || [];
+      pd._savesPendingSilent = undefined;
+      pd._savesPendingWaiters = [];
+      try {
+        await loadSaves(state, nextSilent);
+      } finally {
+        waiters.forEach((done) => done());
+      }
+    }
   }
 
   function mountSaves(root, state) {
@@ -600,7 +618,14 @@
 
   async function loadShots(state, silent = false) {
     const pd = state.pageData;
-    if (pd._shotsLoading) return;
+    if (pd._shotsLoading) {
+      // 加载期间的新请求不能静默丢弃：合并为当前加载结束后的一次补刷新，并让调用方等待补刷新完成
+      pd._shotsPendingSilent = pd._shotsPendingSilent === undefined ? silent : pd._shotsPendingSilent && silent;
+      return new Promise((resolve) => {
+        if (!pd._shotsPendingWaiters) pd._shotsPendingWaiters = [];
+        pd._shotsPendingWaiters.push(resolve);
+      });
+    }
     pd._shotsLoading = true;
     const gen = (pd._shotsGen || 0) + 1;
     pd._shotsGen = gen;
@@ -632,6 +657,17 @@
     }
     if (onShotsPage(state)) PCL.render();
     pumpThumbs(state);
+    if (pd._shotsPendingSilent !== undefined) {
+      const nextSilent = pd._shotsPendingSilent;
+      const waiters = pd._shotsPendingWaiters || [];
+      pd._shotsPendingSilent = undefined;
+      pd._shotsPendingWaiters = [];
+      try {
+        await loadShots(state, nextSilent);
+      } finally {
+        waiters.forEach((done) => done());
+      }
+    }
   }
 
   function updateShotThumb(key, url) {

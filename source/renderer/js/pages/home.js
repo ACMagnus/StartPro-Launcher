@@ -359,7 +359,10 @@
   }
 
   /* ---------------------- 账号管理弹窗 ---------------------- */
+  let accountManageOpen = false;
   function manageAccountsModal() {
+    if (accountManageOpen) return;
+    accountManageOpen = true;
     const typeLabel = (a) => (a.type === 'offline' ? '离线' : a.type === 'authlib' ? '外置登录' : '微软正版');
     const listHtml = () => {
       const list = PCL.state.accounts || [];
@@ -384,6 +387,9 @@
       width: 520,
       body: `<div id="accManageList">${listHtml()}</div>`,
       footer: `<button class="btn" data-close>关闭</button><button class="btn primary" id="accManageAdd">添加账号</button>`,
+      onClose: () => {
+        accountManageOpen = false;
+      },
       onMount: (wrap, close) => {
         const box = wrap.querySelector('#accManageList');
         const paint = () => {
@@ -427,7 +433,10 @@
   }
 
   /* ---------------------- 添加账号弹窗 ---------------------- */
+  let addAccountOpen = false;
   function addAccountModal() {
+    if (addAccountOpen) return;
+    addAccountOpen = true;
     let tab = 'offline';
     let submitting = false;
     let closed = false;
@@ -439,6 +448,7 @@
       footer: `<button class="btn" data-close>取消</button><button class="btn primary" id="accOk">添加</button>`,
       onClose: () => {
         closed = true;
+        addAccountOpen = false;
         const requestId = activeAuthRequestId;
         activeAuthRequestId = '';
         if (requestId && API.accounts.authlibCancel) {
