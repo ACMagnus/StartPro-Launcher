@@ -428,6 +428,10 @@
   }
 
   function close() {
+    // 关闭即作废旧会话：晚到的本地答案或在线 AI 流式片段不能再写入下一次打开的会话
+    PCL.assistant._gen = (PCL.assistant._gen || 0) + 1;
+    PCL.assistant._busy = false;
+    PCL.assistant._streaming = false;
     if (PCL.assistant._close) PCL.assistant._close();
     PCL.assistant._close = null;
   }
@@ -491,6 +495,7 @@
     if (!q) return;
     const h = history();
     if (PCL.assistant._busy) return;
+    const gen = PCL.assistant._gen || 0;
     PCL.assistant._busy = true;
     PCL.assistant._streaming = false;
     addMessage('user', q);
@@ -504,7 +509,9 @@
         PCL.state.pageData.javaList = await API.java.detect();
       } catch {}
     }
+    if (gen !== (PCL.assistant._gen || 0)) return;
     await new Promise((r) => setTimeout(r, 160));
+    if (gen !== (PCL.assistant._gen || 0)) return;
 
     const ctx = context();
     const item = choose(q);
@@ -531,12 +538,14 @@
         if (!API.ai || typeof API.ai.stream !== 'function') throw new Error('当前版本不支持流式 AI');
         const r = await API.ai.stream({ messages, context: aiContext() }, (ev) => {
           if (!ev || !ev.delta) return;
+          if (gen !== (PCL.assistant._gen || 0)) return;
           if (!streamMsg) streamMsg = addMessage('assistant', '');
           PCL.assistant._streaming = true;
           streamMsg.text += ev.delta;
           partial += ev.delta;
           paint();
         });
+        if (gen !== (PCL.assistant._gen || 0)) return;
         if (!r || !r.ok) throw new Error((r && r.error) || '在线 AI 返回失败');
         if (!streamMsg && r.text) streamMsg = addMessage('assistant', '');
         if (streamMsg) {
@@ -547,12 +556,14 @@
         saveHistory();
         onlineDone = true;
       } catch (e) {
+        if (gen !== (PCL.assistant._gen || 0)) return;
         streamError = String(e.message || e);
       } finally {
         if (paintTimer) { clearTimeout(paintTimer); paintTimer = null; }
       }
     }
 
+    if (gen !== (PCL.assistant._gen || 0)) return;
     if (onlineDone) {
       // 已经完整生成，文本保持原始 Markdown，渲染时统一格式化
     } else if (streamMsg) {
@@ -575,6 +586,7 @@
       if (streamError) answer.text += `\n\n（在线 AI 暂时不可用：${streamError}）`;
       addMessage('assistant', answer.text, answer.actions || []);
     }
+    if (gen !== (PCL.assistant._gen || 0)) return;
     PCL.assistant._busy = false;
     PCL.assistant._streaming = false;
     PCL.assistant._render(wrap);
@@ -600,6 +612,7 @@
     const model = String((PCL.state.settings && PCL.state.settings.aiModel) || '').trim();
     history();
     if (PCL.assistant._close) { PCL.assistant._close(); PCL.assistant._close = null; }
+    PCL.assistant._gen = (PCL.assistant._gen || 0) + 1;
     PCL.assistant._busy = false;
     PCL.assistant._streaming = false;
     const status = `${ctx.versionCount} 个版本 · ${ctx.javas.length ? `Java ${[...new Set(ctx.javas.map((j) => j.major))].join('/')}` : 'Java 未检测'} · ${ctx.mirror}`;
@@ -625,6 +638,12 @@
             <button id="aiSend" class="btn primary">发送</button>
           </div>
         </div>`,
+      onClose: () => {
+        // 点 X / 遮罩 / Esc 关闭弹窗时同样作废旧会话，避免在途回答晚到后污染下一次打开的记录
+        PCL.assistant._gen = (PCL.assistant._gen || 0) + 1;
+        PCL.assistant._busy = false;
+        PCL.assistant._streaming = false;
+      },
       onMount: (wrap, closeFn) => {
         PCL.assistant._close = closeFn;
         PCL.assistant._render = (w) => render(w);

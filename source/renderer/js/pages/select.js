@@ -253,23 +253,36 @@
         ? state.folders
         : [{ path: state.settings.gameDir || '', name: folderName(state.settings.gameDir), active: true, exists: true }];
 
+      let folderSwitching = false;
+      let pendingFolderOpen = '';
       const activateFolder = async (path, open = false) => {
         if (!path) return;
         const openCurrentDir = () => PCL.openDir('打开游戏目录', () => API.versions.open(''));
+        if (folderSwitching) {
+          // 单击切换尚未完成时又双击同一文件夹：只记录双击意图，等切换完成后补开目录
+          if (open) pendingFolderOpen = path;
+          return;
+        }
         if (path === state.settings.gameDir) {
           if (open) await openCurrentDir();
           return;
         }
+        folderSwitching = true;
+        let switched = false;
         try {
           const r = await API.folders.switch(path);
           if (r && r.ok === false) throw new Error(r.error || '切换失败');
+          switched = true;
           await refreshData();
           PCL.toast(`已切换到 ${folderName(path)}`, 'success', 1400);
         } catch (e) {
           PCL.toast('切换文件夹失败：' + PCL.errorText(e), 'error');
-          return;
+        } finally {
+          folderSwitching = false;
         }
-        if (open) await openCurrentDir();
+        const shouldOpen = switched && (open || pendingFolderOpen === path);
+        pendingFolderOpen = '';
+        if (shouldOpen) await openCurrentDir();
       };
 
       // PCL2 的文件夹操作是右键菜单，不是常驻按钮
@@ -371,6 +384,7 @@
         })
       );
 
+      let folderActionBusy = false;
       PCL.$$('[data-side]', root).forEach((btn) =>
         btn.addEventListener('click', async () => {
           const side = btn.dataset.side;
@@ -379,28 +393,38 @@
             PCL.go('download');
             return;
           }
-          if (side === 'add' || side === 'create') {
-            try {
-              const r = await API.folders[side]();
-              if (!r || r.canceled) return;
-              if (r.ok === false) throw new Error(r.error || '操作失败');
-              await refreshData();
-              PCL.toast(side === 'create' ? '已创建并切换文件夹' : '已添加并切换文件夹', 'success', 1600);
-            } catch (e) {
-              PCL.toast('操作失败：' + String(e.message || e), 'error');
-            }
+          if (side !== 'add' && side !== 'create') return;
+          if (folderActionBusy) return;
+          folderActionBusy = true;
+          if (btn.isConnected) btn.disabled = true;
+          try {
+            const r = await API.folders[side]();
+            if (!r || r.canceled) return;
+            if (r.ok === false) throw new Error(r.error || '操作失败');
+            await refreshData();
+            PCL.toast(side === 'create' ? '已创建并切换文件夹' : '已添加并切换文件夹', 'success', 1600);
+          } catch (e) {
+            PCL.toast('操作失败：' + PCL.errorText(e), 'error');
+          } finally {
+            folderActionBusy = false;
+            if (btn.isConnected) btn.disabled = false;
           }
         })
       );
 
+      let chooseBusy = false;
       const choose = async (id) => {
+        if (chooseBusy) return;
         if (id === state.settings.version) return PCL.go('home');
+        chooseBusy = true;
         try {
           await PCL.saveSettings({ version: id });
         } catch (e) {
           PCL.reportActionError('选用版本', e);
           PCL.render();
           return;
+        } finally {
+          chooseBusy = false;
         }
         PCL.toast(`已选用 ${id}`, 'success', 1600);
         PCL.go('home');

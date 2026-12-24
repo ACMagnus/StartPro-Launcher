@@ -2,7 +2,7 @@
 
 StartPro Launcher（简称 SPL）是以 Plain Craft Launcher 2（PCL2）界面为蓝本的开源 Minecraft 启动器：**布局与配色按 PCL2 实机截图逐页对齐**，底层是真实的 Mojang 下载与启动流程，而不是只有外壳的演示页。
 
-Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.94**。
+Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.95**。
 
 作者：**竹下一刀魂**。
 
@@ -189,6 +189,14 @@ npm run dist          # 当前系统出安装包；--win / --mac / --linux 可�
 ```
 
 `package.json` 里已写好 `build` 配置（Windows NSIS、macOS dmg、Linux AppImage）。
+
+## v1.5.95 修复
+
+- 修复版本选择页文件夹入口重复触发的问题：`renderer/js/pages/select.js` 的「添加已有文件夹」「新建 .minecraft 文件夹」增加互斥标记并在系统选择器返回前禁用按钮，取消、失败或完成后恢复可用，不再并发弹出多个选择器；双击文件夹行时只切换一次，并在切换完成后按双击意图打开目录，不再因单击与双击各触发一次切换而重复写入配置或打开多个窗口。
+- 修复版本选择页重复点击版本条目并发保存的问题：`choose()` 增加进行中互斥，选用版本保存期间再次点击直接忽略，保存成功后只提示并跳转一次，保存失败仍留在本页提示原因并可重试。
+- 修复设置页「恢复默认皮肤」「打开背景文件夹」「刷新背景」「清除背景」「恢复默认图标」「清除背景音乐」快速连点时重复执行的问题：统一接入 `bindOnceClick` 防重入，异步操作期间按钮禁用，完成或失败后恢复；背景选择、图标与音乐选择保持原有防重入行为。
+- 修复小助手关闭重开后旧回答串入新会话的问题：`renderer/js/assistant.js` 为会话增加代次标识，关闭弹窗（按钮、X、遮罩、Esc）或重新打开时作废旧请求；晚到的本地答案、在线 AI 流式片段和异常不再写入新会话、不提前解除新会话的忙碌状态，也不再调用旧弹窗渲染。
+- 回归：`scripts/ui-smoke.js` 142→147 步，新增 5 个用例（重复点击添加/新建文件夹、双击文件夹切换、重复点击选用版本、重复点击清除背景/图标/音乐、小助手关闭重开后旧回答隔离）；其中 4 个在 1.5.94 旧代码上复现失败（添加文件夹触发 2 次选择器、版本行提交 2 次保存、清除背景执行 2 次、旧小助手 Java 回答写入新会话）；修复后源码 147 步界面冒烟通过。
 
 ## v1.5.94 修复
 
@@ -705,7 +713,7 @@ node scripts/lan-test.js           # 局域网发现：默认/自定义监听端
 node scripts/logger-test.js         # 启动器日志：info/debug 过滤、1 MB 轮转保留 3 份、令牌/API Key/密码/Bearer/JSON 敏感键脱敏、换行压平、不可写目录不抛出、按白名单文件名单独读取轮转文件（21 项）
 node scripts/log-viewer-test.js     # 启动器日志查看辅助：级别识别、问题/仅错误筛选、关键词搜索、统计、日志文件选择与范围、导出头部与二次脱敏（17 项）
 node scripts/window-state-test.js   # 主窗口位置/尺寸持久化：880×560 最小限制、多显示器恢复与夹紧、离屏回退、move/resize 防抖、最大化/全屏/最小化忽略、关闭立即冲刷与释放（19 项）
-NODE_PATH=/tmp/tools/node_modules node scripts/verify-release.js ../../StartPro-Launcher-1.5.94  # 发行包完整性：asar 核心文件、生产依赖（adm-zip）与干净环境模块加载校验
+NODE_PATH=/tmp/tools/node_modules node scripts/verify-release.js ../../StartPro-Launcher-1.5.95  # 发行包完整性：asar 核心文件、生产依赖（adm-zip）与干净环境模块加载校验
 node scripts/starmoon-test.js      # 游玩辅助·彗星端：版本表与别名解析、下载落盘隔离/共享目录、旧包与禁用包替换、下载失败保护（6 项）
 NODE_PATH=/tmp/tools/node_modules node scripts/content-test.js  # 内容管理：带版本号/点号的资源包与光影包文件夹启停删除、Mod 元数据与重复检测、重名与路径校验、批量启停冲突失败记录（24 项）
 node scripts/modrinth-test.js      # Modrinth 安装：资源包/数据包加载器筛选、前置兼容校验、事务式失败回滚、主/前置校验复用、整合包版本/加载器筛选、Forge 整合包按基础版本解析 Java、client-overrides 优先级、版本元数据保护、安装前预检与失败清理新建底座（20 项）

@@ -324,7 +324,7 @@
       }
       await applyPickedSkin(r);
     });
-    PCL.$('#setSkinClear', root)?.addEventListener('click', async () => {
+    bindOnceClick(PCL.$('#setSkinClear', root), async () => {
       const saved = await saveSettingsSafely({ skinFile: '', skinModel: 'steve' });
       if (!saved) return;
       PCL.toast('已恢复默认皮肤', 'success');
@@ -711,14 +711,14 @@
       PCL.toast('背景已更新', 'success');
       PCL.render();
     });
-    PCL.$('#persBgFolder', root)?.addEventListener('click', async () => {
+    bindOnceClick(PCL.$('#persBgFolder', root), async () => {
       try {
         await API.personal.openDir('background');
       } catch (e) {
         PCL.reportActionError('打开背景文件夹', e);
       }
     });
-    PCL.$('#persBgRefresh', root)?.addEventListener('click', async () => {
+    bindOnceClick(PCL.$('#persBgRefresh', root), async () => {
       try {
         await PCL.applyPersonal();
       } catch (e) {
@@ -727,7 +727,7 @@
       }
       PCL.toast('已刷新背景', 'success', 1600);
     });
-    PCL.$('#persBgClear', root)?.addEventListener('click', async () => {
+    bindOnceClick(PCL.$('#persBgClear', root), async () => {
       let r;
       try {
         r = await API.personal.clearBackground();
@@ -767,7 +767,7 @@
       PCL.toast('启动器图标已更新', 'success');
       PCL.render();
     });
-    PCL.$('#persIconClear', root)?.addEventListener('click', async () => {
+    bindOnceClick(PCL.$('#persIconClear', root), async () => {
       let r;
       try {
         r = await API.personal.clearIcon();
@@ -801,7 +801,7 @@
       PCL.toast('背景音乐已更新', 'success');
       PCL.render();
     });
-    PCL.$('#persMusicClear', root)?.addEventListener('click', async () => {
+    bindOnceClick(PCL.$('#persMusicClear', root), async () => {
       try {
         const r = await API.personal.clearMusic();
         if (r && r.ok === false) throw new Error(r.error || '清除失败');
