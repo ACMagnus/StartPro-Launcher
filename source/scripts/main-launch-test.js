@@ -1331,6 +1331,65 @@ async function main() {
     accountsMod.pollMicrosoft = origPollMicrosoft;
   }
 
+  // 7.2 外置登录取消：关闭弹窗后中止在途请求且不写回账号；预取消不发起认证；未取消仍正常保存
+  const origLoginAuthlib = accountsMod.loginAuthlib;
+  try {
+    let releaseAuthlib = null;
+    let authlibSignal = null;
+    accountsMod.loginAuthlib = (payload, opts = {}) => {
+      authlibSignal = (opts && opts.signal) || null;
+      return new Promise((resolve, reject) => {
+        releaseAuthlib = resolve;
+        if (authlibSignal) authlibSignal.addEventListener('abort', () => {
+          const err = new Error('已取消');
+          err.name = 'AbortError';
+          err.code = 'TASK_CANCELLED';
+          reject(err);
+        }, { once: true });
+      });
+    };
+    const pendingAuthlib = call('accounts:authlib', {
+      server: 'https://example.invalid/api/yggdrasil', username: 'u', password: 'p', requestId: 'auth-cancel-1',
+    });
+    const waitAuthlib = Date.now() + 1000;
+    while (!releaseAuthlib && Date.now() < waitAuthlib) await sleep(5);
+    const authCancelRes = await call('accounts:authlibCancel', 'auth-cancel-1');
+    if (!authlibSignal && releaseAuthlib) releaseAuthlib({ id: 'auth-cancelled-1', name: 'Cancelled', type: 'authlib', accessToken: 'SECRET_CANCEL' });
+    const authCanceled = await pendingAuthlib;
+    const listAfterAuthCancel = await call('accounts:list');
+    const settingsAfterAuthCancel = await call('settings:get');
+    ok('取消外置登录后中止在途请求且不写入账号或切换当前账号',
+      authCancelRes.ok === true && !!authlibSignal && authlibSignal.aborted === true
+        && !!authCanceled && authCanceled.cancelled === true
+        && !listAfterAuthCancel.some((a) => a.id === 'auth-cancelled-1')
+        && settingsAfterAuthCancel.account !== 'auth-cancelled-1');
+
+    let preAuthCalls = 0;
+    accountsMod.loginAuthlib = async () => { preAuthCalls++; return { id: 'auth-should-skip', name: 'Skip', type: 'authlib' }; };
+    const preAuthCancel = await call('accounts:authlibCancel', 'auth-cancel-before');
+    const preAuthRes = await call('accounts:authlib', {
+      server: 'https://example.invalid/api/yggdrasil', username: 'u', password: 'p', requestId: 'auth-cancel-before',
+    });
+    ok('已取消的外置登录请求直接返回 cancelled 且不发起认证',
+      preAuthCancel.ok === true && !!preAuthRes && preAuthRes.cancelled === true && preAuthCalls === 0);
+
+    accountsMod.loginAuthlib = async (payload, opts = {}) => ({
+      id: 'auth-ok-1', name: 'AuthGood', type: 'authlib', server: payload.server,
+      accessToken: 'SECRET_AUTH_ACCESS', createdAt: new Date().toISOString(),
+    });
+    const okAuthRes = await call('accounts:authlib', {
+      server: 'https://example.invalid/api/yggdrasil', username: 'good', password: 'p', requestId: 'auth-ok-1',
+    });
+    const listAfterAuthOk = await call('accounts:list');
+    ok('未取消的外置登录仍正常保存账号并只向渲染层返回公开字段',
+      okAuthRes && okAuthRes.id === 'auth-ok-1' && okAuthRes.name === 'AuthGood'
+        && listAfterAuthOk.some((a) => a.id === 'auth-ok-1')
+        && !/SECRET_AUTH_ACCESS|accessToken/.test(JSON.stringify(okAuthRes)));
+    await call('accounts:remove', 'auth-ok-1');
+  } finally {
+    accountsMod.loginAuthlib = origLoginAuthlib;
+  }
+
   // 8. 局域网发现开关与端口设置真正驱动后端：默认开启 4445，关闭后禁止启动监听，端口校验并保存
   const lanDefaults = await call('settings:get');
   ok('联机发现默认开启且监听端口为 4445', lanDefaults.lanEnabled === true && lanDefaults.lanPort === 4445);
@@ -1485,7 +1544,7 @@ async function main() {
     checks: [
       {
         group: 'runtime', id: 'runtime', title: '运行环境', status: 'pass',
-        detail: `StartPro 1.5.88 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
+        detail: `StartPro 1.5.89 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
       },
       {
         group: 'java', id: 'match', title: 'Java 版本匹配', status: 'warn', detail: '当前版本需要 Java 21',
@@ -1500,7 +1559,7 @@ async function main() {
     'diagnostics:copyReport 重算评分并把脱敏诊断与全部启动器日志写入剪贴板',
     diagCopy && diagCopy.ok === true && diagCopy.score === 92 && diagCopy.lines >= 3 && diagCopy.selectedFile === 'all'
       && diagCopy.scopeLabel === '全部日志（含轮转历史）' && diagCopy.bytes === Buffer.byteLength(diagClip, 'utf8')
-      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.88')
+      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.89')
       && diagClip.includes('综合评分: 92 / 100（通过 1 · 警告 1 · 失败 0 · 提示 0）')
       && diagClip.includes('检查结论: 发现 1 个建议优化项')
       && diagClip.includes('日志范围: 全部日志（含轮转历史）') && diagClip.includes('附带日志行数: ')

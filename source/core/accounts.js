@@ -27,15 +27,18 @@ function addOffline(name) {
 /**
  * 外置登录：向 authlib-injector 兼容服务器认证
  * @param {object} opts { server: 'https://example.com/api/yggdrasil', username, password }
+ * @param {object} [options] { signal } 调用方取消信号；关闭登录弹窗后中止在途认证
  */
-async function loginAuthlib({ server, username, password }) {
+async function loginAuthlib({ server, username, password }, options = {}) {
+  const { signal = null } = options || {};
+  throwIfAborted(signal);
   const base = String(server || '').replace(/\/$/, '');
   if (!base) throw new Error('请填写认证服务器地址');
   if (!username || !password) throw new Error('请填写账号和密码');
   const clientToken = crypto.randomBytes(16).toString('hex');
-  const res = await fetch(`${base}/authserver/authenticate`, {
+  const res = await fetchWithSignal(`${base}/authserver/authenticate`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'User-Agent': 'StartPro/1.5.88' },
+    headers: { 'Content-Type': 'application/json', 'User-Agent': 'StartPro/1.5.89' },
     body: JSON.stringify({
       username,
       password,
@@ -43,10 +46,9 @@ async function loginAuthlib({ server, username, password }) {
       agent: { name: 'Minecraft', version: 1 },
       requestUser: false,
     }),
-    signal: AbortSignal.timeout(15000),
-  });
+  }, signal, 15000);
   if (!res.ok) throw new Error(`认证失败：HTTP ${res.status}`);
-  const data = await res.json();
+  const data = await readJsonWithSignal(res, signal);
   if (!data.accessToken || !data.selectedProfile) throw new Error('认证返回数据不完整');
   return {
     id: dashUuid(data.selectedProfile.id),
@@ -93,10 +95,10 @@ function requestSignal(signal, timeoutMs = 20000) {
   return AbortSignal.any ? AbortSignal.any([timeout, signal]) : timeout;
 }
 
-async function fetchWithSignal(url, init, signal) {
+async function fetchWithSignal(url, init, signal, timeoutMs = 20000) {
   throwIfAborted(signal);
   try {
-    return await fetch(url, { ...init, signal: requestSignal(signal) });
+    return await fetch(url, { ...init, signal: requestSignal(signal, timeoutMs) });
   } catch (e) {
     if (signal && signal.aborted) throw cancelledRequestError();
     throw e;
@@ -122,7 +124,7 @@ async function postJson(url, body, token, opts = {}) {
     headers: {
       'Content-Type': 'application/json',
       Accept: 'application/json',
-      'User-Agent': 'StartPro/1.5.88',
+      'User-Agent': 'StartPro/1.5.89',
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
     },
     body: JSON.stringify(body),
@@ -193,7 +195,7 @@ async function completeMicrosoft(msAccessToken, refreshToken = '', opts = {}) {
   throwIfAborted(signal);
   if (!mc.access_token) throw new Error('Minecraft 登录未返回 access_token');
   const profileRes = await fetchWithSignal('https://api.minecraftservices.com/minecraft/profile', {
-    headers: { Authorization: `Bearer ${mc.access_token}`, 'User-Agent': 'StartPro/1.5.88' },
+    headers: { Authorization: `Bearer ${mc.access_token}`, 'User-Agent': 'StartPro/1.5.89' },
   }, signal);
   if (!profileRes.ok) throw new Error('该微软账号没有 Minecraft Java 版所有权');
   const profile = await readJsonWithSignal(profileRes, signal);

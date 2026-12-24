@@ -227,6 +227,39 @@ function mockMicrosoftFlow({ refreshTokenOut = '', xstsError = null } = {}) {
         && ext.name === 'Alex' && ext.accessToken === 'ygg-token'
         && ext.server === 'https://littleskin.cn/api/yggdrasil');
 
+    // 6.1 外置登录支持取消信号：关闭登录弹窗后中止在途认证，预取消不发起请求
+    installFetch(({ init }) => new Promise((resolve, reject) => {
+      const signal = init && init.signal;
+      const abort = () => {
+        const err = new Error('aborted');
+        err.name = 'AbortError';
+        reject(err);
+      };
+      if (signal && signal.aborted) return abort();
+      if (signal) signal.addEventListener('abort', abort, { once: true });
+    }));
+    const acExt = new AbortController();
+    const pendingExt = accounts.loginAuthlib(
+      { server: 'https://littleskin.cn/api/yggdrasil', username: 'alex', password: 'pw' },
+      { signal: acExt.signal }
+    );
+    await new Promise((r) => setTimeout(r, 30));
+    acExt.abort();
+    const extAbortErr = await pendingExt.catch((e) => e);
+    ok('外置登录在途请求可被取消信号中止并返回 TASK_CANCELLED',
+      !!extAbortErr && extAbortErr.code === 'TASK_CANCELLED'
+        && calls.length === 1 && !!(calls[0].init && calls[0].init.signal));
+
+    const acExtPre = new AbortController();
+    acExtPre.abort();
+    calls.length = 0;
+    const extPreErr = await accounts.loginAuthlib(
+      { server: 'https://littleskin.cn/api/yggdrasil', username: 'alex', password: 'pw' },
+      { signal: acExtPre.signal }
+    ).catch((e) => e);
+    ok('外置登录预取消信号在发起任何网络请求前直接返回 TASK_CANCELLED',
+      !!extPreErr && extPreErr.code === 'TASK_CANCELLED' && calls.length === 0);
+
     // 7. 离线账号：UUID 与官方一致
     const off = accounts.addOffline('Steve');
     ok('离线账号 UUID 与 OfflinePlayer 规则一致', off.type === 'offline' && off.uuid === undefined && off.id === offlineUuid('Steve'));

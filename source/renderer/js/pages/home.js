@@ -430,11 +430,21 @@
   function addAccountModal() {
     let tab = 'offline';
     let submitting = false;
+    let closed = false;
+    let activeAuthRequestId = '';
     const m = PCL.modal({
       title: '添加账号',
       width: 460,
       body: `<div id="accBody"></div>`,
       footer: `<button class="btn" data-close>取消</button><button class="btn primary" id="accOk">添加</button>`,
+      onClose: () => {
+        closed = true;
+        const requestId = activeAuthRequestId;
+        activeAuthRequestId = '';
+        if (requestId && API.accounts.authlibCancel) {
+          Promise.resolve(API.accounts.authlibCancel(requestId)).catch(() => {});
+        }
+      },
       onMount: (wrap, close) => {
         const body = wrap.querySelector('#accBody');
         const draw = () => {
@@ -484,22 +494,34 @@
               const acc = await API.accounts.addOffline(name);
               PCL.state.accounts = await API.accounts.list();
               PCL.state.settings.account = acc.id;
+              // 关闭弹窗后晚到的成功结果只静默同步账号状态，不再提示或重绘当前页面
+              if (closed) return;
               PCL.toast(`已添加离线账号 ${acc.name}`, 'success');
             } else {
               const server = wrap.querySelector('#accServer').value.trim();
               const username = wrap.querySelector('#accName').value.trim();
               const password = wrap.querySelector('#accPass').value;
               if (!server || !username || !password) throw new Error('请完整填写认证信息');
-              const acc = await API.accounts.authlib({ server, username, password });
+              const requestId = 'authlib-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+              activeAuthRequestId = requestId;
+              let acc;
+              try {
+                acc = await API.accounts.authlib({ server, username, password, requestId });
+              } finally {
+                if (activeAuthRequestId === requestId) activeAuthRequestId = '';
+              }
+              if (!acc || acc.cancelled) return;
               PCL.state.accounts = await API.accounts.list();
               PCL.state.settings.account = acc.id;
+              if (closed) return;
               PCL.toast(`已登录 ${acc.name}`, 'success');
             }
             close();
             PCL.render();
           } catch (e) {
+            if (closed) return;
             if (okBtn.isConnected) setSubmitting(false);
-            PCL.toast(String(e.message || e).replace('Error invoking remote method \'accounts:authlib\': Error: ', ''), 'error', 4500);
+            PCL.toast(PCL.errorText(e), 'error', 4500);
           }
         });
       },

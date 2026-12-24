@@ -174,6 +174,7 @@ contextBridge.exposeInMainWorld('pcl', {
     list: () => invoke('accounts:list'),
     addOffline: (name) => invoke('accounts:addOffline', name),
     authlib: (payload) => invoke('accounts:authlib', payload),
+    authlibCancel: (requestId) => invoke('accounts:authlibCancel', requestId),
     msaStart: () => invoke('accounts:msaStart'),
     msaPoll: (deviceCode) => invoke('accounts:msaPoll', deviceCode),
     msaCancel: (deviceCode) => invoke('accounts:msaCancel', deviceCode),

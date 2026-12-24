@@ -86,6 +86,16 @@ function pruneCancelledMsaFlows() {
     if (now - at > MSA_CANCEL_TTL) cancelledMsaFlows.delete(code);
   }
 }
+// 正在进行/已取消的外置登录请求：关闭添加账号弹窗后中止网络请求，并阻止晚到结果写回账号
+const activeAuthlibRequests = new Map();
+const cancelledAuthlibRequests = new Map();
+const AUTHLIB_CANCEL_TTL = 30 * 60 * 1000;
+function pruneCancelledAuthlibRequests() {
+  const now = Date.now();
+  for (const [id, at] of cancelledAuthlibRequests) {
+    if (now - at > AUTHLIB_CANCEL_TTL) cancelledAuthlibRequests.delete(id);
+  }
+}
 let lanScanner = null;
 let taskSeq = 0;
 let manifestCache = null;
@@ -1457,7 +1467,7 @@ function registerIpc() {
     if (!acc || acc.type !== 'msa' || !acc.accessToken) return { ok: false };
     try {
       const res = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.88' },
+        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.89' },
         signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) return { ok: false };
@@ -2237,11 +2247,45 @@ function registerIpc() {
     return publicAccount(acc);
   });
   handle('accounts:authlib', async (e, payload) => {
-    const acc = await accounts.loginAuthlib(payload);
-    const list = config.get('accounts').filter((a) => a.id !== acc.id);
-    list.push(acc);
-    saveConfigPatch({ accounts: list, account: acc.id });
-    return publicAccount(acc);
+    const requestId = String((payload && payload.requestId) || '').trim();
+    pruneCancelledAuthlibRequests();
+    if (requestId && cancelledAuthlibRequests.has(requestId)) {
+      cancelledAuthlibRequests.delete(requestId);
+      return { cancelled: true };
+    }
+    const controller = requestId ? new AbortController() : null;
+    if (requestId) activeAuthlibRequests.set(requestId, controller);
+    try {
+      const acc = await accounts.loginAuthlib(payload, controller ? { signal: controller.signal } : undefined);
+      if (requestId && (controller.signal.aborted || cancelledAuthlibRequests.has(requestId))) {
+        cancelledAuthlibRequests.delete(requestId);
+        return { cancelled: true };
+      }
+      if (requestId) cancelledAuthlibRequests.delete(requestId);
+      const list = config.get('accounts').filter((a) => a.id !== acc.id);
+      list.push(acc);
+      saveConfigPatch({ accounts: list, account: acc.id });
+      return publicAccount(acc);
+    } catch (err) {
+      if (requestId && (controller.signal.aborted || cancelledAuthlibRequests.has(requestId))) {
+        cancelledAuthlibRequests.delete(requestId);
+        return { cancelled: true };
+      }
+      throw err;
+    } finally {
+      if (requestId) activeAuthlibRequests.delete(requestId);
+    }
+  });
+  handle('accounts:authlibCancel', (e, requestId) => {
+    const id = String(requestId || '').trim();
+    if (!id) return { ok: false };
+    pruneCancelledAuthlibRequests();
+    cancelledAuthlibRequests.set(id, Date.now());
+    const controller = activeAuthlibRequests.get(id);
+    if (controller) {
+      try { controller.abort(); } catch {}
+    }
+    return { ok: true };
   });
   handle('accounts:remove', (e, id) => {
     const current = config.get('account');
