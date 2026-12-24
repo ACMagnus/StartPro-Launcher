@@ -1,8 +1,8 @@
 {
-  "version": "1.5.88",
-  "notes": "修复主页「添加账号」弹窗提交期间可被重复点击的问题：renderer/js/pages/home.js 的 addAccountModal() 此前缺少提交互斥状态，离线登录/外置登录请求尚未返回时再次点击会并发重复调用接口；现在提交中禁用「添加」按钮并显示「添加中…」，同时禁用登录方式标签，失败后恢复并保留具体错误提示。ui-smoke 119→120 步，新增用例在 1.5.87 旧代码上复现失败；修复后 32 组离线回归四环境、五环境 120 步界面冒烟、1.21.4 真实网络自检与发行完整性校验 14/14 全部通过。",
-  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.88/StartPro-Launcher-1.5.88.zip",
-  "sha256": "6d74cf6de208992e9954741a19f2c49ff829233fb152183a0462591b7bffade0",
-  "size": 105542620,
+  "version": "1.5.89",
+  "notes": "修复主页「添加账号」弹窗关闭后的在途认证取消、晚到结果回写与失败提示 IPC 前缀残留问题：外置登录弹窗关闭后调用 accounts:authlibCancel 并通过 AbortController 中止 fetch，预取消请求不发起网络，晚到结果与异常静默丢弃；离线弹窗关闭后晚到成功仅静默同步账号，不提示不重绘；添加失败统一用 PCL.errorText 清理 IPC 前缀。ui-smoke 120→123 步新增 3 项回归并在 1.5.88 旧代码上全部复现失败；accounts-test 24/24、main-launch-test 188/188、32 组离线回归四环境、五环境 123 步界面冒烟、91 个 JS 语法检查、1.21.4 真实网络自检与发行完整性校验 12/12、14/14 全部通过。",
+  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.89/StartPro-Launcher-1.5.89.zip",
+  "sha256": "3eb71a9c920fc3a1e148c41de7381766cf1f793975936ba0ab9d839f0fb4cdae",
+  "size": 105544318,
   "publishedAt": "2026-12-24"
 }
