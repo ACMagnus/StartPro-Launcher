@@ -1,8 +1,8 @@
 {
-  "version": "1.5.86",
-  "notes": "修复设置页配置导出/导入失败时没有提示并抛出 ReferenceError：renderer/js/pages/settings.js 的两个失败分支调用了仅存在于更多页局部作用域的 safeErr，导致 Uncaught (in promise) ReferenceError: safeErr is not defined 且界面无任何提示；现统一改用 PCL.reportActionError('导出配置' / '导入配置', e)，清理远程调用前缀并提示具体原因。ui-smoke 117→118 步，新增模拟无写入权限与 JSON 格式错误两种失败，新增用例在 1.5.85 旧代码上复现失败；修复后 32 组离线回归四环境、六环境 118 步界面冒烟、1.21.4 真实网络自检与发行完整性校验 14/14 全部通过。",
-  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.86/StartPro-Launcher-1.5.86.zip",
-  "sha256": "72db74fc51c06ee21f5bf802c0f6553e3ce5da689e2ec3f0b99f34fafdfa051c",
-  "size": 105182917,
+  "version": "1.5.87",
+  "notes": "修复下载页「安装本地整合包」在选择文件或安装期间可被重复点击的问题：renderer/js/pages/download.js 的按钮此前无互斥状态，第一次安装尚未完成时再次点击会重新选择文件并并发执行第二次安装；现在选择/安装期间按钮禁用并显示进度，页面数据记录互斥标记，切页返回仍保持禁用，取消/失败/成功后恢复，且先清标记再重建界面避免新按钮残留禁用。ui-smoke 118→119 步，新增用例在 1.5.86 旧代码上复现失败；修复后 32 组离线回归四环境、五环境 119 步界面冒烟、1.21.4 真实网络自检与发行完整性校验 14/14 全部通过。",
+  "url": "https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.87/StartPro-Launcher-1.5.87.zip",
+  "sha256": "54c3f2aa89b1e99ff6549f1ca85bd71a29fff6f6ee6067e296efda811a0ec57c",
+  "size": 105542007,
   "publishedAt": "2026-12-24"
 }

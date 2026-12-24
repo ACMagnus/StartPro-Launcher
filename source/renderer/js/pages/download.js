@@ -1333,7 +1333,7 @@
         <div class="title">整合包${isHot ? '<span class="hot-chip">热门</span>' : ''}</div>
         <div class="desc">默认按下载量展示热门整合包；支持 Modrinth (.mrpack) 与 CurseForge (.zip)，自动安装基础版本、下载全部 Mod 并写入覆盖配置。</div>
       </div>
-      <button class="btn" id="btnLocalPack">${Icons.folder}安装本地整合包</button>
+      <button class="btn" id="btnLocalPack" ${pd.localPackBusy ? 'disabled' : ''}>${pd.localPackBusy ? '安装中…' : `${Icons.folder}安装本地整合包`}</button>
     </div>
     <div class="source-row">
       <span class="tiny muted">内容源</span>
@@ -1458,25 +1458,45 @@
     PCL.$('[data-retry]', root)?.addEventListener('click', search);
     input?.addEventListener('keydown', (e) => e.key === 'Enter' && search());
 
-    PCL.$('#btnLocalPack', root)?.addEventListener('click', async () => {
-      let file;
+    const localPackBtn = PCL.$('#btnLocalPack', root);
+    localPackBtn?.addEventListener('click', async () => {
+      // 本地整合包安装会写入版本目录，重复触发会并发下载/解压同一个包；选择与安装期间保持互斥，
+      // 并把状态记在页面数据上，切走再返回时按钮仍是禁用状态。
+      if (pd.localPackBusy) return;
+      pd.localPackBusy = true;
+      const originalHtml = localPackBtn.innerHTML;
+      localPackBtn.disabled = true;
+      localPackBtn.textContent = '选择整合包…';
+      let finished = false;
       try {
-        file = await API.install.choosePack();
-      } catch (e) {
-        PCL.toast('选择整合包失败：' + PCL.errorText(e), 'error', 5000);
-        return;
+        let file;
+        try {
+          file = await API.install.choosePack();
+        } catch (e) {
+          PCL.toast('选择整合包失败：' + PCL.errorText(e), 'error', 5000);
+          return;
+        }
+        if (!file) return;
+        if (localPackBtn.isConnected) localPackBtn.textContent = '安装中…';
+        let r;
+        try {
+          r = await API.install.pack(file);
+          if (r && r.ok === false) throw new Error(r.error || '安装失败');
+        } catch (e) {
+          PCL.toast('安装整合包失败：' + PCL.errorText(e), 'error', 5000);
+          return;
+        }
+        if (r && r.id) await finishPackInstalled(state, r.id, r.warning || '');
+        finished = true;
+      } finally {
+        // 先清互斥标记，再重建界面，避免新渲染出的按钮仍按“安装中”禁用
+        pd.localPackBusy = false;
+        if (localPackBtn.isConnected) {
+          localPackBtn.disabled = false;
+          localPackBtn.innerHTML = originalHtml;
+        }
       }
-      if (!file) return;
-      let r;
-      try {
-        r = await API.install.pack(file);
-        if (r && r.ok === false) throw new Error(r.error || '安装失败');
-      } catch (e) {
-        PCL.toast('安装整合包失败：' + PCL.errorText(e), 'error', 5000);
-        return;
-      }
-      if (r && r.id) await finishPackInstalled(state, r.id, r.warning || '');
-      PCL.render();
+      if (finished) PCL.render();
     });
 
     PCL.$$('[data-install]', root).forEach((btn) =>
