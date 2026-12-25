@@ -3148,3 +3148,46 @@
   - GitHub Pages 线上核对（`.spl1596-pages-check`）：`index.html`（`074b9e04…`）、`update.json`（`c5bfe3e0…`）、`SHA256SUMS.txt`（`d326d5f5…`）均首次 HTTP 200 且与本地逐字节一致；`update.json` 解析为 version 1.5.96、size 105196736、sha256 `ba633798…`、url 为豆包 CDN。
 - 遗留问题：本轮未引入新的已知缺陷；「全部测速」进行中按钮保持可点但按整批互斥忽略重复点击，避免进度渲染早于清理导致禁用态卡住；离开截图页后已发出的在途缩略图 IPC 不会中止，返回后晚到结果仍写回对应缓存但不再派发新请求；加载器安装弹窗在安装期间关闭不会中止主进程已在途的安装请求，成功收尾仍按原逻辑刷新版本并跳转；豆包 CDN 链接为本次上传生成的短链（302 到带有效期签名地址），后续失效需重新上传并同步 `update.json`、下载站与 Release 说明，GitHub Release 附件继续保留备用；Windows 实机 NTFS junction、`shell.trashItem`、真实跨盘复制与更新替换脚本仍未实机验证；BMCLAPI Quilt meta 镜像 404/超时、版本隔离异常路径边界、深层目录别名、`dirSize()` 忽略符号链接、`servers.dat` 硬链接边界、ZIP64/分卷/特殊 ZIP、分段 `.tmp` 跨进程恢复、真实 Forge/NeoForge/OptiFine 安装器与 Adoptium 自动下载、移动端 390px 布局等历史边界仍在；外部网络偶发 503/超时/限速。
 - 本轮结束：2026-12-25 10:43（自 2026-12-25 09:53:45 起实际迭代约 50 分钟）。
+
+### 1.5.97：修复安装并发互斥与按钮连点重入问题
+
+- 起始检查（2026-12-25 12:02:21）：工作区干净，`HEAD=origin/main=18b5404e90beec8dd876dbd8048bdc2f664e7d2f`（`Log 1.5.96 iteration`），源码版本 1.5.96；两份 `SPL-iteration-log.md` 逐字节一致（3,150 行）；上轮 1.5.96 已完整交付。
+- 本轮排查与旧代码复现：
+  - 在 `site-repo/source/scripts/ui-smoke.js` 末尾追加 5 个用例（152→157），用临时继续执行版运行器在 1.5.96 旧代码上运行（`spl1597-ui-before.log`，157 条步骤行，RC=1）：原 152 步全部通过，新增 5 步全部失败，失败原因依次为「下载安装期间游戏版本或名称仍可编辑」「整合包安装期间其他安装按钮仍可点击: A=true B=false」「Java 下载期间仍并发发起第二个下载: [21,17]」「开始扫描期间按钮未禁用或文案未更新」「扫描期间按钮未禁用或文案未更新」。
+  - 问题 1：`renderer/js/pages/download.js` 的加载器安装向导安装期间只禁用 `#lwInstall`，`#lwGame`、`#lwName`、`#lwVer` 与 Fabric API 勾选框仍可编辑；切换游戏版本会触发列表刷新并把 `installBtn.disabled` 重新置为 `false`。
+  - 问题 2：整合包页面本地安装有 `localPackBusy` 互斥，但在线 `[data-install]` 按钮只禁用被点击的单个按钮，可并发安装多个整合包，且远程安装期间本地整合包按钮仍可点击；安装中切换内容源或重绘后新按钮仍处于可用状态。
+  - 问题 3：`renderer/js/pages/settings.js` 的 Java 管理弹窗每次下载只禁用当前按钮，其他 Java 版本仍可继续点击并发下载，已检测条目仍可点击并切换默认 Java，造成并发下载或默认 Java 被晚到任务覆盖。
+  - 问题 4：`renderer/js/pages/multiplayer.js` 的 `#btnLan` 在开始扫描与停止监听请求期间未禁用，连点会重复调用 `API.lan.start()` / `API.lan.stop()` 并重复弹提示，且异步返回后直接无守卫重绘。
+  - 问题 5：`renderer/js/pages/settings.js` 的 `#btnDetectJava` 未防连点，重复点击会同时发起多次 `API.java.detect()` 并重复弹扫描结果。
+- 本轮实现：
+  - `source/renderer/js/pages/download.js`：
+    - 加载器安装向导新增 `setControlsDisabled(on)`，安装开始时锁定游戏版本、版本名称以及 `box` 内加载器版本和 Fabric API 复选框；`renderVerSelect` 与 `initVanilla` 改为按 `busy` 设置安装按钮禁用状态；`gameSel` 的 change 事件在 `busy` 时直接忽略；仅安装失败时恢复控件与按钮，成功收尾流程不变。
+    - 整合包新增页面数据状态 `packInstallBusy` / `packInstallingId`，在线安装开始时禁用全部 `[data-install]` 与 `#btnLocalPack`，本地与在线安装互相拦截；`packHtml` 按互斥状态渲染禁用与「安装中…」文案，切换内容源或重绘后仍保持锁定；安装或收尾结束后统一清除状态并恢复按钮。
+  - `source/renderer/js/pages/settings.js`：
+    - Java 管理弹窗新增 `installing` 锁：下载期间禁用全部 `[data-install-java]` 按钮并降低已检测条目的透明度与设置 `aria-disabled`，条目点击在下载期间直接忽略；仅下载失败时恢复全部按钮与原文案，成功流程仍刷新列表、设为默认并关闭弹窗。
+    - 自动寻找 Java 新增 `javaDetecting` 状态：点击后立即禁用按钮并显示「扫描中…」，重复点击直接忽略；`gameHtml` 在扫描中重绘时也渲染禁用态；完成后恢复并重绘最新按钮。
+  - `source/renderer/js/pages/multiplayer.js`：新增 `lanBusy` 状态，开始扫描/停止监听请求期间按钮禁用并显示「启动中… / 停止中…」，状态文案同步显示「正在启动监听… / 正在停止监听…」；请求期间重复点击直接忽略，`finally` 清理状态并仅在当前仍为联机页时重绘。
+  - `source/scripts/ui-smoke.js`：152→157 步，新增「下载向导·安装期间锁定游戏版本与加载器控件且不重新启用安装按钮」「整合包·安装期间禁用全部安装入口且切换重绘后仍保持互斥」「Java 管理·下载期间禁止并发安装或切换默认 Java 且失败后恢复」「联机·开始扫描与停止监听期间按钮禁用且只触发一次」「设置·自动寻找 Java 期间禁用按钮且只扫描一次」。
+  - 版本与文档：15 个含版本号文件升至 1.5.97（`package.json`、`package-lock.json`、`main.js`、`core/{accounts,curseforge,diagnostics,modrinth,net}.js`、`renderer/index.html`、`renderer/js/api.js`、`scripts/{diagnostics-report-test,logger-test,log-viewer-test,main-launch-test}.js`、`运行说明.txt`）；两份 `README.md` 同步（196,131 B，SHA-256 `9fa854b6915f2bb076d56921b58d6e2af9aa913d480d775e2a84696cd54c4b2a`），新增 `## v1.5.97 修复` 并更新 verify-release 示例路径；`node scripts/build-web.js` 重建 `StartPro-Web.html`（721,520 B，SHA-256 `d0c75f19f290b1b2d5ca878717b595fd626d490192eb24f83566a284948c5226`）。
+- 发布前验证（全部通过）：
+  - 语法与格式：91 个 JS `node --check` 全部通过；`package.json`/`package-lock.json` JSON 解析通过；`git diff --check` 通过。
+  - 离线回归 32 组四环境均 `FILES=32 FAIL=0`：源码 `spl1597-tests-src.log`（设置 `NODE_PATH`，956 个 PASS）、asar 解包 `.spl1597-asar-env`（`env -u NODE_PATH`，`spl1597-tests-asar-env.log`）、源码包解压 `.spl1597-src-unzip`（`spl1597-tests-srcunzip.log`，设置 `NODE_PATH`）、完整包解包展开 `.spl1597-full-unzip/app`（`env -u NODE_PATH`，`spl1597-tests-full-unzip-app.log`）。
+  - 界面冒烟 157 步五环境全过（每份日志 157 条步骤行、尾行「界面冒烟测试通过：无 JS 异常」、RC=0）：源码 `spl1597-ui-src.log`、源码包解压 `spl1597-ui-srcunzip.log`、完整包解包展开 `spl1597-ui-fullunzip.log`、网页版 `spl1597-ui-web.log`（运行器 `.spl1597-ui-web.js` 由当前 157 步脚本生成，端口 9363）、asar 解包 `spl1597-ui-asar.log`（首次运行 157 步全部通过，但外部资源出现 `LOG: Failed to load resource: net::ERR_QUIC_PROTOCOL_ERROR` 被测试脚本判失败，重跑后无异常 RC=0）。
+  - 真实网络自检：`PCL2_TEST_DIR=../../.spl1597-selftest node scripts/selftest.js 1.21.4` RC=0、12.9 秒（`spl1597-selftest.log`）：1.21.4 客户端 jar 27.0 MB 且 SHA-1 与官方清单一致、classpath 71 项缺失 0 / Java 21、命令行含 `-Dminecraft.launcher.version=1.5.97`、Fabric 0.20.1 classpath 79 项、Modrinth 39 条首条 Sodium、`[7/7] 启动链路 OK`。
+  - 发行完整性：asar 单独 `verify-release` 12/12（`spl1597-verify-asar.log`：1,839,954 B、95 条目、39 个 core、版本 1.5.97，SHA-256 `1aef858a008922ffe456e5458dce6c9ac24f348251e43b362a67eca11306745e`）；发行目录 `spl1597-verify-stage.log` 14/14。
+- 构建与发布：
+  - `.spl1597-asar-stage/` 由源码复制 `core`、`renderer`、`main.js`、`preload.js`、`package.json` 与 `adm-zip` 后打包 `.spl1597-app.asar`（1,839,954 B、95 条目、39 个 core）；完整发行目录 `.spl1597-full-stage/StartPro-Launcher-1.5.97/` 由 1.5.96 发行目录复制并替换 `resources/app.asar`、`README.md`、`StartPro-Web.html`、`运行说明.txt`（顶层 25 条目；`unzip -tq` 通过）；完整包 `StartPro-Launcher-1.5.97.zip` 105,198,466 B，SHA-256 `a8fc7a85b3d2c14dda4c62c7aec030784c62dc37603bc93094bdc74ba577c8cb`；源码包由功能提交 `HEAD:source` 树 `ab3816ee8ea02233d060bb6ee19bd34bfbfc5ce0`（`8fd54c7:source`）在 `site-repo` 根用 `git archive --format=zip -9` 导出，115 文件，1,288,549 B，SHA-256 `88002b6c816a7ddffe370343b32f6326a77e8857ec06766b8f9fc7aa8d08c31a`；校验文件 `StartPro-Launcher-1.5.97-SHA256SUMS.txt` 197 B，SHA-256 `31b333ca647649fe1aa8c44a092d850ad26fc1460c0408a98d1f1e98d84975ad`。
+  - 功能提交 `8fd54c7899ae74e6bbbc6fc1592ff3d22b1589c1`（`Fix installer concurrency and busy states for 1.5.97`，22 files changed，349 insertions/179 deletions）；附注标签 `v1.5.97` 指向 `8fd54c7`；`git push origin main` 与 `git push origin v1.5.97` 成功。
+  - `gh release create v1.5.97 --repo ACMagnus/StartPro-Launcher` 成功：非 draft/非 prerelease，`published_at=2026-12-25T04:52:34Z`（北京时间 12:52:34），三个附件 state 均为 `uploaded`（完整包 105,198,466 B、source.zip 1,288,549 B、SHA256SUMS.txt 197 B）；URL `https://github.com/ACMagnus/StartPro-Launcher/releases/tag/v1.5.97`。
+- 下载站同步与豆包 CDN 镜像：
+  - 本轮完整包、源码包与校验文件上传豆包 CDN 并切换下载站主按钮：完整包 `https://aka.doubaocdn.com/s/2ZsbUZz5dC`、源码包 `https://aka.doubaocdn.com/s/lLv1CCOlFe`、校验文件 `https://aka.doubaocdn.com/s/DBm12DqnTO`；实测（`.spl1597-cdn-check`）：完整包 105,198,466 B、`cmp` 与本地一致、Range 请求前 1024 字节一致；源码包 1,288,549 B、`cmp` 一致；校验文件 197 B、`cmp` 一致；在线更新链路实测该 CDN 下载 105,198,466 B 用时 9,951 ms 且哈希一致。
+  - `site-repo/index.html` 444,090 B，SHA-256 `d7118f1cfdfe1b8c821ebb341822cb1a1f9274c50aad6f4039eaed50539f5902`：导航、首屏、流程说明、下载卡与全部版本切到 1.5.97，文案「安装不并发 按钮不连点」，主下载按钮与源码按钮改为本轮豆包 CDN，GitHub 官方直链保留；两包真实哈希写入下载卡与复制按钮；新增 1.5.97 当前日志卡，1.5.96 卡改为普通 `log-card` +「版本回顾」，全页唯一 `log-card current`。
+  - `site-repo/update.json` 1,181 B，SHA-256 `654c3d6c6f0054e5235cbe33be35223f042a0df0871215385594a80eae3f8a19`；version 1.5.97、size `105198466`、sha256 `a8fc7a85…`、url 指向豆包 CDN 镜像、publishedAt `2026-12-25`。
+  - `site-repo/SHA256SUMS.txt` 197 B，SHA-256 `31b333ca647649fe1aa8c44a092d850ad26fc1460c0408a98d1f1e98d84975ad`，与 dist 校验文件逐字节一致。
+  - 下载站同步提交 `5d97d6ad31d2b682d4f4e401bcc4fb615f2b3543`（`Sync download site for 1.5.97`，3 files changed）；推送后当时 `HEAD=origin/main=5d97d6ad31d2b682d4f4e401bcc4fb615f2b3543`（随后仅追加本日志提交）。
+- 发布后复核：
+  - Release 三附件回下载至 `.spl1597-release-download`：三文件与 `.spl1597-dist` 均 `CMP_OK`，`sha256sum -c` 两包 OK；完整包解压到 `.spl1597-release-unzip/StartPro-Launcher-1.5.97`，`verify-release` 14/14（`spl1597-verify-release-download.log`）、与发行目录 `diff -qr` RC=0（`spl1597-diff-release-full.log`，0 字节）。
+  - 在线更新链路（`.spl1597-online-update.js`，日志 `spl1597-online-update.log`，输出 `ONLINE_UPDATE_CHAIN_OK`；首次校验脚本遗留旧发行目录路径而报 ENOENT，修正对比目录为 `.spl1597-full-stage/StartPro-Launcher-1.5.97` 后通过）：`updater.check('', '1.5.96')` 首次即识别 1.5.97（`hasUpdate:true`、size 105198466、sha256 `a8fc7a85…`、url 豆包 CDN）；`check('', '1.5.97')` 返回 `hasUpdate:false`；`downloadUpdate` 9,951 ms 下载 105,198,466 B 哈希一致；`stageUpdate` 9,404 ms 解压到 `.spl1597-online-stage/staging-1.5.97/StartPro-Launcher-1.5.97`，asar（`1aef858a…`）、`StartPro-Web.html`（`d0c75f19…`）、`StartPro Launcher.exe`（188,856,832 B）、`start.bat`（2,690 B）、`README.md`、`运行说明.txt` 与发行目录一致；暂存目录 `verify-release` 14/14（`spl1597-verify-online-stage.log`）。
+  - GitHub Pages 线上核对（`.spl1597-pages-check`）：`index.html`（`d7118f1c…`）、`update.json`（`654c3d6c…`）、`SHA256SUMS.txt`（`31b333ca…`）均 HTTP 200 且与本地逐字节一致；`update.json` 解析为 version 1.5.97、size 105198466、sha256 `a8fc7a85…`、url 为豆包 CDN。
+- 遗留问题：本轮未引入新的已知缺陷；整合包与 Java 下载进行中关闭弹窗/切换页面不会中止主进程已在途的下载任务，状态按页面数据保留、结束后不再继续派发新任务；联机监听开始/停止失败时会在 `finally` 重绘并恢复按钮；豆包 CDN 链接为本次上传生成的短链（302 到带有效期签名地址），后续失效需重新上传并同步 `update.json`、下载站与 Release 说明，GitHub Release 附件继续保留备用；Windows 实机 NTFS junction、`shell.trashItem`、真实跨盘复制与更新替换脚本仍未实机验证；BMCLAPI Quilt meta 镜像 404/超时、版本隔离异常路径边界、深层目录别名、`dirSize()` 忽略符号链接、`servers.dat` 硬链接边界、ZIP64/分卷/特殊 ZIP、分段 `.tmp` 跨进程恢复、真实 Forge/NeoForge/OptiFine 安装器与 Adoptium 自动下载、移动端 390px 布局等历史边界仍在；外部网络偶发 503/超时/限速。
+- 本轮结束：2026-12-25 12:57（自 2026-12-25 12:02:21 起实际迭代约 55 分钟）。
