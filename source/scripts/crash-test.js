@@ -160,6 +160,32 @@ try {
     fileCrashRes.ok === false && /没有找到/.test(fileCrashRes.error)
       && collectCandidates(fileCrashGame, '', true).length === 0);
 
+  // 9. since（自动崩溃分析）：只接受本次启动后新写入的日志，旧报告不能误报成本次崩溃原因
+  const sinceGame = path.join(root, 'since-game');
+  const sinceCrashDir = path.join(sinceGame, 'versions', '1.20.1', 'crash-reports');
+  writeAt(path.join(sinceCrashDir, 'crash-old.txt'),
+    '---- Minecraft Crash Report ----\nDescription: OLD_CRASH_SHOULD_NOT_SHOW\n' + 'a'.repeat(280), 3000);
+  const sinceOld = analyze({ gameDir: sinceGame, versionId: '1.20.1', isolation: true, since: 4000 * 1000 });
+  ok('since 晚于全部日志时返回 stale 且不把旧崩溃当成本次原因',
+    sinceOld.ok === false && sinceOld.stale === true
+      && typeof sinceOld.latestMtime === 'number' && !('summary' in sinceOld));
+  const freshLog = path.join(sinceGame, 'versions', '1.20.1', 'logs', 'latest.log');
+  writeAt(freshLog,
+    '[12:00:00] [main/FATAL]: java.lang.OutOfMemoryError: fresh crash after launch\n' + 'b'.repeat(280), 5000);
+  const sinceFresh = analyze({ gameDir: sinceGame, versionId: '1.20.1', isolation: true, since: 4000 * 1000 });
+  ok('since 存在更新的本次日志时优先分析新日志而非旧报告',
+    sinceFresh.ok === true && sinceFresh.file === freshLog && sinceFresh.kind === 'log'
+      && /fresh crash after launch/.test(sinceFresh.summary));
+  const sinceNone = analyze({ gameDir: sinceGame, versionId: '1.20.1', isolation: true, since: 6000 * 1000 });
+  ok('since 晚于新日志时同样返回 stale，不退回旧文件',
+    sinceNone.ok === false && sinceNone.stale === true && sinceNone.latestMtime === 5000 * 1000);
+  const sinceIgnored = analyze({ gameDir: sinceGame, versionId: '1.20.1', isolation: true, since: 'bad' });
+  ok('非法 since 不会误触发 stale，手动分析保持原行为',
+    sinceIgnored.ok === true && sinceIgnored.file === freshLog && !sinceIgnored.stale);
+  const manualOldOnly = analyze({ gameDir: path.join(root, 'game'), versionId: '1.17.1', isolation: true });
+  ok('不传 since 的手动分析仍可读取已有崩溃报告',
+    manualOldOnly.ok === true && manualOldOnly.kind === 'crash' && /Rendering overlay crash/.test(manualOldOnly.summary));
+
   console.log(`\n崩溃分析测试：${pass}/${pass} 通过`);
 } finally {
   fs.rmSync(root, { recursive: true, force: true });

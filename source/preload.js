@@ -122,7 +122,7 @@ contextBridge.exposeInMainWorld('pcl', {
     installPackProject: (payload) => invoke('curseforge:installPackProject', payload),
   },
   crash: {
-    analyze: (id) => invoke('crash:analyze', id),
+    analyze: (id, opts) => invoke('crash:analyze', id, opts || {}),
     openDir: (dir, versionId) => invoke('crash:openDir', dir, versionId),
   },
   content: {

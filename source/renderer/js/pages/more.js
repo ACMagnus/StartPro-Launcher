@@ -1342,44 +1342,7 @@
     const ver = PCL.currentVersion();
     const versionId = ver ? ver.id : '';
     const r = await API.crash.analyze(versionId);
-    if (!r.ok) {
-      PCL.modal({
-        key: `crash-analysis-error:${versionId}`,
-        title: '崩溃分析',
-        width: 520,
-        body: `<div style="font-size:13px;line-height:1.9">${PCL.esc(r.error || '没有可分析的日志')}</div>`,
-        footer: '<button class="btn primary" data-close>知道了</button>',
-      });
-      return;
-    }
-    const causes = (r.causes || []).length
-      ? r.causes.map((l) => `<div class="crash-line">${PCL.esc(l)}</div>`).join('')
-      : '<div class="tiny muted">日志里没有提取到明确的 Caused by 行。</div>';
-    const tips = (r.tips || []).map((t) => `<li>${PCL.esc(t)}</li>`).join('');
-    PCL.modal({
-      key: `crash-analysis:${versionId}`,
-      title: '崩溃分析',
-      width: 760,
-      body: `
-        <div class="crash-head">
-          <span class="tag">${PCL.esc(r.kind === 'log' ? 'latest.log' : 'crash-report')}</span>
-          <span class="grow ellipsis">${PCL.esc(r.name)}</span>
-          <span class="tiny muted">${new Date(r.mtime).toLocaleString('zh-CN')}</span>
-        </div>
-        <div class="crash-summary">${PCL.esc(r.summary)}</div>
-        ${r.suspected ? `<div class="crash-sub">${PCL.esc(r.suspected)}</div>` : ''}
-        <div class="card-title mt-10" style="font-size:13px">关键堆栈</div>
-        <div class="crash-log">${causes}</div>
-        <div class="card-title mt-10" style="font-size:13px">排查建议</div>
-        <ol class="crash-tips">${tips}</ol>
-        <div class="tiny muted mt-8">只读取本地日志，不会上传。</div>`,
-      footer: `<button class="btn" data-open-dir>${Icons.folder}打开崩溃目录</button><button class="btn primary" data-close>关闭</button>`,
-      onMount: (wrap) => {
-        wrap.querySelector('[data-open-dir]')?.addEventListener('click', () =>
-          PCL.openDir('打开崩溃目录', () => API.crash.openDir(r.dir, versionId))
-        );
-      },
-    });
+    PCL.showCrashAnalysis(r, versionId);
   }
 
   async function openCleaner() {

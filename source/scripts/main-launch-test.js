@@ -532,6 +532,45 @@ async function main() {
   await sleep(30);
   const statusStopped = await call('launch:status');
   ok('进程退出后 running 状态清空并发出 launch:exit', statusStopped.running === false && sent.some((x) => x.channel === 'launch:exit' && x.payload.code === 0));
+  const stopExit = sent.filter((x) => x.channel === 'launch:exit' && x.payload.versionId === '1.0').slice(-1)[0];
+  ok('主动结束游戏时 launch:exit 标记 stopped=true 并携带本次启动时间',
+    !!stopExit && stopExit.payload.stopped === true && Number.isFinite(stopExit.payload.startedAt) && stopExit.payload.startedAt > 0);
+
+  // 3.1 异常退出：launch:exit 必须标记 stopped=false，供渲染层自动触发崩溃分析
+  const okAbnormal = await call('launch:start', '1.0');
+  const abnormalEntry = scenario.gameProcs[scenario.gameProcs.length - 1];
+  ok('可启动用于模拟异常退出的游戏进程', okAbnormal.ok && !!abnormalEntry && !!abnormalEntry.hooks.onExit);
+  await sleep(15);
+  abnormalEntry.hooks.onExit(2);
+  await sleep(30);
+  const abnormalExit = sent.filter((x) => x.channel === 'launch:exit' && x.payload.code === 2).slice(-1)[0];
+  const statusAfterAbnormal = await call('launch:status');
+  ok('异常退出发出 code=2、stopped=false 且携带启动时间，并清理运行状态',
+    !!abnormalExit && abnormalExit.payload.stopped === false && Number.isFinite(abnormalExit.payload.startedAt)
+      && abnormalExit.payload.startedAt > 0 && statusAfterAbnormal.running === false
+      && abnormalExit.payload.signal === '');
+
+  // 3.1.1 信号终止：close code 为 null 时统一为 -1 并保留 SIGKILL/SIGTERM，供渲染层识别异常退出
+  const okSignal = await call('launch:start', '1.0');
+  const signalEntry = scenario.gameProcs[scenario.gameProcs.length - 1];
+  await sleep(15);
+  signalEntry.hooks.onExit(null, null, 'SIGKILL');
+  await sleep(30);
+  const signalExit = sent.filter((x) => x.channel === 'launch:exit' && x.payload.signal === 'SIGKILL').slice(-1)[0];
+  const statusAfterSignal = await call('launch:status');
+  ok('null 退出码被归一化为 -1 且 launch:exit 携带信号名',
+    okSignal.ok && !!signalExit && signalExit.payload.code === -1 && signalExit.payload.signal === 'SIGKILL'
+      && signalExit.payload.stopped === false && statusAfterSignal.running === false);
+
+  // 3.2 主动结束标记只对当次进程生效，不污染下一次异常退出
+  const okNext = await call('launch:start', '1.0');
+  const nextEntry = scenario.gameProcs[scenario.gameProcs.length - 1];
+  await sleep(15);
+  nextEntry.hooks.onExit(7);
+  await sleep(30);
+  const nextExit = sent.filter((x) => x.channel === 'launch:exit' && x.payload.code === 7).slice(-1)[0];
+  ok('上一次主动结束不会让下一次异常退出被误标为 stopped',
+    okNext.ok && !!nextExit && nextExit.payload.stopped === false && nextExit.payload.startedAt >= abnormalExit.payload.startedAt);
 
   // 4. 自动安装 Java 期间取消：中止信号、任务已取消、立即接管重启且旧流程收尾不干扰新运行
   scenario.pickMode = 'needJava';
@@ -1544,7 +1583,7 @@ async function main() {
     checks: [
       {
         group: 'runtime', id: 'runtime', title: '运行环境', status: 'pass',
-        detail: `StartPro 1.5.104 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
+        detail: `StartPro 1.5.105 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
       },
       {
         group: 'java', id: 'match', title: 'Java 版本匹配', status: 'warn', detail: '当前版本需要 Java 21',
@@ -1559,7 +1598,7 @@ async function main() {
     'diagnostics:copyReport 重算评分并把脱敏诊断与全部启动器日志写入剪贴板',
     diagCopy && diagCopy.ok === true && diagCopy.score === 92 && diagCopy.lines >= 3 && diagCopy.selectedFile === 'all'
       && diagCopy.scopeLabel === '全部日志（含轮转历史）' && diagCopy.bytes === Buffer.byteLength(diagClip, 'utf8')
-      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.104')
+      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.105')
       && diagClip.includes('综合评分: 92 / 100（通过 1 · 警告 1 · 失败 0 · 提示 0）')
       && diagClip.includes('检查结论: 发现 1 个建议优化项')
       && diagClip.includes('日志范围: 全部日志（含轮转历史）') && diagClip.includes('附带日志行数: ')
@@ -2769,6 +2808,15 @@ async function main() {
   ok('未传分析版本时仍按当前配置的版本白名单拒绝隔离目录，避免打开错误版本的崩溃目录',
     !!(rejectedNoVersion.error && /崩溃目录不在当前游戏目录内/.test(rejectedNoVersion.error.message || ''))
       && scenario.openedPaths.length === 1);
+  const analyzedMtime = fs.statSync(analyzedCrashFile).mtimeMs;
+  const staleAnalyze = await call('crash:analyze', analyzedVersion, { since: analyzedMtime + 10000 });
+  const freshAnalyze = await call('crash:analyze', analyzedVersion, { since: analyzedMtime - 1000 });
+  const badOptsAnalyze = await call('crash:analyze', analyzedVersion, 'not-an-object');
+  ok('crash:analyze 透传 since：晚于全部日志返回 stale，启动早于日志则正常分析',
+    staleAnalyze && staleAnalyze.ok === false && staleAnalyze.stale === true
+      && freshAnalyze && freshAnalyze.ok === true && freshAnalyze.file === analyzedCrashFile);
+  ok('crash:analyze 忽略非对象选项，手动分析保持原有读取行为',
+    badOptsAnalyze && badOptsAnalyze.ok === true && badOptsAnalyze.file === analyzedCrashFile && !badOptsAnalyze.stale);
 
   // 符号链接：路径字符串在黑名单内但真实目标跑出当前游戏目录时必须拒绝，指向游戏目录内则继续允许
   fs.rmSync(globalCrashReports, { recursive: true, force: true });

@@ -298,6 +298,31 @@ fs.writeFileSync(path.join(gameDir, 'libraries', 'com', 'example', 'a', '1.0', '
   const logText = fs.readFileSync(result.logFile, 'utf8');
   check('日志文件包含完整中文与退出提示', logText.includes('中\nAB\n错误\n') && logText.includes('游戏进程退出，代码 0'));
 
+  // 进程被信号终止时 close 的 code 为 null：必须归一化为 -1 并保留 signal，避免被当成正常退出
+  if (process.platform !== 'win32') {
+    const sleepJava = path.join(root, 'sleep-java.sh');
+    fs.writeFileSync(sleepJava, `#!/bin/sh\nexec "${process.execPath}" -e 'setInterval(()=>{},1000)'\n`);
+    fs.chmodSync(sleepJava, 0o755);
+    let signalCode = null, signalName = '';
+    const signalLines = [];
+    const signalRun = launchGame({
+      versionId: '1.17.1', gameDir, isolation: true,
+      account: { name: 'Steve', type: 'offline' }, javaPath: sleepJava, maxMemory: 1024,
+    }, {
+      onLog: (line) => signalLines.push(line),
+      onExit: (code, err, signal) => { signalCode = code; signalName = signal || ''; },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 160));
+    const signalClosed = new Promise((resolve) => signalRun.proc.once('close', resolve));
+    signalRun.proc.kill('SIGTERM');
+    await signalClosed;
+    const signalDeadline = Date.now() + 3000;
+    while (signalCode === null && Date.now() < signalDeadline) await new Promise((r) => setTimeout(r, 30));
+    check('被信号终止时退出码归一化为 -1 且回传信号名',
+      signalCode === -1 && signalName === 'SIGTERM'
+        && signalLines.some((l) => l.includes('游戏进程被信号 SIGTERM 终止')));
+  }
+
   // 启动流程本身也负责补齐缺失的原生库，并在日志里留下可排查提示
   fs.unlinkSync(nativeFile);
   const nativeLines = [];

@@ -4,20 +4,20 @@ StartPro Launcher（SPL）运行说明
 作者：竹下一刀魂
 
 本文针对「源码包」；源码包不是打包好的 exe，第一次运行需要 Node.js。
-普通用户推荐下载「轻量引导器」StartPro-Bootstrap-1.5.104.exe（约 5.6 MB 单 EXE），双击后自动下载并校验完整运行时；也可以下载「完整 Windows 包」，解压后双击 start.bat 即可，内置 Electron，不需要 Node.js、npm 或联网拉依赖。
+普通用户推荐下载「轻量引导器」StartPro-Bootstrap-1.5.105.exe（约 5.6 MB 单 EXE），双击后自动下载并校验完整运行时；也可以下载「完整 Windows 包」，解压后双击 start.bat 即可，内置 Electron，不需要 Node.js、npm 或联网拉依赖。
 
 零、轻量引导器（推荐普通用户）
-1. 下载并双击 StartPro-Bootstrap-1.5.104.exe。
+1. 下载并双击 StartPro-Bootstrap-1.5.105.exe。
 2. 首次运行自动从豆包 CDN 分片下载完整运行时（约 100 MB，默认 4 连接，网络不支持分片时自动回退单连接）并校验 SHA-256，解压到 %LOCALAPPDATA%\StartPro Bootstrap 后自动启动 StartPro Launcher。
 3. 之后每次直接双击同一个引导器即可秒开，不再重复下载；SPL 发新版时会自动拉取新版本运行时并自动清理旧版本缓存，引导器本身无需更新。若 CDN 不可用会自动回退 GitHub Release 直链。
 
 一、完整 Windows 包（备用普通用户）
-1. 解压 StartPro-Launcher-1.5.104.zip。
+1. 解压 StartPro-Launcher-1.5.105.zip。
 2. 双击文件夹里的 start.bat（或直接双击 StartPro Launcher.exe）。
 3. 首次成功启动后，桌面会自动生成「StartPro Launcher」快捷方式；以后直接双击桌面图标即可。
 
 二、源码包（开发/自行构建）
-1. 解压 StartPro-Launcher-1.5.104-source.zip。
+1. 解压 StartPro-Launcher-1.5.105-source.zip。
 2. 安装 Node.js LTS：https://nodejs.org/ （一路下一步即可）。
 3. 进入解压后的 StartPro Launcher 文件夹，双击 start.bat。
 4. 第一次会自动执行 npm install 下载 Electron（约 100 MB），之后会自动打开启动器。

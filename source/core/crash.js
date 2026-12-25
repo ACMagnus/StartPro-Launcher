@@ -184,13 +184,24 @@ function findLine(lines, regex) {
   return '';
 }
 
-function analyze({ gameDir, versionId, isolation = true } = {}) {
+function analyze({ gameDir, versionId, isolation = true, since = 0 } = {}) {
   const { candidates, blocked } = scanCandidates(gameDir, versionId, isolation);
   if (!candidates.length) {
     const ignored = blocked > 0 ? '（已忽略指向游戏目录外的链接）' : '';
     return { ok: false, error: `没有找到 crash-reports 或 logs/latest.log${ignored}。先启动一次游戏，崩溃后再来分析。` };
   }
-  const latest = candidates[0];
+  // 自动崩溃分析只接受本次启动后新写入的报告/日志；只有旧文件时不能把上次的崩溃误报成本次原因
+  const cutoff = Number.isFinite(Number(since)) && Number(since) > 0 ? Number(since) : 0;
+  const fresh = cutoff ? candidates.filter((c) => c.mtime >= cutoff) : candidates;
+  if (!fresh.length) {
+    return {
+      ok: false,
+      stale: true,
+      latestMtime: candidates[0].mtime,
+      error: '本次启动后没有生成新的崩溃报告或日志（只找到更早的记录）。',
+    };
+  }
+  const latest = fresh[0];
   let raw = '';
   try {
     // crash-reports 的 Description 位于文件开头；latest.log 的异常堆栈位于文件末尾

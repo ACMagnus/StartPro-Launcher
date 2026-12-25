@@ -73,6 +73,8 @@ let config = null;
 let launcherLog = null;
 let runningGame = null;
 let runningVersionId = null;
+// 用户主动点「结束游戏」后记录进程号，退出事件必须标记为 stopped，渲染层才不会把主动结束误判成崩溃
+let stopRequestedPid = null;
 const launchGate = new LaunchGate();
 // 正在进行的版本删除临时目录名：版本列表清理残留时不能误删同一进程里正在提交的删除
 const activeVersionDeletes = new Set();
@@ -1467,7 +1469,7 @@ function registerIpc() {
     if (!acc || acc.type !== 'msa' || !acc.accessToken) return { ok: false };
     try {
       const res = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.104' },
+        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.105' },
         signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) return { ok: false };
@@ -1508,11 +1510,13 @@ function registerIpc() {
     return { ok: true };
   });
 
-  handle('crash:analyze', (e, id) => {
+  handle('crash:analyze', (e, id, opts) => {
     try {
       const versionId = id || config.get('version');
       const eff = effectiveLaunch(versionId);
-      return crash.analyze({ gameDir: config.get('gameDir'), versionId, isolation: eff.isolation });
+      const o = opts && typeof opts === 'object' && !Array.isArray(opts) ? opts : {};
+      const since = Number.isFinite(Number(o.since)) && Number(o.since) > 0 ? Number(o.since) : 0;
+      return crash.analyze({ gameDir: config.get('gameDir'), versionId, isolation: eff.isolation, since });
     } catch (err) {
       return { ok: false, error: String(err.message || err) };
     }
@@ -2140,6 +2144,7 @@ function registerIpc() {
       };
       checkCancel();
       launchPhase('构建启动参数', '正在生成 JVM 参数与 classpath', 70);
+      const startedAt = Date.now();
       const result = launchMod.launchGame(
         {
           versionId,
@@ -2161,17 +2166,25 @@ function registerIpc() {
         },
         {
           onLog: pushGameLog,
-          onExit: (code) => {
+          onExit: (code, err, signal) => {
             flushGameLog();
+            const exitCode = Number.isInteger(code) ? code : -1;
             if (spawnedProc) {
               launchGate.clearRunning(session);
               if (runningGame === spawnedProc) {
                 runningGame = null;
                 runningVersionId = null;
               }
-              logInfo('launch', '游戏进程已退出', { versionId, pid: spawnedProc.pid, code });
+              logInfo('launch', '游戏进程已退出', { versionId, pid: spawnedProc.pid, code: exitCode, signal: signal || '' });
             }
-            send('launch:exit', { versionId, code });
+            send('launch:exit', {
+              versionId,
+              code: exitCode,
+              signal: signal || '',
+              startedAt,
+              stopped: stopRequestedPid === spawnedProc.pid,
+            });
+            if (stopRequestedPid === spawnedProc.pid) stopRequestedPid = null;
           },
         }
       );
@@ -2183,6 +2196,7 @@ function registerIpc() {
       }
       runningGame = result.proc;
       runningVersionId = versionId;
+      stopRequestedPid = null;
       started = true;
       logInfo('launch', '游戏进程已启动', { versionId, pid: result.proc.pid, logFile: result.logFile });
       launchPhase('启动游戏进程', '正在等待游戏窗口', 92);
@@ -2226,6 +2240,7 @@ function registerIpc() {
     if (session) session.cancel('已取消启动');
     if (!runningGame) return { ok: true, cancelled: true };
     logInfo('launch', '请求停止游戏', { versionId: runningVersionId, pid: runningGame.pid });
+    stopRequestedPid = runningGame.pid;
     try {
       runningGame.kill();
     } catch {}

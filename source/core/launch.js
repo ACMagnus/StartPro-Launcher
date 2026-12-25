@@ -700,18 +700,20 @@ function launchGame(opts, hooks = {}) {
   const flushStdout = attachLineReader(proc.stdout);
   const flushStderr = attachLineReader(proc.stderr);
   let exited = false;
-  const finish = (code, err) => {
+  const finish = (code, err, signal) => {
     if (exited) return;
     exited = true;
     flushStdout();
     flushStderr();
+    const exitCode = Number.isInteger(code) ? code : -1;
     if (err) onLine(`[StartPro] 启动失败：${err.message}`);
-    else onLine(`[StartPro] 游戏进程退出，代码 ${code}`);
+    else if (signal) onLine(`[StartPro] 游戏进程被信号 ${signal} 终止`);
+    else onLine(`[StartPro] 游戏进程退出，代码 ${exitCode}`);
     logStream.end();
-    if (hooks.onExit) hooks.onExit(code, err);
+    if (hooks.onExit) hooks.onExit(exitCode, err, signal || '');
   };
-  proc.on('close', (code) => finish(code));
-  proc.on('error', (e) => finish(-1, e));
+  proc.on('close', (code, signal) => finish(code, null, signal));
+  proc.on('error', (e) => finish(-1, e, null));
 
   return { proc, logFile, built };
 }
