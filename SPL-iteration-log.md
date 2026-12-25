@@ -3546,3 +3546,35 @@
   - 缓存防降级在“缓存版本较新但豆包 CDN 短链已过期、同时 raw 不可达”时会继续指向较新版本，下载仍会走 GitHub Release 回退；若 Release 也不可达需等网络恢复后重试。
   - 引导器单 EXE 仍约 5.63 MB，首次仍需下载约 100 MB Electron 运行时；UPX 调研显示可压到约 2.1 MB，但需 Windows 实机验证与评估 SmartScreen/杀软提示后再决定，本轮未冒险。
 - 本轮结束：2026-12-26 06:47（自 2026-12-26 06:17:16 起实际迭代约 30 分钟）。
+
+### 1.5.108：引导器分片重试、断点续传与失效下载锁回收
+
+- 基线核对：开始时 `site-repo` 工作区干净，`HEAD=origin/main=1c5a81a0d8a1cec7229cc48836f633473a62fb75`（`Log 1.5.107 iteration`），应用基准版本 1.5.107、引导器 0.2.3，未发现错峰新提交；环境只有云主机 VM，无 Windows 实机。本轮从 2026-12-26 07:12:13 开始，继续针对下载速度与中断恢复做优化。
+- 引导器 0.2.4（`source/bootstrap/main.go` 与新增平台文件）：
+  - 默认分片并发 `defaultParallel` 4→8，新增 `maxParallel=16` 与 `segmentCount`（`-parallel` 上限 16，1 仍为单连接）；实测默认 8 并发下载 100.3 MB 约 5.0 秒（0.2.3 旧默认 4 并发同环境约 6.8 秒）。
+  - 分片级重试：`downloadSegment` 每个分片最多尝试 `segmentAttempts=3` 次（间隔 200ms/400ms），重试时按分片文件已有字节带 Range 从断点继续，只补缺失区间；`written` 进度按实际新增字节累计，避免重试重复计数。仅当某个分片 3 次都失败才取消整轮分片并按原逻辑回退单连接，CDN 失败再回退 GitHub Release。
+  - 断点续传：分片目录按「载荷 SHA-256 前 12 位 + 文件大小 + 分片数」隔离为 `payload-<哈希>-<大小>-<分片数>.parts`（`partsDirFor`），完整分片直接复用、半截分片从当前大小续传；进程被强杀或断网后再次运行会提示「检测到上次未完成的分片（已有 X MB），继续断点续传…」。下载成功或 SHA-256 校验失败后由 `removeAllPartsDirs` 清理当前载荷全部分片；`cleanupOldVersions` 增加 `payload-*.parts` 目录，超过 2 小时的残留断点目录随旧缓存回收；最终合并仍强制校验整体大小与 SHA-256。
+  - Range 异常恢复：续传时服务端返回 416 或忽略 Range 返回 200，会清理该分片残片并回退 0 重试；Content-Range、响应长度或分片完整性不符仍按错误重试/回退。
+  - 失效下载锁回收：新增 `lock_unix.go`（`syscall.Kill(pid,0)`，EPERM 视为存活）与 `lock_windows.go`（`os.FindProcess` 探测，拒绝访问视为存活）；`staleLock` 优先读取锁文件 PID，进程已退出立即可回收，锁文件为空/损坏给出 5 秒写入窗口，超过 30 分钟仍按旧逻辑兜底。修复本轮实测发现的缺陷：强杀引导器后 `.download.lock` 残留，旧逻辑会让下次启动卡在等锁直到 15 分钟超时才失败，也会挡住断点续传。
+- 应用本体与文档：15 个应用版本文件由 1.5.107→1.5.108（accounts / curseforge / diagnostics / modrinth / net / main / package / package-lock / renderer index / api / 诊断报告与日志测试 / main-launch-test / 运行说明）；`README.md` 更新当前版本、引导器默认 8 并发与断点续传说明并新增 `## v1.5.108` 章节，根 README 与 `source/README.md` 逐字节一致（218,119 B，SHA-256 `cdd5bcf98904aa710d6cc9987a61e588e0492094e3af74275da6fd0332ca2d56`）；`source/bootstrap/README.md` 更新并发范围、分片重试/断点续传与失效锁说明；重建 `source/StartPro-Web.html` 756,621 B，SHA-256 `935b41b36722105523c3a5d2a5b8d2b91f7ac99b380bfad8936fb0e88b9f25b1`。引导器内置回退刷新为 1.5.108 / 105,223,584 B / SHA-256 `5d70c856…` / 顶层 `StartPro-Launcher-1.5.108`，URL 为豆包 CDN `UkxrwDz9Eg` 与 GitHub Release v1.5.108 直链。
+- 测试与验证（全部通过）：
+  - Go bootstrap：`main_test.go` 新增 6 个用例（分片单次失败只重试该分片不触发单连接、跨两次运行复用完整分片并从半截分片续传、服务端忽略 Range 清残片从 0 重来、并发数上限夹紧、失效/存活/空锁判断、回收已退出进程的下载锁），共 28 个用例；`gofmt`、`go vet ./...`、`go test -race -count=1 ./...` 通过（`ok startpro/bootstrap 6.686s`，`spl15108-bootstrap-test.log`）；Release 源码包解压后 bootstrap 再跑同样通过（`6.776s`，`spl15108-bootstrap-srcunzip-gotest.log`）。
+  - 应用离线回归：源码 32 组 `GROUPS_PASS=32 GROUPS_FAIL=0`、`grep -c '^PASS '` 共 **984** 条（`spl15108-tests-src.log`）；Release 源码包解压后 32 组同样 **984** 条（`spl15108-tests-srcunzip.log`）；91 个 JS `node --check`、JSON 解析、`git diff --check` 通过。
+  - 界面冒烟：184 步，源码与 app.asar 解包环境均 `RC=0`、184 条步骤（`spl15108-ui-src.log`/`.rc`、`spl15108-ui-asar.log`/`.rc`）。
+  - 发行完整性：`.spl15108-app.asar` 1,883,979 B，SHA-256 `635541a40593a489396fd4737d4021ccb88b3eff9bace0c463441728d6beb8f4`，95 条目/39 core；`verify-release` asar 12/12（`spl15108-verify-asar.log`）、发行目录 14/14（`spl15108-verify-stage.log`）、Release 回下载完整包解压 14/14（`spl15108-verify-release-unzip.log`）；解压目录与发行目录 `diff -qr` 0 字节（`spl15108-dist-diff.log`）。
+  - 引导器交叉编译 PE32+ x86-64 控制台 EXE 5,918,720 B（较 0.2.3 增加 9,728 B），SHA-256 `46cd89192eebda8dcef515cbaad3cc79b238e3b6d8495e0695533024b6d28c4f`；`file` 确认 PE32+ 控制台 x86-64。
+  - 线上端到端（Linux 同源构建的 0.2.4 引导器）：全新缓存 `-prepare` 输出目标 1.5.108（线上清单），**4.985 秒**完成 105,223,584 B 下载、SHA-256 校验与 26 个文件解压，缓存 asar 与 `.spl15108-app.asar` `cmp` 一致，`-check` 输出 `READY`（`spl15108-bootstrap-live.log`）；同缓存二次 `-prepare` 1.136 秒命中已装缓存（`spl15108-bootstrap-cache.log`）；代理指向不可用端口模拟离线 `-check` 0.42 秒内回退缓存并 `READY`（`spl15108-bootstrap-offline.log`）；应用 `updater.check(DEFAULT_MANIFEST_URL,'1.5.107')` 2.030 秒返回 `1.5.108 true 105223584 5d70c856dfab`（`spl15108-updater-live.log`）。
+  - 断点续传实测：默认 8 并发下载中轮询到 `.parts` 达 5 MB 后 `kill -9`，残留 `.download.lock`（PID 8695）与 6 个半截分片共 14.5 MB；再次 `-prepare` 立即回收失效锁并输出「检测到上次未完成的分片（已有 14.5 MB），继续断点续传…」，5.416 秒完成校验解压（`spl15108-resume-1.log`、`spl15108-resume-2.log`）。
+- 构建与发布：
+  - 功能提交 `429c786537cbb2ac2a4d31de83fec812fe7b1351`（`Sharded retry, resumable download and dead lock recovery for 1.5.108`，23 files，635 insertions/83 deletions）；附注标签 `v1.5.108`（tag 对象 `87f58eb04eda2d4329104ec4c4186ab00d3d1755`，指向 `429c786`）；main 与 tag 均已推送（`spl15108-push-main.log`、`spl15108-push-tag.log`）。
+  - GitHub Release `v1.5.108` 创建成功（非 draft、非 prerelease，4 附件均 `uploaded`，`published_at=2026-12-25T23:42:58Z`，北京时间 2026-12-26 07:42:58，`spl15108-gh-release-view.json`）；四附件回下载 `cmp` 全部一致且 `sha256sum -c` 三文件 OK（`spl15108-release-sha.log`）。
+  - 产物：`StartPro-Launcher-1.5.108.zip` 105,223,584 B，SHA-256 `5d70c856dfabb129a41688a385367d108355c75ea84aee3502ed3cc6fabc0834`，CDN `https://aka.doubaocdn.com/s/UkxrwDz9Eg`；`StartPro-Launcher-1.5.108-source.zip` 1,356,403 B（125 文件，由 `429c786:source` 以 `git archive --format=zip -9` 导出），SHA-256 `0f28ec1df898dfebaf8772754a38d1e7a480db96323a28c177dc8175f5ba414f`，CDN `https://aka.doubaocdn.com/s/9gYNPpsdXy`；`StartPro-Bootstrap-1.5.108.exe` 5,918,720 B，SHA-256 `46cd89192eebda8dcef515cbaad3cc79b238e3b6d8495e0695533024b6d28c4f`，CDN `https://aka.doubaocdn.com/s/tC5pI6sfVP`；`StartPro-Launcher-1.5.108-SHA256SUMS.txt` 296 B，SHA-256 `24fff82ef30e6ccd5125daf5425b35891abb0cadf63c7fd56db896e71bb2837a`，CDN `https://aka.doubaocdn.com/s/XzQRKggyye`；四文件 CDN 回下载 `cmp` 一致（`FULL_CMP_OK`、`SOURCE_CMP_OK`、`SUMS_CMP_OK`、`BOOT_CMP_OK`）。
+  - 下载站同步提交 `5c8b3532cdeb1fb0e9166838c5e6c3e67bb05582`（`Sync download site for 1.5.108`）已推送：`index.html` 466,069 B（SHA-256 `10130a1e418520d1a4e283725f6311d8d24cb387ba62228bc0d3c4a93e3b8bb4`）、`update.json` 894 B（SHA-256 `2b6f573c205438655f3301e8db4ba174e2b6f9826f400896d850a73a3b70037e`）、`SHA256SUMS.txt` 296 B（SHA-256 `24fff82e…`）；导航/首屏/下载卡切到 1.5.108 与「分片续传与 8 并发」，旧 CDN 与旧哈希清零，1.5.107 日志卡降级为「版本回顾」，唯一 current 卡为 1.5.108。
+  - 线上 Pages 复核：第 1 次三文件 HTTP 200 且逐字节一致，第 2 次 `index.html` 遭遇 503，第 3 次重试三文件均 200 且与本地逐字节一致（`PAGES_OK=1`，`.spl15108-pages-check`）；raw `update.json` 同步返回 1.5.108；线上 update.json 解析为 1.5.108 / 105,223,584 / `5d70c856…` / bootstrap 0.2.4 / 5,918,720 / `46cd8919…`。
+- 遗留问题：
+  - 本轮环境仍只有 Linux 云主机，无 Windows 实机：0.2.4 引导器新增的 PID 存活检查含 `lock_windows.go`（`os.FindProcess`/拒绝访问分支），已通过 `GOOS=windows` 交叉编译为 PE32+ 控制台 EXE 与 Linux 同源端到端验证，但 Windows 下真实强杀后锁回收、断点续传与 `-parallel 8` 网络表现仍待实机复测。
+  - 断点续传仅在分片路径生效（`-parallel > 1` 且载荷 ≥8 MB 且服务端支持 Range）；单连接回退仍按整文件重下一次，若服务端不支持 Range 或用户显式 `-parallel 1` 无法断点续传。
+  - 引导器单个 EXE 仍约 5.64 MB（5,918,720 B），首次仍需下载约 100 MB Electron 运行时；UPX 压缩候选仍待 Windows 实机验证，本轮未替换。
+  - 下载锁进程探测在 Windows 遇到 PID 复用或跨权限进程时可能把锁判为存活，此时仍由 30 分钟兜底/15 分钟等待上限处理；`.parts` 目录 mtime 在长时间仅追加写入时不会持续更新，超过 2 小时可能被其他清理流程视为残留（但仅当目标已就绪/未在下载锁内才会触发清理）。
+  - 应用本体历史边界（Windows 自更新替换脚本、NTFS junction、`shell.trashItem`、跨盘复制、真实 Minecraft/Forge/NeoForge/OptiFine 实装、移动端 390px 布局、GitHub Pages 偶发 503 等）仍在。
+- 本轮结束：2026-12-26 07:48（自 2026-12-26 07:12:13 起实际迭代约 36 分钟）。
