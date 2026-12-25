@@ -2143,3 +2143,24 @@
 @media (max-width: 720px) {
   .fb-actions .btn { flex: 1 1 150px; justify-content: center; }
 }
+
+/* 版本选择 / 版本管理：异步操作进行中保留禁用态，重绘后不恢复可点击 */
+.version-row.busy,
+.vsel-row.busy,
+.vsel-folder.busy {
+  opacity: 0.62;
+}
+
+.version-row.busy:hover,
+.vsel-row.busy:hover {
+  background: transparent;
+}
+
+.vsel-row[aria-disabled="true"],
+.vsel-folder[aria-disabled="true"] {
+  cursor: default;
+}
+
+.version-row[aria-disabled="true"] .actions {
+  opacity: 0.45;
+}

@@ -8,11 +8,14 @@
       const versions = state.versions || [];
       const kw = (state.pageData.versionKeyword || '').toLowerCase();
       const filtered = kw ? versions.filter((v) => v.id.toLowerCase().includes(kw)) : versions;
+      const actionBusy = String(state.pageData.verPageBusy || '');
+      const busy = !!actionBusy;
 
       const rows = filtered.length
         ? filtered
-            .map(
-              (v) => `<div class="version-row" data-id="${PCL.esc(v.id)}">
+            .map((v) => {
+              const useLabel = actionBusy === 'use:' + v.id ? '选用中…' : '选用';
+              return `<div class="version-row${busy ? ' busy' : ''}" data-id="${PCL.esc(v.id)}" aria-disabled="${busy ? 'true' : 'false'}">
           <div class="ver-block">${PCL.blockIcon(PCL.blockKind(v))}</div>
           <div class="row-main">
             <div class="version-name">
@@ -27,36 +30,63 @@
             </div>
           </div>
           <div class="actions">
-            <button class="btn small" data-act="use">选用</button>
-            <button class="btn small" data-act="detail">设置</button>
-            <button class="btn small" data-act="folder">${Icons.folder}</button>
-            <button class="btn small" data-act="copy">${Icons.copy}</button>
-            <button class="btn small danger" data-act="del">${Icons.trash}</button>
+            <button class="btn small" data-act="use" ${busy ? 'disabled' : ''}>${useLabel}</button>
+            <button class="btn small" data-act="detail" ${busy ? 'disabled' : ''}>设置</button>
+            <button class="btn small" data-act="folder" ${busy ? 'disabled' : ''}>${Icons.folder}</button>
+            <button class="btn small" data-act="copy" ${busy ? 'disabled' : ''}>${Icons.copy}</button>
+            <button class="btn small danger" data-act="del" ${busy ? 'disabled' : ''}>${Icons.trash}</button>
           </div>
-        </div>`
-            )
+        </div>`;
+            })
             .join('')
         : `<div class="empty">${versions.length ? '没有匹配的版本' : '还没有安装任何版本，去「下载」页安装一个吧'}</div>`;
 
       return `
       <div class="version-toolbar">
         <input class="input" id="verSearch" placeholder="搜索版本…" value="${PCL.esc(state.pageData.versionKeyword || '')}" />
-        <button class="btn" id="btnReload">${Icons.refresh}刷新</button>
-        <button class="btn" id="btnOpenDir">${Icons.folder}打开游戏目录</button>
-        <button class="btn primary" style="margin-left:auto" id="btnGoDownload">${Icons.plus}安装新版本</button>
+        <button class="btn" id="btnReload" ${busy ? 'disabled' : ''}>${Icons.refresh}${actionBusy === 'refresh' ? '刷新中…' : '刷新'}</button>
+        <button class="btn" id="btnOpenDir" ${busy ? 'disabled' : ''}>${Icons.folder}打开游戏目录</button>
+        <button class="btn primary" style="margin-left:auto" id="btnGoDownload" ${busy ? 'disabled' : ''}>${Icons.plus}安装新版本</button>
       </div>
       <div class="card" style="padding:6px 10px">${rows}</div>
       <div class="tiny muted mt-12">共 ${filtered.length} 个版本 · 游戏目录：${PCL.esc(state.settings.gameDir || '')}</div>`;
     },
 
     mount(root, state) {
+      const pd = state.pageData;
+      const syncVersionsUi = () => {
+        if (PCL.state.page !== 'versions') return;
+        const main = PCL.$('#main');
+        if (!main) return;
+        const action = String(pd.verPageBusy || '');
+        const busy = !!action;
+        const reload = PCL.$('#btnReload', main);
+        if (reload) {
+          reload.disabled = busy;
+          reload.innerHTML = `${Icons.refresh}${action === 'refresh' ? '刷新中…' : '刷新'}`;
+        }
+        const openDir = PCL.$('#btnOpenDir', main);
+        if (openDir) openDir.disabled = busy;
+        const goDownload = PCL.$('#btnGoDownload', main);
+        if (goDownload) goDownload.disabled = busy;
+        PCL.$$('.version-row', main).forEach((row) => {
+          row.classList.toggle('busy', busy);
+          row.setAttribute('aria-disabled', busy ? 'true' : 'false');
+          PCL.$$('[data-act]', row).forEach((btn) => {
+            btn.disabled = busy;
+            if (btn.dataset.act === 'use') btn.textContent = action === 'use:' + row.dataset.id ? '选用中…' : '选用';
+          });
+        });
+      };
+
       const search = PCL.$('#verSearch', root);
       if (search) {
         let timer = null;
         search.addEventListener('input', () => {
-          state.pageData.versionKeyword = search.value;
+          pd.versionKeyword = search.value;
           clearTimeout(timer);
           timer = setTimeout(() => {
+            if (PCL.state.page !== 'versions') return;
             PCL.render().then(() => {
               const s = PCL.$('#verSearch');
               if (s) {
@@ -68,51 +98,76 @@
         });
       }
 
-      PCL.$('#btnReload', root)?.addEventListener('click', async (e) => {
-        const btn = e.currentTarget;
-        if (btn.disabled) return;
-        btn.disabled = true;
+      PCL.$('#btnReload', root)?.addEventListener('click', async () => {
+        if (pd.verPageBusy) return;
+        pd.verPageBusy = 'refresh';
+        syncVersionsUi();
+        let ok = false;
         try {
           const list = await API.versions.list();
           if (!Array.isArray(list)) throw new Error('版本列表返回格式异常');
           state.versions = list;
-          PCL.render();
+          ok = true;
         } catch (err) {
           PCL.toast('刷新版本列表失败：' + PCL.errorText(err), 'error', 5000);
-          if (btn.isConnected) btn.disabled = false;
+        } finally {
+          pd.verPageBusy = '';
         }
+        if (PCL.state.page !== 'versions') return;
+        if (ok) await PCL.render();
+        else syncVersionsUi();
       });
-      PCL.$('#btnOpenDir', root)?.addEventListener('click', () => PCL.openDir('打开游戏目录', () => API.versions.open('')));
-      PCL.$('#btnGoDownload', root)?.addEventListener('click', () => PCL.go('download'));
+      PCL.$('#btnOpenDir', root)?.addEventListener('click', () => {
+        if (pd.verPageBusy) return;
+        PCL.openDir('打开游戏目录', () => API.versions.open(''));
+      });
+      PCL.$('#btnGoDownload', root)?.addEventListener('click', () => {
+        if (pd.verPageBusy) return;
+        PCL.go('download');
+      });
 
       PCL.$$('.version-row', root).forEach((row) => {
         const id = row.dataset.id;
         row.addEventListener('click', (e) => {
+          if (pd.verPageBusy) return;
           const btn = e.target.closest('[data-act]');
           if (!btn) return;
           e.stopPropagation();
           const act = btn.dataset.act;
           if (act === 'use') {
             (async () => {
+              if (pd.verPageBusy) return;
+              pd.verPageBusy = 'use:' + id;
+              syncVersionsUi();
               try {
                 await PCL.saveSettings({ version: id });
               } catch (e) {
                 PCL.reportActionError('选用版本', e);
-                PCL.render();
+                pd.verPageBusy = '';
+                if (PCL.state.page === 'versions') PCL.render();
                 return;
               }
+              pd.verPageBusy = '';
               PCL.toast(`已选用 ${id}`, 'success', 1600);
-              PCL.render();
+              if (PCL.state.page === 'versions') PCL.render();
             })();
           } else if (act === 'folder') {
             PCL.openDir('打开版本目录', () => API.versions.open(id));
           } else if (act === 'copy') {
             PCL.prompt('复制版本', '新版本名称', `${id}-副本`, async (name) => {
               if (!name) return;
+              if (pd.verPageBusy) {
+                PCL.toast('正在处理其他版本操作，请稍候', 'info', 1800);
+                return;
+              }
+              pd.verPageBusy = 'copy:' + id;
+              syncVersionsUi();
               try {
                 await API.versions.copy(id, name);
               } catch (e) {
                 PCL.toast('复制失败：' + PCL.errorText(e), 'error', 5000);
+                pd.verPageBusy = '';
+                syncVersionsUi();
                 return;
               }
               try {
@@ -123,16 +178,22 @@
               } catch (e) {
                 PCL.toast(`已复制为 ${name}，但刷新版本列表失败：${PCL.errorText(e)}`, 'error', 5200);
               }
-              PCL.render();
+              pd.verPageBusy = '';
+              if (PCL.state.page === 'versions') PCL.render();
             });
           } else if (act === 'del') {
             PCL.confirm('删除版本', `确定删除「${id}」吗？该版本的 jar、Mod 与存档都会被移除，且不可恢复。`, async () => {
+              if (pd.verPageBusy) return;
+              pd.verPageBusy = 'delete:' + id;
+              syncVersionsUi();
               let deleteResult = null;
               try {
                 deleteResult = await API.versions.del(id);
                 if (deleteResult && deleteResult.ok === false) throw new Error(deleteResult.error || '版本不存在');
               } catch (e) {
                 PCL.toast('删除失败：' + PCL.errorText(e), 'error', 4200);
+                pd.verPageBusy = '';
+                syncVersionsUi();
                 return;
               }
               const warnings = [];
@@ -159,15 +220,17 @@
               }
               if (warnings.length) PCL.toast(`已删除 ${id}，但${warnings.join('；')}`, 'error', 5200);
               else PCL.toast('已删除', 'success', 3000);
-              PCL.render();
+              pd.verPageBusy = '';
+              if (PCL.state.page === 'versions') PCL.render();
             }, '删除');
           } else if (act === 'detail') {
-            PCL.state.pageData.vTab = 'launch';
+            pd.vTab = 'launch';
             PCL.go('version', { id });
           }
         });
         row.addEventListener('dblclick', () => {
-          PCL.state.pageData.vTab = 'overview';
+          if (pd.verPageBusy) return;
+          pd.vTab = 'overview';
           PCL.go('version', { id });
         });
       });

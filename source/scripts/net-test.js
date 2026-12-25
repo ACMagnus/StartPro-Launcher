@@ -873,6 +873,29 @@ async function main() {
       !!eSizeMismatch && /size mismatch/.test(eSizeMismatch.message) && (counts['/seg-ok'] || 0) - cSizeMismatchBefore === 1
         && !fs.existsSync(pSizeMismatch) && !fs.existsSync(pSizeMismatch + '.tmp'));
 
+    // 25. 无响应体响应走 arrayBuffer 落盘：不能因提前创建并销毁写流，被异步 open 截断导致校验失败重下
+    const realFetch = global.fetch;
+    let bodylessHits = 0;
+    global.fetch = async () => {
+      bodylessHits++;
+      return {
+        ok: true, status: 200, url: '', headers: { get: () => null }, body: null,
+        arrayBuffer: async () => Buffer.from(payload),
+      };
+    };
+    let bodylessOk = true;
+    try {
+      for (let i = 0; i < 120; i++) {
+        bodylessHits = 0;
+        const p = dest(`bodyless-${i}.bin`);
+        const r = await net.downloadFile(`https://bodyless.example/${i}`, p, { sha1, size: payload.length, retries: 1, timeout: 6000 });
+        if (bodylessHits !== 1 || !r || r.bytes !== payload.length || !fs.readFileSync(p).equals(payload)) { bodylessOk = false; break; }
+      }
+    } finally {
+      global.fetch = realFetch;
+    }
+    ok('无响应体下载只请求一次且落盘通过校验，不被异步写流截断触发重下', bodylessOk);
+
     console.log(`\n下载看门狗与分段回退测试：${pass}/${pass} 通过`);
   } finally {
     for (const t of timers) clearInterval(t);

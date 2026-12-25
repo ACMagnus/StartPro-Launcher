@@ -10,7 +10,7 @@ const { pipeline } = require('stream/promises');
 const { AsyncLocalStorage } = require('async_hooks');
 const fsp = fs.promises;
 
-const UA = 'StartPro/1.5.99 (Electron)';
+const UA = 'StartPro/1.5.100 (Electron)';
 
 /* ---------- 任务取消：全局活动控制器 + 每个异步调用链独立的作用域 ---------- */
 const cancelControllers = new Set();
@@ -539,9 +539,9 @@ async function downloadOnce(url, dest, { timeout = 30 * 60 * 1000, size = 0, onP
       onProgress(total ? Math.min(total, received) : received, total);
     };
     report(true);
-    const out = append ? fs.createWriteStream(tmp, { flags: 'a' }) : fs.createWriteStream(tmp, { flags: 'w' });
     // 流式落盘：整合包/客户端 jar 动辄上百 MB，整段读进内存会直接把启动器顶崩
     if (res.body) {
+      const out = append ? fs.createWriteStream(tmp, { flags: 'a' }) : fs.createWriteStream(tmp, { flags: 'w' });
       const counter = new Transform({
         transform(chunkBuf, enc, cb) {
           armIdle();
@@ -552,7 +552,8 @@ async function downloadOnce(url, dest, { timeout = 30 * 60 * 1000, size = 0, onP
       });
       await pipeline(Readable.fromWeb(res.body), counter, out);
     } else {
-      out.destroy();
+      // 无响应体时不能先创建再立即 destroy 写流：异步 open 可能在 writeFile 之后才以 'w' 截断文件，
+      // 造成偶发落盘内容为空/哈希不匹配并触发无谓重下。
       const buf = Buffer.from(await res.arrayBuffer());
       armIdle();
       if (append) await fsp.appendFile(tmp, buf);
