@@ -1,14 +1,14 @@
 {
-  "version": "1.5.107",
-  "notes": "更新清单双源并行竞速：引导器 0.2.3 与启动器更新检查同时读取 GitHub Pages 与仓库 raw 备用清单，优先采用版本较新的合法清单；主源 503 或卡住时不再干等，最多约 1.5 秒宽限即用备用源，缓存清单较新时不降级。测试：bootstrap Go 新增 4 个用例并通过 go test -race 与 go vet，updater 22/22、32 组 984 项离线回归、184 步界面冒烟两环境、verify-release 12/12 与 14/14 全部通过。",
-  "url": "https://aka.doubaocdn.com/s/Y5F2QAl8UX",
-  "sha256": "4e15a618e29cb4bfb19710cf678794fc41e7b67ca109c4d007b8dac8e07c3235",
-  "size": 105222682,
+  "version": "1.5.108",
+  "notes": "引导器 0.2.4 分片下载升级：默认 8 路并发（上限 16），单个分片失败只重试该分片并保留已写入前缀，中断后下次运行从断点续传并提示已复用大小；修复强杀后下载锁未回收导致下次启动白等 15 分钟的问题。测试：bootstrap Go 新增 6 个用例共 28 个通过 go test -race 与 go vet，32 组 984 项离线回归、184 步界面冒烟两环境、verify-release 12/12 与 14/14 全部通过。",
+  "url": "https://aka.doubaocdn.com/s/UkxrwDz9Eg",
+  "sha256": "5d70c856dfabb129a41688a385367d108355c75ea84aee3502ed3cc6fabc0834",
+  "size": 105223584,
   "publishedAt": "2026-12-26",
   "bootstrap": {
-    "version": "0.2.3",
-    "url": "https://aka.doubaocdn.com/s/RSewe4cHjx",
-    "sha256": "e87c3f3315c1a0e8c02bf9cc6bf34cec16637c8443a51548e6f5430dc0d7531e",
-    "size": 5908992
+    "version": "0.2.4",
+    "url": "https://aka.doubaocdn.com/s/tC5pI6sfVP",
+    "sha256": "46cd89192eebda8dcef515cbaad3cc79b238e3b6d8495e0695533024b6d28c4f",
+    "size": 5918720
   }
 }

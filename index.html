@@ -291,7 +291,7 @@ html.js [data-reveal].on{opacity:1;transform:none}
       <a href="#download">下载</a>
       <a href="#log">更新日志</a>
       <a href="https://github.com/ACMagnus/StartPro-Launcher" target="_blank" rel="noopener">GitHub</a>
-      <a class="nav-cta" href="#download">下载 1.5.107</a>
+      <a class="nav-cta" href="#download">下载 1.5.108</a>
     </nav>
     <button class="menu-btn" id="menuBtn" aria-label="打开导航">☰</button>
   </div>
@@ -301,12 +301,12 @@ html.js [data-reveal].on{opacity:1;transform:none}
   <section class="hero">
     <div class="wrap hero-grid">
       <div class="hero-copy">
-        <span class="eyebrow"><span class="dot"></span> StartPro Launcher · 1.5.107 已发布</span>
+        <span class="eyebrow"><span class="dot"></span> StartPro Launcher · 1.5.108 已发布</span>
         <h1>把 Minecraft<br><span class="grad">启动得更漂亮。</span></h1>
         <p class="lede">一个真正能下载、能安装、能启动的 Minecraft 启动器。原版、Forge、NeoForge、Fabric、Quilt、OptiFine，一个入口全部搞定。</p>
         <p class="sub">不只是 PCL2 风格的外壳：底层接入真实的 Mojang / BMCLAPI 下载与启动流程，版本、依赖、资源、Java 全部落地到本机。</p>
         <div class="hero-actions">
-          <a class="btn primary" href="https://aka.doubaocdn.com/s/RSewe4cHjx" target="_blank" rel="noopener">下载轻量引导器（5.6 MB） <span>↓</span></a>
+          <a class="btn primary" href="https://aka.doubaocdn.com/s/tC5pI6sfVP" target="_blank" rel="noopener">下载轻量引导器（5.6 MB） <span>↓</span></a>
           <a class="btn ghost" href="#features">了解功能</a>
         </div>
         <div class="hero-meta">
@@ -386,7 +386,7 @@ html.js [data-reveal].on{opacity:1;transform:none}
           <div class="flow-step"><b>04</b><strong>安装加载器</strong><em>Forge / NeoForge / Fabric</em></div>
           <div class="flow-step"><b>05</b><strong>构建 JVM 参数</strong><em>Java / 内存 / 窗口</em></div>
           <div class="flow-step"><b>06</b><strong>启动游戏</strong><em class="ok">PROCESS READY</em></div>
-          <div class="flow-note"><span><b>1.5.107</b> · 更新清单双源竞速</span><span>REAL PIPELINE</span></div>
+          <div class="flow-note"><span><b>1.5.108</b> · 分片续传与 8 并发</span><span>REAL PIPELINE</span></div>
         </div>
       </div>
     </div>
@@ -416,23 +416,23 @@ html.js [data-reveal].on{opacity:1;transform:none}
       <div class="download-card" data-reveal>
         <div class="dl-grid">
           <div class="dl-main">
-            <span class="dl-pill">LATEST RELEASE · 1.5.107</span>
+            <span class="dl-pill">LATEST RELEASE · 1.5.108</span>
             <h2>下载 StartPro Launcher</h2>
             <p>推荐下载约 <b>5.6 MB</b> 的轻量引导器 <b>StartPro-Bootstrap.exe</b>：单个 EXE，首次运行自动下载约 100 MB 完整运行时并校验缓存，之后秒开；也可以下载完整 Windows 包解压即用。</p>
             <div class="dl-actions">
-              <a class="btn primary" href="https://aka.doubaocdn.com/s/RSewe4cHjx" target="_blank" rel="noopener">下载轻量引导器（5.6 MB） <span>↓</span></a>
-              <a class="btn ghost" href="https://aka.doubaocdn.com/s/Y5F2QAl8UX" target="_blank" rel="noopener">完整包（100 MB）</a>
-              <a class="btn ghost" href="https://aka.doubaocdn.com/s/uYErN2zQZD" target="_blank" rel="noopener">下载源码</a>
-              <a class="btn ghost" href="https://github.com/ACMagnus/StartPro-Launcher/releases/tag/v1.5.107" target="_blank" rel="noopener">GitHub Release</a>
+              <a class="btn primary" href="https://aka.doubaocdn.com/s/tC5pI6sfVP" target="_blank" rel="noopener">下载轻量引导器（5.6 MB） <span>↓</span></a>
+              <a class="btn ghost" href="https://aka.doubaocdn.com/s/UkxrwDz9Eg" target="_blank" rel="noopener">完整包（100 MB）</a>
+              <a class="btn ghost" href="https://aka.doubaocdn.com/s/9gYNPpsdXy" target="_blank" rel="noopener">下载源码</a>
+              <a class="btn ghost" href="https://github.com/ACMagnus/StartPro-Launcher/releases/tag/v1.5.108" target="_blank" rel="noopener">GitHub Release</a>
             </div>
-            <div class="tiny muted" style="margin-top:10px;line-height:1.7">引导器 0.2.3 并行读取下载站与仓库 raw 更新清单并采用版本较新的合法结果（Pages 503 或卡住时最多约 1.5 秒宽限即用备用源，缓存清单较新时不降级）；首次仍需拉取约 100 MB Electron 运行时（仅一次，默认 4 连接分片下载，环境不支持自动回退单连接），之后直接启动本地缓存并自动跟随最新版本。启动器更新检查同步改为双源并行竞速，CDN 失败自动回退 GitHub Release，同一文件 SHA-256 一致。</div>
+            <div class="tiny muted" style="margin-top:10px;line-height:1.7">引导器 0.2.4 默认 8 路并发分片下载且支持断点续传：单个分片失败只重试该分片，关闭窗口或断网后下次从已写入字节继续补下；强杀留下的失效下载锁会按 PID 立即回收，不再白等；首次仍需拉取约 100 MB Electron 运行时（仅一次，环境不支持自动回退单连接），之后直接启动本地缓存并自动跟随最新版本；CDN 失败自动回退 GitHub Release，同一文件 SHA-256 一致。</div>
             <div class="dl-file">
-              <div class="name"><b>StartPro-Bootstrap-1.5.107.exe</b><span>约 5.6 MB · Windows x64 · 单 EXE</span></div>
-              <div class="name" style="text-align:right"><b>v1.5.107</b><span>2026.12.26 · 更新清单双源竞速</span></div>
+              <div class="name"><b>StartPro-Bootstrap-1.5.108.exe</b><span>约 5.6 MB · Windows x64 · 单 EXE</span></div>
+              <div class="name" style="text-align:right"><b>v1.5.108</b><span>2026.12.26 · 分片续传与 8 并发</span></div>
             </div>
-            <div class="hash-row"><code>引导器 SHA-256 · e87c3f3315c1a0e8c02bf9cc6bf34cec16637c8443a51548e6f5430dc0d7531e</code><button data-copy="e87c3f3315c1a0e8c02bf9cc6bf34cec16637c8443a51548e6f5430dc0d7531e">复制</button></div>
-            <div class="hash-row"><code>完整包 SHA-256 · 4e15a618e29cb4bfb19710cf678794fc41e7b67ca109c4d007b8dac8e07c3235</code><button data-copy="4e15a618e29cb4bfb19710cf678794fc41e7b67ca109c4d007b8dac8e07c3235">复制</button></div>
-            <div class="hash-row"><code>源码 SHA-256 · 9118c1ba405989c7cfa1bce50a6cb0fec6ccacfbd518beee28aafb525bf6dc0c</code><button data-copy="9118c1ba405989c7cfa1bce50a6cb0fec6ccacfbd518beee28aafb525bf6dc0c">复制</button></div>
+            <div class="hash-row"><code>引导器 SHA-256 · 46cd89192eebda8dcef515cbaad3cc79b238e3b6d8495e0695533024b6d28c4f</code><button data-copy="46cd89192eebda8dcef515cbaad3cc79b238e3b6d8495e0695533024b6d28c4f">复制</button></div>
+            <div class="hash-row"><code>完整包 SHA-256 · 5d70c856dfabb129a41688a385367d108355c75ea84aee3502ed3cc6fabc0834</code><button data-copy="5d70c856dfabb129a41688a385367d108355c75ea84aee3502ed3cc6fabc0834">复制</button></div>
+            <div class="hash-row"><code>源码 SHA-256 · 0f28ec1df898dfebaf8772754a38d1e7a480db96323a28c177dc8175f5ba414f</code><button data-copy="0f28ec1df898dfebaf8772754a38d1e7a480db96323a28c177dc8175f5ba414f">复制</button></div>
           </div>
           <aside class="dl-side">
             <h3>引导器三步开玩</h3>
@@ -458,7 +458,18 @@ html.js [data-reveal].on{opacity:1;transform:none}
 <section class="log-section" id="log">
 
           <article class="log-card current">
-          <div class="log-top"><b>1.5.107</b><span>当前版本</span></div>
+          <div class="log-top"><b>1.5.108</b><span>当前版本</span></div>
+          <p>引导器分片重试、断点续传与 8 并发下载：默认 8 路并发（上限 16），单个分片失败只重试该分片并只补缺失字节；中断后下次运行从断点续传，强杀留下的失效下载锁立即回收。</p>
+          <ul>
+            <li><i>·</i><span>引导器 0.2.4：默认分片并发 4→8（-parallel 上限 16），每个分片最多尝试 3 次，重试按已写入字节带 Range 续传，不再因单个分片抖动放弃整轮分片回退单连接</span></li>
+            <li><i>·</i><span>断点续传：分片与半截分片保存在 payload-哈希-大小-分片数.parts 目录，跨两次运行复用完整分片、从半截分片继续补下，启动时提示已复用大小；成功或 SHA-256 校验失败后清理，超过 2 小时随旧缓存回收</span></li>
+            <li><i>·</i><span>下载锁回收：锁文件记录 PID，持锁进程已退出时立即回收失效锁，避免强杀/断电后下次启动白等 15 分钟，也避免失效锁挡住断点续传；服务器返回 416 或忽略 Range 时清残片从 0 重来</span></li>
+            <li><i>·</i><span>引导器 0.2.4 内置回退同步刷新到 1.5.108，双源清单、CDN 失败回退 GitHub Release 与旧缓存清理逻辑保留</span></li>
+            <li><i>·</i><span>回归：bootstrap 新增 6 个用例共 28 个通过 go test -race 与 go vet；32 组 984 项离线回归、184 步界面冒烟（源码 + asar）、verify-release asar 12/12 与发行目录/完整包/Release 回读 14/14 全部通过；VM 实测中途强杀后重跑回收失效锁并从 14.5 MB 断点续传完成</span></li>
+          </ul>
+        </article>
+          <article class="log-card">
+          <div class="log-top"><b>1.5.107</b><span>版本回顾</span></div>
           <p>更新清单双源并行竞速：引导器与启动器更新检查同时读取 GitHub Pages 与仓库 raw 备用清单，优先采用版本较新的合法清单；Pages 503 或卡住时不再干等，最多约 1.5 秒宽限即用备用源。</p>
           <ul>
             <li><i>·</i><span>引导器 0.2.3：并行读取下载站 update.json 与仓库 main 分支 raw 清单，两个来源都成功时按版本号选择较新者；第一个来源成功后最多等待 1.5 秒宽限，不再被 Pages 长时间无响应拖住</span></li>
