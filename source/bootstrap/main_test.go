@@ -6,12 +6,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -678,6 +680,258 @@ func TestSegmentedErrorFallsBackToSingle(t *testing.T) {
 	}
 }
 
+func TestSegmentedRetriesFailedPartWithoutFullFallback(t *testing.T) {
+	payload := makeBigPayload()
+	total := int64(len(payload))
+	chunk := (total + 3) / 4
+	failStart := 2 * chunk
+	var hits, failHits, singleHits int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&hits, 1)
+		rh := r.Header.Get("Range")
+		if rh == "" {
+			atomic.AddInt32(&singleHits, 1)
+			http.Error(w, "should not fall back", http.StatusServiceUnavailable)
+			return
+		}
+		start, end, ok := parseByteRange(rh, total)
+		if !ok {
+			http.Error(w, "bad range", http.StatusRequestedRangeNotSatisfiable)
+			return
+		}
+		if rh != "bytes=0-0" && start == failStart {
+			if atomic.AddInt32(&failHits, 1) == 1 {
+				http.Error(w, "temporary shard failure", http.StatusServiceUnavailable)
+				return
+			}
+		}
+		w.Header().Set("Content-Range", "bytes "+strconv.FormatInt(start, 10)+"-"+strconv.FormatInt(end, 10)+"/"+strconv.FormatInt(total, 10))
+		w.Header().Set("Content-Length", strconv.FormatInt(end-start+1, 10))
+		w.WriteHeader(http.StatusPartialContent)
+		_, _ = w.Write(payload[start : end+1])
+	}))
+	defer srv.Close()
+	cfg := testConfig(t.TempDir(), []string{srv.URL}, payload)
+	cfg.Parallel = 4
+	zipPath := filepath.Join(cfg.Home, "payload-test.zip")
+	var out bytes.Buffer
+	if err := downloadOnce(cfg, srv.URL, zipPath, &out); err != nil {
+		t.Fatalf("shard retry download failed: %v\n%s", err, out.String())
+	}
+	got, err := os.ReadFile(zipPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, payload) {
+		t.Fatal("retry content mismatch")
+	}
+	if atomic.LoadInt32(&singleHits) != 0 {
+		t.Fatalf("should retry failed shard without single fallback, singleHits=%d", singleHits)
+	}
+	if atomic.LoadInt32(&failHits) != 2 {
+		t.Fatalf("failed shard should be attempted twice (1 fail + 1 success), got %d", failHits)
+	}
+	if strings.Contains(out.String(), "改用单连接") {
+		t.Fatalf("unexpected single fallback: %s", out.String())
+	}
+	if gotHits := atomic.LoadInt32(&hits); gotHits != 6 {
+		t.Fatalf("range requests=%d, want 6 (probe + 4 shards + 1 retry)", gotHits)
+	}
+}
+
+func TestSegmentedResumesPartialPartsAcrossRuns(t *testing.T) {
+	payload := makeBigPayload()
+	total := int64(len(payload))
+	chunk := (total + 3) / 4
+	lastStart := 3 * chunk
+	// 第一次运行：最后一个分片持续 503，单连接也失败，模拟下载中断。
+	failSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rh := r.Header.Get("Range")
+		if rh == "" {
+			http.Error(w, "offline", http.StatusServiceUnavailable)
+			return
+		}
+		start, end, ok := parseByteRange(rh, total)
+		if !ok {
+			http.Error(w, "bad range", http.StatusRequestedRangeNotSatisfiable)
+			return
+		}
+		if rh != "bytes=0-0" && start >= lastStart {
+			http.Error(w, "last shard blocked", http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Range", "bytes "+strconv.FormatInt(start, 10)+"-"+strconv.FormatInt(end, 10)+"/"+strconv.FormatInt(total, 10))
+		w.Header().Set("Content-Length", strconv.FormatInt(end-start+1, 10))
+		w.WriteHeader(http.StatusPartialContent)
+		_, _ = w.Write(payload[start : end+1])
+	}))
+	defer failSrv.Close()
+	home := t.TempDir()
+	cfg := testConfig(home, []string{failSrv.URL}, payload)
+	cfg.Parallel = 4
+	zipPath := filepath.Join(home, "payload-test.zip")
+	var firstOut bytes.Buffer
+	if err := downloadOnce(cfg, failSrv.URL, zipPath, &firstOut); err == nil {
+		t.Fatalf("first run should fail while last shard blocked: %s", firstOut.String())
+	}
+	partDir := partsDirFor(cfg, 4)
+	part0 := filepath.Join(partDir, "part0")
+	st, err := os.Stat(part0)
+	if err != nil {
+		t.Fatalf("first completed shard should be kept for resume: %v", err)
+	}
+	if st.Size() != chunk {
+		t.Fatalf("part0 size=%d, want %d", st.Size(), chunk)
+	}
+	// 模拟进程被杀时只写了一半的分片，第二次运行应从半截继续。
+	truncated := chunk / 2
+	if err := os.Truncate(part0, truncated); err != nil {
+		t.Fatal(err)
+	}
+	var resumeStarts []int64
+	var resumeMu sync.Mutex
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rh := r.Header.Get("Range")
+		start, end, ok := parseByteRange(rh, total)
+		if !ok {
+			http.Error(w, "bad range", http.StatusRequestedRangeNotSatisfiable)
+			return
+		}
+		if rh != "bytes=0-0" {
+			resumeMu.Lock()
+			resumeStarts = append(resumeStarts, start)
+			resumeMu.Unlock()
+		}
+		w.Header().Set("Content-Range", "bytes "+strconv.FormatInt(start, 10)+"-"+strconv.FormatInt(end, 10)+"/"+strconv.FormatInt(total, 10))
+		w.Header().Set("Content-Length", strconv.FormatInt(end-start+1, 10))
+		w.WriteHeader(http.StatusPartialContent)
+		_, _ = w.Write(payload[start : end+1])
+	}))
+	defer srv.Close()
+	var out bytes.Buffer
+	if err := downloadOnce(cfg, srv.URL, zipPath, &out); err != nil {
+		t.Fatalf("resume download failed: %v\n%s", err, out.String())
+	}
+	got, err := os.ReadFile(zipPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, payload) {
+		t.Fatal("resumed download content mismatch")
+	}
+	if len(resumeStarts) != 2 {
+		t.Fatalf("expected only truncated shard and missing last shard to be requested, got %v", resumeStarts)
+	}
+	seen := map[int64]int{}
+	for _, start := range resumeStarts {
+		seen[start]++
+	}
+	if seen[truncated] != 1 || seen[lastStart] != 1 {
+		t.Fatalf("unexpected resume offsets: %v", resumeStarts)
+	}
+	if seen[0] != 0 || seen[chunk] != 0 || seen[2*chunk] != 0 {
+		t.Fatalf("completed shards should not be re-requested: %v", resumeStarts)
+	}
+	if _, err := os.Stat(partDir); !os.IsNotExist(err) {
+		t.Fatalf("parts dir should be removed after success, err=%v", err)
+	}
+}
+
+func TestSegmentedResetsPartWhenResumeIgnoresRange(t *testing.T) {
+	payload := makeBigPayload()
+	total := int64(len(payload))
+	chunk := (total + 3) / 4
+	home := t.TempDir()
+	cfg := testConfig(home, nil, payload)
+	cfg.Parallel = 4
+	partDir := partsDirFor(cfg, 4)
+	if err := os.MkdirAll(partDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// 所有完整分片预先就绪，只让 part0 带半截残片触发续传。
+	for i := 0; i < 4; i++ {
+		start := int64(i) * chunk
+		end := start + chunk
+		if end > total {
+			end = total
+		}
+		content := payload[start:end]
+		if i == 0 {
+			content = content[:chunk/2]
+		}
+		if err := os.WriteFile(filepath.Join(partDir, fmt.Sprintf("part%d", i)), content, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var firstResume int32 = 1
+	var starts []int64
+	var mu sync.Mutex
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rh := r.Header.Get("Range")
+		start, end, ok := parseByteRange(rh, total)
+		if !ok {
+			http.Error(w, "bad range", http.StatusRequestedRangeNotSatisfiable)
+			return
+		}
+		if rh != "bytes=0-0" && start > 0 && atomic.CompareAndSwapInt32(&firstResume, 1, 0) {
+			// 模拟服务端忽略 Range：返回 200 整文件，引导器应清残片后重试。
+			w.Header().Set("Content-Length", strconv.FormatInt(total, 10))
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(payload)
+			return
+		}
+		if rh != "bytes=0-0" {
+			mu.Lock()
+			starts = append(starts, start)
+			mu.Unlock()
+		}
+		w.Header().Set("Content-Range", "bytes "+strconv.FormatInt(start, 10)+"-"+strconv.FormatInt(end, 10)+"/"+strconv.FormatInt(total, 10))
+		w.Header().Set("Content-Length", strconv.FormatInt(end-start+1, 10))
+		w.WriteHeader(http.StatusPartialContent)
+		_, _ = w.Write(payload[start : end+1])
+	}))
+	defer srv.Close()
+	zipPath := filepath.Join(home, "payload-test.zip")
+	var out bytes.Buffer
+	if err := downloadOnce(cfg, srv.URL, zipPath, &out); err != nil {
+		t.Fatalf("download after ignored range should recover: %v\n%s", err, out.String())
+	}
+	got, err := os.ReadFile(zipPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, payload) {
+		t.Fatal("content mismatch after range reset")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	foundZero := false
+	for _, start := range starts {
+		if start == 0 {
+			foundZero = true
+		}
+	}
+	if !foundZero {
+		t.Fatalf("expected retry from zero after ignored range, starts=%v", starts)
+	}
+}
+
+func TestSegmentCountClamps(t *testing.T) {
+	cfg := testConfig(t.TempDir(), nil, nil)
+	cfg.Parallel = 1
+	if got := segmentCount(cfg); got != 1 {
+		t.Fatalf("parallel 1 => %d", got)
+	}
+	cfg.Parallel = defaultParallel
+	if got := segmentCount(cfg); got != defaultParallel {
+		t.Fatalf("default parallel => %d", got)
+	}
+	cfg.Parallel = 99
+	if got := segmentCount(cfg); got != maxParallel {
+		t.Fatalf("parallel 99 => %d", got)
+	}
+}
+
 func TestContentRangeParsing(t *testing.T) {
 	if !contentRangeMatches("bytes 100-199/105213925", 100, 199, 105213925) {
 		t.Fatal("valid range should match")
@@ -715,6 +969,66 @@ func TestCompareVersions(t *testing.T) {
 	}
 }
 
+func TestStaleLockDetectsDeadProcessAndEmptyLock(t *testing.T) {
+	home := t.TempDir()
+	dead := filepath.Join(home, "dead.lock")
+	if err := os.WriteFile(dead, []byte("99999999"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !staleLock(dead) {
+		t.Fatal("dead PID lock should be stale immediately")
+	}
+	alive := filepath.Join(home, "alive.lock")
+	if err := os.WriteFile(alive, []byte(strconv.Itoa(os.Getpid())), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if staleLock(alive) {
+		t.Fatal("current process lock must not be stale")
+	}
+	old := timeNowForTest().Add(-lockStaleAfter - time.Minute)
+	_ = os.Chtimes(alive, old, old)
+	if !staleLock(alive) {
+		t.Fatal("lock older than lockStaleAfter should be reclaimed")
+	}
+	empty := filepath.Join(home, "empty.lock")
+	if err := os.WriteFile(empty, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if staleLock(empty) {
+		t.Fatal("fresh empty lock should be kept during write window")
+	}
+	oldEmpty := timeNowForTest().Add(-6 * time.Second)
+	_ = os.Chtimes(empty, oldEmpty, oldEmpty)
+	if !staleLock(empty) {
+		t.Fatal("empty lock older than 5s should be stale")
+	}
+}
+
+func TestAcquireLockReplacesDeadProcessLock(t *testing.T) {
+	home := t.TempDir()
+	lockPath := filepath.Join(home, lockName)
+	if err := os.WriteFile(lockPath, []byte("99999999"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := testConfig(home, nil, nil)
+	var out bytes.Buffer
+	start := time.Now()
+	release, err := acquireLock(cfg, &out)
+	if err != nil {
+		t.Fatalf("acquireLock should reclaim dead lock: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("reclaiming dead lock waited too long: %v", elapsed)
+	}
+	if got := readLockPID(lockPath); got != os.Getpid() {
+		t.Fatalf("lock PID=%d, want %d", got, os.Getpid())
+	}
+	release()
+	if _, err := os.Stat(lockPath); !os.IsNotExist(err) {
+		t.Fatalf("lock should be removed after release: %v", err)
+	}
+}
+
 func TestCleanupOldVersions(t *testing.T) {
 	home := t.TempDir()
 	oldTime := timeNowForTest().Add(-3 * time.Hour)
@@ -731,6 +1045,8 @@ func TestCleanupOldVersions(t *testing.T) {
 	mkdir("app-1.5.105") // 比目标更新，必须保留
 	staleTmp := mkdir("app-1.5.102.tmp-111")
 	mkdir("app-1.5.104.tmp-222")
+	staleParts := mkdir("payload-123456789abc-123-4.parts")
+	mkdir("payload-fresh.parts")
 	mkdir("notes")
 	staleZip := filepath.Join(home, "payload-1.5.101-1.zip")
 	stalePart := filepath.Join(home, "payload-1.5.101-1.zip.part0")
@@ -743,14 +1059,15 @@ func TestCleanupOldVersions(t *testing.T) {
 	_ = os.Chtimes(staleTmp, oldTime, oldTime)
 	_ = os.Chtimes(staleZip, oldTime, oldTime)
 	_ = os.Chtimes(stalePart, oldTime, oldTime)
+	_ = os.Chtimes(staleParts, oldTime, oldTime)
 	var out bytes.Buffer
 	cleanupOldVersions(home, "1.5.104", &out)
-	for _, keep := range []string{"app-1.5.104", "app-1.5.105", "app-1.5.104.tmp-222", "notes", "payload-1.5.105-2.zip"} {
+	for _, keep := range []string{"app-1.5.104", "app-1.5.105", "app-1.5.104.tmp-222", "notes", "payload-1.5.105-2.zip", "payload-fresh.parts"} {
 		if _, err := os.Stat(filepath.Join(home, keep)); err != nil {
 			t.Fatalf("%s should be kept: %v", keep, err)
 		}
 	}
-	for _, gone := range []string{"app-1.5.101", "app-1.5.102", "app-1.5.102.tmp-111", "payload-1.5.101-1.zip", "payload-1.5.101-1.zip.part0"} {
+	for _, gone := range []string{"app-1.5.101", "app-1.5.102", "app-1.5.102.tmp-111", "payload-1.5.101-1.zip", "payload-1.5.101-1.zip.part0", "payload-123456789abc-123-4.parts"} {
 		if _, err := os.Stat(filepath.Join(home, gone)); !os.IsNotExist(err) {
 			t.Fatalf("%s should be removed, err=%v", gone, err)
 		}
