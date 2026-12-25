@@ -2,13 +2,15 @@
 
 StartPro Launcher（简称 SPL）是以 Plain Craft Launcher 2（PCL2）界面为蓝本的开源 Minecraft 启动器：**布局与配色按 PCL2 实机截图逐页对齐**，底层是真实的 Mojang 下载与启动流程，而不是只有外壳的演示页。
 
-Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.102**。
+Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.103**。
 
 作者：**竹下一刀魂**。
 
 ## 快速开始
 
-**Windows 用户（不需要 Node.js）**：解压后双击 `start.bat` 即可使用，不安装 Node、不装 npm、不联网拉依赖。
+**Windows 用户（不需要 Node.js）**：优先下载约 5.6 MB 的轻量引导器 `StartPro-Bootstrap.exe`，双击后自动下载并校验完整运行时（首次约 100 MB，之后直接启动本地缓存）；也可以下载完整 Windows 包，解压后双击 `start.bat` 或 `StartPro Launcher.exe` 使用，不安装 Node、不装 npm、不联网拉依赖。
+
+轻量引导器源码位于 `bootstrap/`（Go 标准库实现，无第三方依赖），支持 `-prepare`（只准备缓存）、`-check`（检查缓存是否就绪）、`-dir <目录>` 与 `-version`；它会读取下载站的 `update.json` 自动获取最新版本，并支持 CDN 失败回退 GitHub Release、上次清单缓存与内置版本回退。详见 `bootstrap/README.md`。
 
 源码开发才需要 Node：解压源码后双击 `start.bat`，首次通过 npmmirror 安装 Electron。终端用户请用完整应用包里的 `start.bat`，源码目录的 `start.bat` 仅开发用。
 
@@ -189,6 +191,13 @@ npm run dist          # 当前系统出安装包；--win / --mac / --linux 可�
 ```
 
 `package.json` 里已写好 `build` 配置（Windows NSIS、macOS dmg、Linux AppImage）。
+
+## v1.5.103 新增：轻量引导器 EXE
+
+- 新增 `bootstrap/`：Go 标准库实现的 Windows x64 轻量引导器 `StartPro-Bootstrap.exe`（约 5.6 MB 单 EXE），解决 SPL 完整包约 100 MB、下载慢的问题；首次运行自动从豆包 CDN 下载完整运行时并缓存，后续启动直接复用，升级只拉新版本运行时。
+- 版本发现：读取 `https://acmagnus.github.io/StartPro-Launcher/update.json`；线上清单失败时回退到上次成功缓存的 `last-manifest.json`，再失败回退编译期内置版本；下载失败自动重试并回退 GitHub Release 直链。
+- 安全与稳定：下载过程校验文件大小与 SHA-256，解压剥离固定顶层目录并拦截 `..`、绝对路径与越界目标，通过临时目录 + 原子重命名落盘并写入 `.startpro-ready` 标记；使用下载锁避免重复下载，支持 Windows 控制台 UTF-8 中文进度。
+- 测试：`go test ./...` 10 个用例覆盖缓存复用、CDN 失败回退、校验失败清理、大小不符、路径穿越、顶层目录校验、标记校验、线上清单发现、离线缓存回退与清单字段校验；VM 实测在线下载 105,212,860 B 并解压 26 个文件，缓存命中耗时 0 秒，asar 与可执行文件逐字节一致。
 
 ## v1.5.102 修复
 

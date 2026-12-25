@@ -1,0 +1,38 @@
+# StartPro 轻量引导器（Bootstrap）
+
+面向 Windows 10/11 x64 的小体积入口 EXE：用户只需下载约 5.6 MB 的 `StartPro-Bootstrap.exe`，首次运行自动从豆包 CDN 拉取完整运行时，校验 SHA-256 后解压到本地缓存并启动；之后直接启动缓存，不再重复下载。
+
+> 说明：轻量引导器只是把“下载 + 解压 + 启动”自动化。SPL 目前仍基于 Electron，首次运行仍需下载约 100 MB 运行时；真正把应用本体降到几 MB 需要更换运行时（如 Tauri/WebView2 或 .NET 重写）。
+
+## 工作流程
+
+1. 读取线上版本清单 `https://acmagnus.github.io/StartPro-Launcher/update.json`（版本、大小、SHA-256、下载地址）；失败时回退到上次成功缓存的清单 `last-manifest.json`，再失败回退到编译期内置版本。
+2. 目标版本未缓存时：加下载锁 → 从清单地址下载（失败自动重试，并回退到 GitHub Release 直链）→ 校验文件大小与 SHA-256 → 解压并剥离顶层 `StartPro-Launcher-<版本>/` 目录（防路径穿越）→ 写入 `.startpro-ready` 标记 → 原子重命名到 `app-<版本>`。
+3. 已缓存时直接启动 `StartPro Launcher.exe`，并把命令行参数透传给应用。
+4. 缓存目录默认 `%LOCALAPPDATA%\StartPro Bootstrap`（即 `os.UserCacheDir()/StartPro Bootstrap`），可用 `-dir` 或环境变量 `SPL_BOOTSTRAP_HOME` 覆盖。
+
+## 命令行参数
+
+| 参数 | 作用 |
+| --- | --- |
+| （无参数） | 准备运行时并启动 StartPro Launcher |
+| `-prepare` | 只下载、校验、解压并准备缓存，不启动（跨平台可用） |
+| `-check` | 检查目标版本缓存是否就绪，输出 `READY <目录>` 或 `NOT_READY <目录>`（未就绪退出码 2） |
+| `-dir <目录>` | 指定缓存目录 |
+| `-version` | 显示引导器版本与内置回退版本 |
+
+## 构建与测试
+
+```bash
+go test ./...          # 单元测试：缓存复用、CDN 失败回退、校验失败清理、路径穿越、清单解析/离线缓存
+go vet ./...
+./build.sh             # 交叉编译 Windows x64 单 EXE 到 dist/StartPro-Bootstrap.exe
+```
+
+仅依赖 Go 标准库（Go 1.23+），无需 Node.js、7-Zip 或 MinGW。Windows 下为控制台程序，启动时会把控制台代码页切到 UTF-8 以正常显示中文进度。
+
+## 发布联动
+
+- 每次 SPL 发版后，`update.json` 更新为最新版本，引导器无需重新分发即可自动拉取新版本，缓存目录按版本隔离（`app-<版本>`）。
+- 若豆包 CDN 短链过期，引导器会回退到 GitHub Release 直链；同步更新 `update.json` 后恢复 CDN 优先。
+- 修改发布目标时需同步更新 `main.go` 中的 `launcherVersion` / `payloadSize` / `payloadSHA256` / `payloadTopDir` / `payloadURLs`，并重新构建 EXE。
