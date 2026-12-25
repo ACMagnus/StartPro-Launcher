@@ -690,7 +690,10 @@
     let running = 0;
     // undefined=未请求、null=请求中、''=失败（不再自动重试，手动刷新时才清除）、非空=成功
     const queue = d2.items.filter((s) => !Object.prototype.hasOwnProperty.call(thumbs, s.key));
+    // 页面切换/页签切换/列表刷新后旧数据对象已失效：停止继续派发队列，避免离开截图页后仍在后台批量读图
+    const stillActive = () => pd.shotsData === d2 && onShotsPage(state);
     const next = () => {
+      if (!stillActive()) return;
       while (running < 4 && queue.length) {
         const s = queue.shift();
         if (Object.prototype.hasOwnProperty.call(thumbs, s.key)) continue;
@@ -941,21 +944,31 @@
   function pingAll(state) {
     const pd = state.pageData;
     const d = pd.serversData;
-    if (!d || !d.items || !d.items.length) return;
+    // 同一份列表的整批测速在途时忽略重复点击，避免清空进度后对同一批地址并发重复请求、旧结果覆盖新结果
+    if (!d || !d.items || !d.items.length || d._pingAllRunning) return;
     const ips = [...new Set(d.items.map((s) => s.ip).filter(Boolean))];
     d.pings = {};
     d.pinging = {};
+    if (!ips.length) return;
+    d._pingAllRunning = true;
     const gen = pd._srvGen;
     if (onServersPage(state)) PCL.render();
     let idx = 0;
     const worker = async () => {
       while (idx < ips.length) {
-        if (pd._srvGen !== gen) return;
+        if (pd._srvGen !== gen || pd.serversData !== d) return;
         const ip = ips[idx++];
         await pingOne(state, ip);
       }
     };
-    for (let i = 0; i < Math.min(3, ips.length); i++) worker();
+    const run = async () => {
+      try {
+        await Promise.all(Array.from({ length: Math.min(3, ips.length) }, () => worker()));
+      } finally {
+        if (pd.serversData === d) d._pingAllRunning = false;
+      }
+    };
+    run();
   }
 
   function editServer(state, index) {

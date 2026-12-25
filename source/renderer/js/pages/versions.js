@@ -225,8 +225,10 @@
         const installBtn = PCL.$('#liInstall', wrap);
         let versions = [];
         let reqSeq = 0;
+        let installing = false;
 
         const refresh = async (loader) => {
+          if (installing) return;
           // 切换加载器时旧请求必须作废：否则 Fabric 列表晚到会覆盖 Forge 下拉框，
           // 按钮却按 Forge 提交 Fabric 版本号，安装必然失败或装错加载器
           const seq = ++reqSeq;
@@ -251,7 +253,7 @@
             hint.textContent = loader === 'fabric'
               ? '安装会新建一个带 Fabric 的版本，原版保留；Fabric API 会一起安装（PCL 默认行为）。'
               : '安装会新建一个带加载器的版本，原版保留；不会改动原来的版本。';
-            installBtn.disabled = false;
+            installBtn.disabled = installing;
           } catch (e) {
             if (seq !== reqSeq) return;
             box.innerHTML = `<div class="tiny" style="color:var(--danger);line-height:1.7">${PCL.esc(String(e.message || e))}</div>`;
@@ -260,16 +262,20 @@
           }
         };
 
-        loaderSel.addEventListener('change', () => refresh(loaderSel.value));
+        loaderSel.addEventListener('change', () => { if (!installing) refresh(loaderSel.value); });
         refresh('fabric');
 
         installBtn.addEventListener('click', async () => {
+          if (installing) return;
           const loader = loaderSel.value;
           const verSel = PCL.$('#liVer', wrap);
           if (!verSel || !verSel.value) return PCL.toast('请先选择加载器版本', 'error');
           if (!versions.some((x) => x.version === verSel.value)) {
             return PCL.toast('加载器版本列表已更新，请重新选择加载器', 'error');
           }
+          installing = true;
+          loaderSel.disabled = true;
+          nameInput.disabled = true;
           installBtn.disabled = true;
           installBtn.textContent = '安装中…';
           let r;
@@ -283,7 +289,10 @@
             if (!r || r.ok === false) throw new Error((r && r.error) || '安装失败');
           } catch (e) {
             // 只有加载器安装本身失败才恢复安装按钮；安装成功后的收尾失败单独提示，避免重复安装
+            installing = false;
             PCL.toast('安装加载器失败：' + PCL.errorText(e), 'error', 5000);
+            if (loaderSel.isConnected) loaderSel.disabled = false;
+            if (nameInput.isConnected) nameInput.disabled = false;
             if (installBtn.isConnected) {
               installBtn.disabled = false;
               installBtn.textContent = '开始安装';
@@ -1105,12 +1114,16 @@
         btn.disabled = true;
         try {
           const r = await API.versions.export(id);
-          if (r && r.ok === false) throw new Error(r.error || '导出失败');
+          if (r && r.ok === false) {
+            if (r.canceled || r.cancelled) return;
+            throw new Error(r.error || '导出失败');
+          }
           if (r && r.path) PCL.toast('已导出到 ' + r.path, 'success', 4000);
         } catch (err) {
-          PCL.toast(String(err.message || err), 'error', 4000);
+          PCL.reportActionError('导出', err);
+        } finally {
+          if (btn.isConnected) btn.disabled = false;
         }
-        btn.disabled = false;
       });
 
       PCL.$('#vdExportPack', root)?.addEventListener('click', async (e) => {

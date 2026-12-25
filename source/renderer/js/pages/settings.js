@@ -967,7 +967,7 @@
       ollama: { base: 'http://127.0.0.1:11434/v1', model: 'qwen2.5:7b' },
     };
     const aiField = (id) => PCL.$(`#${id}`, root);
-    PCL.$('#btnExportConfig', root)?.addEventListener('click', async () => {
+    bindOnceClick(PCL.$('#btnExportConfig', root), async () => {
       const out = PCL.$('#configBackupResult', root);
       try {
         const r = await API.settings.exportBackup();
@@ -982,7 +982,7 @@
         PCL.reportActionError('导出配置', e);
       }
     });
-    PCL.$('#btnImportConfig', root)?.addEventListener('click', async () => {
+    bindOnceClick(PCL.$('#btnImportConfig', root), async () => {
       const out = PCL.$('#configBackupResult', root);
       try {
         const prevSettings = PCL.state.settings || {};
