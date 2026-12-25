@@ -1011,6 +1011,8 @@
     const source = tab === 'mod' ? (pd.modSource || 'modrinth') : 'modrinth';
     const loading = !!pd[key + 'Loading'];
     const isHot = !query;
+    const contentBusy = !!pd.contentInstallBusy;
+    const contentInstallingId = String(pd.contentInstallingId || '');
 
     const cards = res && res.hits
       ? res.hits
@@ -1022,7 +1024,7 @@
               <div class="rc-desc">${PCL.esc(h.description || '')}</div>
               <div class="rc-foot">
                 <span class="ellipsis">${PCL.esc(h.author || '')} · ↓ ${PCL.fmtNum(h.downloads)}</span>
-                <button class="btn small outline" data-install="${PCL.esc(h.id || h.slug)}" data-file="${PCL.esc(h.fileId || '')}">下载</button>
+                <button class="btn small outline" data-install="${PCL.esc(h.id || h.slug)}" data-file="${PCL.esc(h.fileId || '')}" ${contentBusy ? 'disabled' : ''}>${contentBusy && contentInstallingId === String(h.id || h.slug) ? '下载中…' : '下载'}</button>
               </div>
             </div>
           </div>`
@@ -1256,9 +1258,20 @@
 
     PCL.$$('[data-install]', root).forEach((btn) =>
       btn.addEventListener('click', async () => {
+        // 内容下载会写入当前版本的 mods/resourcepacks 等目录：同类入口共用互斥并记在页面数据中，
+        // 切换标签或重绘后仍保持禁用，避免并发下载多个内容或重复下载同一项。
+        if (pd.contentInstallBusy) return;
         const card = btn.closest('.result-card');
-        btn.disabled = true;
-        btn.textContent = '下载中…';
+        const itemId = String(btn.dataset.install || '');
+        pd.contentInstallBusy = true;
+        pd.contentInstallingId = itemId;
+        const syncContentBusyUi = (busy) => {
+          PCL.$$('[data-install]', root).forEach((b) => {
+            b.disabled = busy;
+            b.textContent = busy && String(b.dataset.install || '') === itemId ? '下载中…' : '下载';
+          });
+        };
+        syncContentBusyUi(true);
         const kind = meta.type;
         const src = source();
         try {
@@ -1285,10 +1298,16 @@
           const deps = Array.isArray(r && r.dependencies) ? r.dependencies.length : 0;
           PCL.toast(`已下载 ${card.dataset.title}${deps ? `，并安装 ${deps} 个必需前置` : ''}`, 'success', deps ? 3200 : 1800);
         } catch (e) {
-          PCL.toast('下载失败：' + String(e.message || e).replace(/^Error invoking remote method .*?: /, ''), 'error', 4500);
+          PCL.toast('下载失败：' + PCL.errorText(e), 'error', 4500);
         } finally {
-          btn.disabled = false;
-          btn.textContent = '下载';
+          pd.contentInstallBusy = false;
+          pd.contentInstallingId = '';
+          if (btn.isConnected) {
+            syncContentBusyUi(false);
+          } else if (PCL.state.page === 'download' && ['mod', 'datapack', 'resource', 'shader'].includes(String(pd.dlTab || ''))) {
+            // 下载期间发生过重绘/切换内容标签：清掉互斥状态后按最新状态重建按钮
+            PCL.render();
+          }
         }
       })
     );

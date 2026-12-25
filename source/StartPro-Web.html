@@ -3323,7 +3323,7 @@ body:has(.launch-power) .web-note{display:none}
       <div class="brand">
         <span class="brand-mark">SPL</span>
         <span class="brand-logo">StartPro</span>
-        <span class="brand-ver" id="brandVer">1.5.97</span><span class="web-tag">WEB</span>
+        <span class="brand-ver" id="brandVer">1.5.98</span><span class="web-tag">WEB</span>
       </div>
       <div class="vdtb" id="vdBar" hidden>
         <button class="vd-back" id="vdBack" title="返回">
@@ -3659,7 +3659,7 @@ window.Icons = (() => {
   ]);
 
   const MOCK_LAUNCHER_LOGS = [
-    '2026-12-21T07:30:00.000Z [INFO] [app] 启动器已启动 | {"version":"1.5.97","platform":"linux","logLevel":"info"}',
+    '2026-12-21T07:30:00.000Z [INFO] [app] 启动器已启动 | {"version":"1.5.98","platform":"linux","logLevel":"info"}',
     '2026-12-21T07:30:00.120Z [INFO] [window] 创建主窗口 | {"width":1024,"height":640}',
     '2026-12-21T07:30:01.200Z [INFO] [settings] 保存设置 | {"keys":["logLevel"],"logLevel":"debug"}',
     '2026-12-21T07:30:01.250Z [INFO] [settings] 日志级别已切换 | {"level":"debug","file":"浏览器预览不写入本地日志"}',
@@ -3669,7 +3669,7 @@ window.Icons = (() => {
     '2026-12-21T07:30:15.000Z [INFO] [settings] 保存设置 | {"keys":["aiApiKey"],"aiApiKey":"***"}',
   ];
   const MOCK_LAUNCHER_HISTORY = [
-    '2026-12-21T07:20:00.000Z [INFO] [app] 历史轮转日志：启动器上次运行记录 | {"version":"1.5.97","note":"rotated"}',
+    '2026-12-21T07:20:00.000Z [INFO] [app] 历史轮转日志：启动器上次运行记录 | {"version":"1.5.98","note":"rotated"}',
     '2026-12-21T07:20:02.000Z [INFO] [update] 更新检查完成 | {"hasUpdate":false}',
   ];
   const mockLogSummary = (lines) => {
@@ -3731,7 +3731,7 @@ window.Icons = (() => {
     const conclusion = counts.fail ? `发现 ${counts.fail} 个必须处理的问题` : counts.warn ? `发现 ${counts.warn} 个建议优化项` : '全部通过，可以放心启动';
     const text = [
       'StartPro Launcher 诊断与日志报告',
-      '启动器版本: 1.5.97',
+      '启动器版本: 1.5.98',
       '运行平台: 浏览器预览 · 网页版',
       `生成时间: ${new Date().toLocaleString('zh-CN', { hour12: false })}`,
       `诊断时间: ${new Date(result.generatedAt || Date.now()).toLocaleString('zh-CN', { hour12: false })}`,
@@ -7327,6 +7327,9 @@ window.Icons = (() => {
       const v = (state.versions || []).find((x) => x.id === id) || { id };
       const vc = pd.vSettings;
       const tab = pd.vTab || 'launch';
+      const contentAction = String(pd.contentActionBusy || '');
+      const contentBusy = !!contentAction;
+      const exportAction = String(pd.versionExportBusy || '');
       const s = state.settings || {};
       const info = pd.appInfo || {};
       const javas = pd.javaList || [];
@@ -7444,8 +7447,8 @@ window.Icons = (() => {
             <div class="card-title">内容管理
               <span class="sub" style="margin-left:7px">${items.length} 个文件${kind === 'mods' ? '' : ' · ' + curKind.label}</span>
               <div style="margin-left:auto;display:flex;gap:6px">
-                <button class="btn small" id="vdContentEnableAll">全部启用</button>
-                <button class="btn small" id="vdContentDisableAll">全部禁用</button>
+                <button class="btn small" id="vdContentEnableAll" ${contentBusy ? 'disabled' : ''}>${contentAction === `all:${kind}:enable` ? '启用中…' : '全部启用'}</button>
+                <button class="btn small" id="vdContentDisableAll" ${contentBusy ? 'disabled' : ''}>${contentAction === `all:${kind}:disable` ? '禁用中…' : '全部禁用'}</button>
                 <button class="btn small" id="vdContentOpen">${Icons.folder}打开目录</button>
               </div>
             </div>
@@ -7466,8 +7469,8 @@ window.Icons = (() => {
                             <span class="content-sub ellipsis">${PCL.esc(sub)} · ${PCL.fmtSize(it.size)}</span>
                           </span>
                           <span class="tag">${enabled ? '已启用' : '已禁用'}</span>
-                          <button class="btn small" data-content-toggle="${PCL.esc(it.name)}" data-enabled="${enabled ? '0' : '1'}">${enabled ? '禁用' : '启用'}</button>
-                          <button class="btn small danger" data-content-del="${PCL.esc(it.name)}" title="删除">${Icons.trash}</button>
+                          <button class="btn small" data-content-toggle="${PCL.esc(it.name)}" data-enabled="${enabled ? '0' : '1'}" ${contentBusy ? 'disabled' : ''}>${contentAction === `toggle:${kind}:${it.name}` ? '处理中…' : enabled ? '禁用' : '启用'}</button>
+                          <button class="btn small danger" data-content-del="${PCL.esc(it.name)}" title="删除" ${contentBusy ? 'disabled' : ''}>${Icons.trash}</button>
                         </div>`;
                       })
                       .join('')
@@ -7483,8 +7486,8 @@ window.Icons = (() => {
             <div class="set-row"><label>版本目录</label><input class="input" value="${PCL.esc(detail.dir || '')}" readonly /></div>
             <div class="set-row"><label>导出内容</label><span class="tiny muted">版本 JSON、客户端 jar、Mods 与配置（不含存档与日志）</span></div>
             <div class="row" style="gap:8px;flex-wrap:wrap">
-              <button class="btn primary" id="vdExport">${Icons.package}导出为 ZIP 压缩包</button>
-              <button class="btn" id="vdExportPack">${Icons.package}导出整合包 (.mrpack)</button>
+              <button class="btn primary" id="vdExport" ${exportAction ? 'disabled' : ''}>${exportAction === 'zip' ? '导出中…' : `${Icons.package}导出为 ZIP 压缩包`}</button>
+              <button class="btn" id="vdExportPack" ${exportAction ? 'disabled' : ''}>${exportAction === 'pack' ? '导出中…' : `${Icons.package}导出整合包 (.mrpack)`}</button>
             </div>
             <div class="tiny muted mt-8">ZIP 用于备份/手动安装；.mrpack 会把 Mod、资源包、光影与配置放进 overrides，可在「下载 → 整合包」重新导入。</div>
           </div>`;
@@ -7750,6 +7753,31 @@ window.Icons = (() => {
         }
         state.pageData.versionDetail = null;
       };
+      const syncContentActionUi = () => {
+        const busy = !!state.pageData.contentActionBusy;
+        const action = String(state.pageData.contentActionBusy || '');
+        const kind = state.pageData.contentKind || 'mods';
+        PCL.$$('[data-content-toggle]', root).forEach((b) => {
+          b.disabled = busy;
+          const orig = b.dataset.enabled === '1' ? '启用' : '禁用';
+          b.textContent = busy && action === `toggle:${kind}:${b.dataset.contentToggle}` ? '处理中…' : orig;
+        });
+        PCL.$$('[data-content-del]', root).forEach((b) => { b.disabled = busy; });
+        const enableAll = PCL.$('#vdContentEnableAll', root);
+        if (enableAll) {
+          enableAll.disabled = busy;
+          enableAll.textContent = busy && action === `all:${kind}:enable` ? '启用中…' : '全部启用';
+        }
+        const disableAll = PCL.$('#vdContentDisableAll', root);
+        if (disableAll) {
+          disableAll.disabled = busy;
+          disableAll.textContent = busy && action === `all:${kind}:disable` ? '禁用中…' : '全部禁用';
+        }
+      };
+      const restoreContentActionUi = async () => {
+        syncContentActionUi();
+        if (state.page === 'version' && state.pageData.vTab === 'mods') await PCL.render();
+      };
       PCL.$$('[data-ckey]', root).forEach((btn) =>
         btn.addEventListener('click', () => {
           state.pageData.contentKind = btn.dataset.ckey;
@@ -7758,6 +7786,7 @@ window.Icons = (() => {
       );
       PCL.$$('[data-content-toggle]', root).forEach((btn) =>
         btn.addEventListener('click', async () => {
+          if (state.pageData.contentActionBusy) return;
           const kind = state.pageData.contentKind || 'mods';
           const label = contentLabel(kind);
           const name = btn.dataset.contentToggle;
@@ -7770,15 +7799,19 @@ window.Icons = (() => {
             const hit = items.find((x) => x && (x.name === name || x.base === base));
             return hit && hit.name ? hit.name : name;
           };
-          btn.disabled = true;
+          // 启停会重命名磁盘文件，重绘后也不能恢复可点击：操作状态记在页面数据上并禁用整组内容按钮
+          state.pageData.contentActionBusy = `toggle:${kind}:${name}`;
+          syncContentActionUi();
           let r;
           try {
             r = await API.content.toggle(id, kind, name, enabled);
           } catch (e) {
+            state.pageData.contentActionBusy = '';
             PCL.reportActionError(action, e);
-            if (btn.isConnected) btn.disabled = false;
+            await restoreContentActionUi();
             return;
           }
+          state.pageData.contentActionBusy = '';
           // 切换接口本身返回最新列表：直接应用，避免列表刷新失败倒灌成“切换失败”
           if (applyContentResult(kind, r)) {
             await PCL.render();
@@ -7790,23 +7823,30 @@ window.Icons = (() => {
             PCL.toast(`已${enabled ? '启用' : '禁用'}「${shownName()}」`, 'success', 1500);
           } catch (e) {
             PCL.toast(`已${enabled ? '启用' : '禁用'}「${name}」，但刷新内容列表失败：${PCL.errorText(e)}`, 'error', 5600);
-            if (btn.isConnected) btn.disabled = false;
+            await restoreContentActionUi();
           }
         })
       );
       PCL.$$('[data-content-del]', root).forEach((btn) =>
         btn.addEventListener('click', () => {
+          if (state.pageData.contentActionBusy) return;
           const kind = state.pageData.contentKind || 'mods';
           const label = contentLabel(kind);
           const name = btn.dataset.contentDel;
           PCL.confirm('删除' + label, `确定删除「${name}」？此操作不可撤销。`, async () => {
+            if (state.pageData.contentActionBusy) return;
+            state.pageData.contentActionBusy = `delete:${kind}:${name}`;
+            syncContentActionUi();
             try {
               const r = await API.content.remove(id, kind, name);
               if (r && r.ok === false) throw new Error(r.error || '删除失败');
             } catch (e) {
+              state.pageData.contentActionBusy = '';
               PCL.reportActionError('删除「' + label + '」', e);
+              await restoreContentActionUi();
               return;
             }
+            state.pageData.contentActionBusy = '';
             // 删除已经生效：列表刷新失败只能提示警告，并在缓存中先移除已删除条目
             try {
               await reloadContent(kind);
@@ -7821,24 +7861,22 @@ window.Icons = (() => {
         })
       );
       const toggleAll = async (btn, enabled) => {
-        if (!btn || btn.disabled) return;
+        if (!btn || btn.disabled || state.pageData.contentActionBusy) return;
         const kind = state.pageData.contentKind || 'mods';
         const label = contentLabel(kind);
         const action = `${enabled ? '全部启用' : '全部禁用'}「${label}」`;
-        const oldText = btn.textContent;
-        btn.disabled = true;
-        btn.textContent = enabled ? '启用中…' : '禁用中…';
+        state.pageData.contentActionBusy = `all:${kind}:${enabled ? 'enable' : 'disable'}`;
+        syncContentActionUi();
         let r;
         try {
           r = await API.content.toggleAll(id, kind, enabled);
         } catch (e) {
+          state.pageData.contentActionBusy = '';
           PCL.reportActionError(action, e);
-          if (btn.isConnected) {
-            btn.disabled = false;
-            btn.textContent = oldText;
-          }
+          await restoreContentActionUi();
           return;
         }
+        state.pageData.contentActionBusy = '';
         const failed = Array.isArray(r && r.failed) ? r.failed : [];
         if (applyContentResult(kind, r)) {
           await PCL.render();
@@ -7847,10 +7885,7 @@ window.Icons = (() => {
             await reloadContent(kind);
           } catch (e) {
             PCL.toast(`已请求${enabled ? '启用' : '禁用'}全部${label}，但刷新内容列表失败：${PCL.errorText(e)}`, 'error', 6000);
-            if (btn.isConnected) {
-              btn.disabled = false;
-              btn.textContent = oldText;
-            }
+            await restoreContentActionUi();
             return;
           }
         }
@@ -7931,8 +7966,15 @@ window.Icons = (() => {
       }
 
       PCL.$('#vdExport', root)?.addEventListener('click', async (e) => {
+        if (state.pageData.versionExportBusy) return;
         const btn = e.currentTarget;
+        const packBtn = PCL.$('#vdExportPack', root);
+        const zipOrig = btn.innerHTML;
+        const packOrig = packBtn ? packBtn.innerHTML : '';
+        state.pageData.versionExportBusy = 'zip';
         btn.disabled = true;
+        btn.textContent = '导出中…';
+        if (packBtn) packBtn.disabled = true;
         try {
           const r = await API.versions.export(id);
           if (r && r.ok === false) {
@@ -7943,23 +7985,51 @@ window.Icons = (() => {
         } catch (err) {
           PCL.reportActionError('导出', err);
         } finally {
-          if (btn.isConnected) btn.disabled = false;
+          state.pageData.versionExportBusy = '';
+          if (btn.isConnected) {
+            btn.disabled = false;
+            btn.innerHTML = zipOrig;
+            const livePack = PCL.$('#vdExportPack', root);
+            if (livePack) {
+              livePack.disabled = false;
+              livePack.innerHTML = packOrig;
+            }
+          } else if (state.page === 'version' && state.pageData.vTab === 'export') {
+            // 导出期间发生过重绘：按清空后的状态重建按钮
+            await PCL.render();
+          }
         }
       });
 
       PCL.$('#vdExportPack', root)?.addEventListener('click', async (e) => {
+        if (state.pageData.versionExportBusy) return;
         const btn = e.currentTarget;
+        const zipBtn = PCL.$('#vdExport', root);
+        const packOrig = btn.innerHTML;
+        const zipOrig = zipBtn ? zipBtn.innerHTML : '';
+        state.pageData.versionExportBusy = 'pack';
         btn.disabled = true;
         btn.textContent = '导出中…';
+        if (zipBtn) zipBtn.disabled = true;
         try {
           const r = await API.versions.exportPack(id, '');
           if (r && r.ok === false) throw new Error(r.error || '导出失败');
           if (r && r.path) PCL.toast('已导出整合包：' + r.path, 'success', 5000);
         } catch (err) {
-          PCL.toast('导出整合包失败：' + String(err.message || err).replace(/^Error invoking remote method .*?: /, ''), 'error', 5000);
+          PCL.reportActionError('导出整合包', err);
         } finally {
-          btn.disabled = false;
-          btn.textContent = '导出整合包 (.mrpack)';
+          state.pageData.versionExportBusy = '';
+          if (btn.isConnected) {
+            btn.disabled = false;
+            btn.innerHTML = packOrig;
+            const liveZip = PCL.$('#vdExport', root);
+            if (liveZip) {
+              liveZip.disabled = false;
+              liveZip.innerHTML = zipOrig;
+            }
+          } else if (state.page === 'version' && state.pageData.vTab === 'export') {
+            await PCL.render();
+          }
         }
       });
     },
@@ -8980,6 +9050,8 @@ window.Icons = (() => {
     const source = tab === 'mod' ? (pd.modSource || 'modrinth') : 'modrinth';
     const loading = !!pd[key + 'Loading'];
     const isHot = !query;
+    const contentBusy = !!pd.contentInstallBusy;
+    const contentInstallingId = String(pd.contentInstallingId || '');
 
     const cards = res && res.hits
       ? res.hits
@@ -8991,7 +9063,7 @@ window.Icons = (() => {
               <div class="rc-desc">${PCL.esc(h.description || '')}</div>
               <div class="rc-foot">
                 <span class="ellipsis">${PCL.esc(h.author || '')} · ↓ ${PCL.fmtNum(h.downloads)}</span>
-                <button class="btn small outline" data-install="${PCL.esc(h.id || h.slug)}" data-file="${PCL.esc(h.fileId || '')}">下载</button>
+                <button class="btn small outline" data-install="${PCL.esc(h.id || h.slug)}" data-file="${PCL.esc(h.fileId || '')}" ${contentBusy ? 'disabled' : ''}>${contentBusy && contentInstallingId === String(h.id || h.slug) ? '下载中…' : '下载'}</button>
               </div>
             </div>
           </div>`
@@ -9225,9 +9297,20 @@ window.Icons = (() => {
 
     PCL.$$('[data-install]', root).forEach((btn) =>
       btn.addEventListener('click', async () => {
+        // 内容下载会写入当前版本的 mods/resourcepacks 等目录：同类入口共用互斥并记在页面数据中，
+        // 切换标签或重绘后仍保持禁用，避免并发下载多个内容或重复下载同一项。
+        if (pd.contentInstallBusy) return;
         const card = btn.closest('.result-card');
-        btn.disabled = true;
-        btn.textContent = '下载中…';
+        const itemId = String(btn.dataset.install || '');
+        pd.contentInstallBusy = true;
+        pd.contentInstallingId = itemId;
+        const syncContentBusyUi = (busy) => {
+          PCL.$$('[data-install]', root).forEach((b) => {
+            b.disabled = busy;
+            b.textContent = busy && String(b.dataset.install || '') === itemId ? '下载中…' : '下载';
+          });
+        };
+        syncContentBusyUi(true);
         const kind = meta.type;
         const src = source();
         try {
@@ -9254,10 +9337,16 @@ window.Icons = (() => {
           const deps = Array.isArray(r && r.dependencies) ? r.dependencies.length : 0;
           PCL.toast(`已下载 ${card.dataset.title}${deps ? `，并安装 ${deps} 个必需前置` : ''}`, 'success', deps ? 3200 : 1800);
         } catch (e) {
-          PCL.toast('下载失败：' + String(e.message || e).replace(/^Error invoking remote method .*?: /, ''), 'error', 4500);
+          PCL.toast('下载失败：' + PCL.errorText(e), 'error', 4500);
         } finally {
-          btn.disabled = false;
-          btn.textContent = '下载';
+          pd.contentInstallBusy = false;
+          pd.contentInstallingId = '';
+          if (btn.isConnected) {
+            syncContentBusyUi(false);
+          } else if (PCL.state.page === 'download' && ['mod', 'datapack', 'resource', 'shader'].includes(String(pd.dlTab || ''))) {
+            // 下载期间发生过重绘/切换内容标签：清掉互斥状态后按最新状态重建按钮
+            PCL.render();
+          }
         }
       })
     );
@@ -10675,6 +10764,9 @@ window.Icons = (() => {
 
   /* ---------------------- 启动器 ---------------------- */
   function launcherHtml(state, s) {
+    const pd = state.pageData || {};
+    const mirrorTesting = !!pd.mirrorTesting;
+    const mirrorResult = pd.mirrorTestResult || '实测官方源与 BMCLAPI 延迟，自动选更快的那个';
     return `
       <div class="card settings-card">
         <div class="card-title">游戏目录</div>
@@ -10697,8 +10789,8 @@ window.Icons = (() => {
           </div>
         </div>
         <div class="mirror-test-row">
-          <button class="btn small" id="btnMirrorTest">${Icons.wifi}测速并自动选最快</button>
-          <span class="tiny muted" id="mirrorTestResult">实测官方源与 BMCLAPI 延迟，自动选更快的那个</span>
+          <button class="btn small" id="btnMirrorTest" ${mirrorTesting ? 'disabled' : ''}>${mirrorTesting ? `${Icons.refresh}<span>测速中…</span>` : `${Icons.wifi}测速并自动选最快`}</button>
+          <span class="tiny muted" id="mirrorTestResult">${PCL.esc(mirrorResult)}</span>
         </div>
         <div class="tiny muted" style="line-height:1.8">
           镜像只替换资源地址，文件仍按 SHA-1 校验；切换到镜像后依赖库与资源文件都会走 bangbang93 的节点。
@@ -10985,35 +11077,50 @@ window.Icons = (() => {
       })
     );
     PCL.$('#btnMirrorTest', root)?.addEventListener('click', async (ev) => {
+      // 测速状态记在页面数据中：测速期间切到别的页签再回来，按钮仍保持禁用且不会重复发起测速
+      if (state.pageData.mirrorTesting) return;
       const btn = ev.currentTarget;
       const out = PCL.$('#mirrorTestResult', root);
-      btn.disabled = true;
       const oldHtml = btn.innerHTML;
+      state.pageData.mirrorTesting = true;
+      state.pageData.mirrorTestResult = '正在实测官方源与 BMCLAPI 的响应延迟…';
+      btn.disabled = true;
       btn.innerHTML = `${Icons.refresh}<span>测速中…</span>`;
-      if (out) out.textContent = '正在实测官方源与 BMCLAPI 的响应延迟…';
+      if (out) out.textContent = state.pageData.mirrorTestResult;
+      const setMirrorResult = (text) => {
+        state.pageData.mirrorTestResult = text;
+        if (out) out.textContent = text;
+      };
       try {
         const r = await API.mirror.test();
         if (!r || !Array.isArray(r.results)) throw new Error('测速返回格式异常');
         const summary = r.results.map((x) => `${x.name}${x.ok ? ' ' + x.ms + ' ms' : ' 连接失败'}`).join(' · ');
         if (!r.fastest) {
-          if (out) out.textContent = '两个源都没有响应：' + summary;
+          setMirrorResult('两个源都没有响应：' + summary);
           PCL.toast('测速失败：两个下载源都连不上', 'error', 4000);
           return;
         }
         const saved = await saveSettingsSafely({ mirror: r.fastest });
-        if (!saved) return;
+        if (!saved) {
+          setMirrorResult('测速完成，但保存下载源失败，请重试');
+          return;
+        }
         PCL.$$('input[name="mirror"]', root).forEach((inp) => { inp.checked = inp.value === r.fastest; });
         const fastestName = r.fastest === 'bmclapi' ? 'BMCLAPI 镜像' : '官方源（Mojang）';
-        if (out) out.textContent = `${summary} → 已自动切换到 ${fastestName}`;
+        setMirrorResult(`${summary} → 已自动切换到 ${fastestName}`);
         PCL.toast(`已自动切换到最快的下载源：${fastestName}`, 'success', 2800);
       } catch (e) {
-        const msg = String(e.message || e).replace(/^Error invoking remote method .*?: /, '');
-        if (out) out.textContent = '测速失败：' + msg;
+        const msg = PCL.errorText(e);
+        setMirrorResult('测速失败：' + msg);
         PCL.toast('测速失败：' + msg, 'error', 4200);
       } finally {
+        state.pageData.mirrorTesting = false;
         if (btn.isConnected) {
           btn.disabled = false;
           btn.innerHTML = oldHtml;
+        } else if (state.page === 'settings' && (state.pageData.setTab || 'game') === 'launcher') {
+          // 测速期间发生过重绘：按清空后的状态重建按钮并显示已保存的测速结果
+          await PCL.render();
         }
       }
     });
@@ -11421,11 +11528,15 @@ window.Icons = (() => {
   function renderSaves(pd) {
     const sub = pd.svTab || 'worlds';
     const d = pd.savesData;
+    const importBusy = !!pd.savesImportBusy;
+    const backupBusy = !!pd.savesBackupBusy;
+    const backupDir = String(pd.savesBackupDir || '');
+    const restoreBusy = String(pd.savesRestoreBusy || '');
     const head = headBar(
       '存档管理',
       '备份、还原与导入单人世界。备份会打包整个存档目录，还原时作为新世界导入，不覆盖现有存档',
       `<button class="btn small" data-sv="openBackup">${Icons.folder}备份目录</button>
-       <button class="btn small primary" data-sv="import">${Icons.download}导入存档</button>
+       <button class="btn small primary" data-sv="import" ${importBusy ? 'disabled' : ''}>${importBusy ? '选择文件…' : `${Icons.download}导入存档`}</button>
        <button class="btn small" data-sv="refresh" title="刷新">${Icons.refresh}</button>`
     );
     const count = d && d.items ? d.items.length : 0;
@@ -11466,7 +11577,7 @@ window.Icons = (() => {
                 <div class="sv-sub"><span class="ellipsis">${PCL.esc(w.folder)}</span><span>${PCL.fmtSize(w.size)}</span><span title="${PCL.esc(new Date(w.lastPlayed || w.mtime || 0).toLocaleString('zh-CN'))}">最后游玩 ${shortTime(w.lastPlayed || w.mtime)}</span></div>
               </div>
               <div class="sv-actions">
-                <button class="btn small primary" data-sv-act="backup" data-dir="${PCL.esc(w.dir)}">${Icons.save}备份</button>
+                <button class="btn small primary" data-sv-act="backup" data-dir="${PCL.esc(w.dir)}" ${backupBusy ? 'disabled' : ''}>${backupBusy && backupDir === String(w.dir) ? '备份中…' : `${Icons.save}备份`}</button>
                 <button class="btn small" data-sv-act="open" data-dir="${PCL.esc(w.dir)}">打开</button>
                 <button class="btn small danger-ghost" data-sv-act="del" data-dir="${PCL.esc(w.dir)}" data-alias="${w.isAlias ? '1' : '0'}">删除</button>
               </div>
@@ -11487,9 +11598,9 @@ window.Icons = (() => {
               <div class="sv-sub"><span>${PCL.fmtSize(b.size)}</span><span title="${PCL.esc(new Date(b.createdAt || b.mtime || 0).toLocaleString('zh-CN'))}">${shortTime(b.createdAt || b.mtime)}</span><span class="ellipsis" title="${PCL.esc(b.file || '')}">${PCL.esc(b.file || '')}</span></div>
             </div>
             <div class="sv-actions">
-              <button class="btn small primary" data-sv-act="restore" data-file="${PCL.esc(b.file)}">${Icons.refresh}还原</button>
+              <button class="btn small primary" data-sv-act="restore" data-file="${PCL.esc(b.file)}" ${restoreBusy ? 'disabled' : ''}>${restoreBusy === String(b.file) ? '还原中…' : `${Icons.refresh}还原`}</button>
               <button class="btn small" data-sv-act="bkopen" data-file="${PCL.esc(b.file)}">位置</button>
-              <button class="btn small danger-ghost" data-sv-act="bkdel" data-file="${PCL.esc(b.file)}">删除</button>
+              <button class="btn small danger-ghost" data-sv-act="bkdel" data-file="${PCL.esc(b.file)}" ${restoreBusy ? 'disabled' : ''}>删除</button>
             </div>
           </div>`
         )
@@ -11569,20 +11680,32 @@ window.Icons = (() => {
         } else if (act === 'openBackup') {
           PCL.openDir('打开备份目录', () => API.saves.openBackupDir());
         } else if (act === 'import') {
+          if (pd.savesImportBusy) return;
           const old = btn.innerHTML;
+          pd.savesImportBusy = true;
           btn.disabled = true;
           btn.textContent = '选择文件…';
+          let refreshed = false;
           try {
             const r = await API.saves.import();
             if (r && r.canceled) return;
             if (r && r.ok === false) throw new Error(r.error || '导入失败');
+            pd.savesImportBusy = false;
             PCL.toast(`已导入存档「${(r && r.name) || '未命名'}」`, 'success', 3600);
+            refreshed = true;
             await loadSaves(state, true);
           } catch (e) {
+            pd.savesImportBusy = false;
             PCL.toast(safeErr(e, '导入失败'), 'error', 5200);
           } finally {
-            btn.disabled = false;
-            btn.innerHTML = old;
+            pd.savesImportBusy = false;
+            if (btn.isConnected) {
+              btn.disabled = false;
+              btn.innerHTML = old;
+            } else if (!refreshed && onSavesPage(state)) {
+              // 选择文件或导入期间发生过重绘/切换页签：按清空后的互斥状态重建入口
+              await PCL.render();
+            }
           }
         }
       })
@@ -11595,18 +11718,32 @@ window.Icons = (() => {
         const file = btn.dataset.file || '';
         const isAlias = btn.dataset.alias === '1';
         if (act === 'backup') {
+          // 备份包按时间戳命名且会写 backups/saves：全局互斥，重绘后仍保持禁用
+          if (pd.savesBackupBusy) return;
           const old = btn.innerHTML;
+          pd.savesBackupBusy = true;
+          pd.savesBackupDir = dir;
           btn.disabled = true;
           btn.innerHTML = '备份中…';
+          PCL.$$('[data-sv-act="backup"]', root).forEach((b) => { b.disabled = true; });
           try {
             const r = await API.saves.backup(dir);
             if (r && r.ok === false) throw new Error(r.error || '备份失败');
+            pd.savesBackupBusy = false;
+            pd.savesBackupDir = '';
             PCL.toast(`已备份：${(r && r.name) || ''}`, 'success', 3600);
             await loadSaves(state, true);
           } catch (e) {
+            pd.savesBackupBusy = false;
+            pd.savesBackupDir = '';
             PCL.toast(safeErr(e, '备份失败'), 'error', 5200);
-            btn.disabled = false;
-            btn.innerHTML = old;
+            if (btn.isConnected) {
+              btn.disabled = false;
+              btn.innerHTML = old;
+              PCL.$$('[data-sv-act="backup"]', root).forEach((b) => { b.disabled = false; });
+            } else if (onSavesPage(state)) {
+              await PCL.render();
+            }
           }
         } else if (act === 'open') {
           PCL.openDir('打开存档', () => API.saves.open(dir));
@@ -11630,20 +11767,30 @@ window.Icons = (() => {
             }
           }, '删除');
         } else if (act === 'restore') {
+          if (pd.savesRestoreBusy) return;
           PCL.confirm('还原备份', '备份会作为一个新存档导入，不会覆盖现有世界。确定还原吗？', async () => {
+            if (pd.savesRestoreBusy) return;
+            pd.savesRestoreBusy = file;
+            // 确认弹窗关闭后立即重绘：禁用全部还原与删除备份入口，重绘后也只允许一个还原任务
+            if (onSavesPage(state)) await PCL.render();
             try {
               const r = await API.saves.restore(file);
               if (r && r.ok === false) throw new Error(r.error || '还原失败');
+              pd.savesRestoreBusy = '';
               PCL.toast(`已还原为「${(r && r.name) || ''}」`, 'success', 3600);
               await loadSaves(state, true);
             } catch (e) {
+              pd.savesRestoreBusy = '';
               PCL.toast(safeErr(e, '还原失败'), 'error', 5200);
+              if (onSavesPage(state)) await PCL.render();
             }
           }, '还原');
         } else if (act === 'bkopen') {
           PCL.openDir('在文件夹中显示备份', () => API.saves.openBackup(file));
         } else if (act === 'bkdel') {
+          if (pd.savesRestoreBusy) return;
           PCL.confirm('删除备份', '备份文件会被移到系统回收站。确定删除吗？', async () => {
+            if (pd.savesRestoreBusy) return;
             try {
               const r = await API.saves.removeBackup(file);
               PCL.toast(r && r.trashed === false ? '系统回收站不可用，备份已移到 .spl-trash' : '备份已移到回收站', 'success', 3600);

@@ -2,7 +2,7 @@
 
 StartPro Launcher（简称 SPL）是以 Plain Craft Launcher 2（PCL2）界面为蓝本的开源 Minecraft 启动器：**布局与配色按 PCL2 实机截图逐页对齐**，底层是真实的 Mojang 下载与启动流程，而不是只有外壳的演示页。
 
-Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.97**。
+Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.98**。
 
 作者：**竹下一刀魂**。
 
@@ -189,6 +189,15 @@ npm run dist          # 当前系统出安装包；--win / --mac / --linux 可�
 ```
 
 `package.json` 里已写好 `build` 配置（Windows NSIS、macOS dmg、Linux AppImage）。
+
+## v1.5.98 修复
+
+- 修复下载页内容下载（Mod/数据包/资源包/光影）可同时点击多个下载按钮、且切换标签或重绘后同一项可再次下载的问题：`renderer/js/pages/download.js` 将内容下载互斥状态存入页面数据，下载期间禁用全部内容下载入口，当前项显示「下载中…」，完成、取消或失败后按最新页面状态恢复按钮。
+- 修复版本设置内容管理在启用/禁用单项或全部内容期间仍可点击其他启停、批量与删除按钮，重绘后可并发重命名文件的问题：`renderer/js/pages/versions.js` 用页面级 `contentActionBusy` 锁定整组内容操作并显示「处理中… / 启用中… / 禁用中…」，失败后重绘恢复。
+- 修复版本设置导出页可同时发起 ZIP 与整合包导出、导出期间重绘后可重复打开保存框或写入同一文件，以及整合包导出失败提示残留 Electron IPC 前缀的问题：导出状态记入页面数据并禁用两个导出按钮，失败统一使用清理后的错误文案。
+- 修复百宝箱「存档管理」导入、备份与还原期间可重复拉起选择器或并发执行同类操作，重绘后入口重新可点的问题：导入存档、全局备份与还原备份分别增加页面级互斥与禁用态，还原期间同时禁用删除备份入口。
+- 修复设置页下载源测速期间切换页签再返回可重复测速、重绘后结果丢失，以及测速失败提示残留 IPC 前缀并显示 `Error:` 的问题：测速状态与结果存入页面数据，按钮在测速期间保持禁用并显示「测速中…」，失败统一显示清理后的原因。
+- 回归：`scripts/ui-smoke.js` 157→163 步，新增 6 个用例（下载内容互斥与重绘、版本内容启停互斥与重绘、ZIP/整合包导出互斥与失败提示清理、存档导入互斥与重绘、存档备份/还原互斥与重绘、下载源测速互斥与失败提示清理）；6 个用例在 1.5.97 旧代码上全部复现失败，修复后通过。
 
 ## v1.5.97 修复
 
@@ -728,7 +737,7 @@ node scripts/lan-test.js           # 局域网发现：默认/自定义监听端
 node scripts/logger-test.js         # 启动器日志：info/debug 过滤、1 MB 轮转保留 3 份、令牌/API Key/密码/Bearer/JSON 敏感键脱敏、换行压平、不可写目录不抛出、按白名单文件名单独读取轮转文件（21 项）
 node scripts/log-viewer-test.js     # 启动器日志查看辅助：级别识别、问题/仅错误筛选、关键词搜索、统计、日志文件选择与范围、导出头部与二次脱敏（17 项）
 node scripts/window-state-test.js   # 主窗口位置/尺寸持久化：880×560 最小限制、多显示器恢复与夹紧、离屏回退、move/resize 防抖、最大化/全屏/最小化忽略、关闭立即冲刷与释放（19 项）
-NODE_PATH=/tmp/tools/node_modules node scripts/verify-release.js ../../StartPro-Launcher-1.5.97  # 发行包完整性：asar 核心文件、生产依赖（adm-zip）与干净环境模块加载校验
+NODE_PATH=/tmp/tools/node_modules node scripts/verify-release.js ../../StartPro-Launcher-1.5.98  # 发行包完整性：asar 核心文件、生产依赖（adm-zip）与干净环境模块加载校验
 node scripts/starmoon-test.js      # 游玩辅助·彗星端：版本表与别名解析、下载落盘隔离/共享目录、旧包与禁用包替换、下载失败保护（6 项）
 NODE_PATH=/tmp/tools/node_modules node scripts/content-test.js  # 内容管理：带版本号/点号的资源包与光影包文件夹启停删除、Mod 元数据与重复检测、重名与路径校验、批量启停冲突失败记录（24 项）
 node scripts/modrinth-test.js      # Modrinth 安装：资源包/数据包加载器筛选、前置兼容校验、事务式失败回滚、主/前置校验复用、整合包版本/加载器筛选、Forge 整合包按基础版本解析 Java、client-overrides 优先级、版本元数据保护、安装前预检与失败清理新建底座（20 项）

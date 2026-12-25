@@ -851,6 +851,9 @@
 
   /* ---------------------- 启动器 ---------------------- */
   function launcherHtml(state, s) {
+    const pd = state.pageData || {};
+    const mirrorTesting = !!pd.mirrorTesting;
+    const mirrorResult = pd.mirrorTestResult || '实测官方源与 BMCLAPI 延迟，自动选更快的那个';
     return `
       <div class="card settings-card">
         <div class="card-title">游戏目录</div>
@@ -873,8 +876,8 @@
           </div>
         </div>
         <div class="mirror-test-row">
-          <button class="btn small" id="btnMirrorTest">${Icons.wifi}测速并自动选最快</button>
-          <span class="tiny muted" id="mirrorTestResult">实测官方源与 BMCLAPI 延迟，自动选更快的那个</span>
+          <button class="btn small" id="btnMirrorTest" ${mirrorTesting ? 'disabled' : ''}>${mirrorTesting ? `${Icons.refresh}<span>测速中…</span>` : `${Icons.wifi}测速并自动选最快`}</button>
+          <span class="tiny muted" id="mirrorTestResult">${PCL.esc(mirrorResult)}</span>
         </div>
         <div class="tiny muted" style="line-height:1.8">
           镜像只替换资源地址，文件仍按 SHA-1 校验；切换到镜像后依赖库与资源文件都会走 bangbang93 的节点。
@@ -1161,35 +1164,50 @@
       })
     );
     PCL.$('#btnMirrorTest', root)?.addEventListener('click', async (ev) => {
+      // 测速状态记在页面数据中：测速期间切到别的页签再回来，按钮仍保持禁用且不会重复发起测速
+      if (state.pageData.mirrorTesting) return;
       const btn = ev.currentTarget;
       const out = PCL.$('#mirrorTestResult', root);
-      btn.disabled = true;
       const oldHtml = btn.innerHTML;
+      state.pageData.mirrorTesting = true;
+      state.pageData.mirrorTestResult = '正在实测官方源与 BMCLAPI 的响应延迟…';
+      btn.disabled = true;
       btn.innerHTML = `${Icons.refresh}<span>测速中…</span>`;
-      if (out) out.textContent = '正在实测官方源与 BMCLAPI 的响应延迟…';
+      if (out) out.textContent = state.pageData.mirrorTestResult;
+      const setMirrorResult = (text) => {
+        state.pageData.mirrorTestResult = text;
+        if (out) out.textContent = text;
+      };
       try {
         const r = await API.mirror.test();
         if (!r || !Array.isArray(r.results)) throw new Error('测速返回格式异常');
         const summary = r.results.map((x) => `${x.name}${x.ok ? ' ' + x.ms + ' ms' : ' 连接失败'}`).join(' · ');
         if (!r.fastest) {
-          if (out) out.textContent = '两个源都没有响应：' + summary;
+          setMirrorResult('两个源都没有响应：' + summary);
           PCL.toast('测速失败：两个下载源都连不上', 'error', 4000);
           return;
         }
         const saved = await saveSettingsSafely({ mirror: r.fastest });
-        if (!saved) return;
+        if (!saved) {
+          setMirrorResult('测速完成，但保存下载源失败，请重试');
+          return;
+        }
         PCL.$$('input[name="mirror"]', root).forEach((inp) => { inp.checked = inp.value === r.fastest; });
         const fastestName = r.fastest === 'bmclapi' ? 'BMCLAPI 镜像' : '官方源（Mojang）';
-        if (out) out.textContent = `${summary} → 已自动切换到 ${fastestName}`;
+        setMirrorResult(`${summary} → 已自动切换到 ${fastestName}`);
         PCL.toast(`已自动切换到最快的下载源：${fastestName}`, 'success', 2800);
       } catch (e) {
-        const msg = String(e.message || e).replace(/^Error invoking remote method .*?: /, '');
-        if (out) out.textContent = '测速失败：' + msg;
+        const msg = PCL.errorText(e);
+        setMirrorResult('测速失败：' + msg);
         PCL.toast('测速失败：' + msg, 'error', 4200);
       } finally {
+        state.pageData.mirrorTesting = false;
         if (btn.isConnected) {
           btn.disabled = false;
           btn.innerHTML = oldHtml;
+        } else if (state.page === 'settings' && (state.pageData.setTab || 'game') === 'launcher') {
+          // 测速期间发生过重绘：按清空后的状态重建按钮并显示已保存的测速结果
+          await PCL.render();
         }
       }
     });

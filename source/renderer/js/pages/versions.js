@@ -506,6 +506,9 @@
       const v = (state.versions || []).find((x) => x.id === id) || { id };
       const vc = pd.vSettings;
       const tab = pd.vTab || 'launch';
+      const contentAction = String(pd.contentActionBusy || '');
+      const contentBusy = !!contentAction;
+      const exportAction = String(pd.versionExportBusy || '');
       const s = state.settings || {};
       const info = pd.appInfo || {};
       const javas = pd.javaList || [];
@@ -623,8 +626,8 @@
             <div class="card-title">内容管理
               <span class="sub" style="margin-left:7px">${items.length} 个文件${kind === 'mods' ? '' : ' · ' + curKind.label}</span>
               <div style="margin-left:auto;display:flex;gap:6px">
-                <button class="btn small" id="vdContentEnableAll">全部启用</button>
-                <button class="btn small" id="vdContentDisableAll">全部禁用</button>
+                <button class="btn small" id="vdContentEnableAll" ${contentBusy ? 'disabled' : ''}>${contentAction === `all:${kind}:enable` ? '启用中…' : '全部启用'}</button>
+                <button class="btn small" id="vdContentDisableAll" ${contentBusy ? 'disabled' : ''}>${contentAction === `all:${kind}:disable` ? '禁用中…' : '全部禁用'}</button>
                 <button class="btn small" id="vdContentOpen">${Icons.folder}打开目录</button>
               </div>
             </div>
@@ -645,8 +648,8 @@
                             <span class="content-sub ellipsis">${PCL.esc(sub)} · ${PCL.fmtSize(it.size)}</span>
                           </span>
                           <span class="tag">${enabled ? '已启用' : '已禁用'}</span>
-                          <button class="btn small" data-content-toggle="${PCL.esc(it.name)}" data-enabled="${enabled ? '0' : '1'}">${enabled ? '禁用' : '启用'}</button>
-                          <button class="btn small danger" data-content-del="${PCL.esc(it.name)}" title="删除">${Icons.trash}</button>
+                          <button class="btn small" data-content-toggle="${PCL.esc(it.name)}" data-enabled="${enabled ? '0' : '1'}" ${contentBusy ? 'disabled' : ''}>${contentAction === `toggle:${kind}:${it.name}` ? '处理中…' : enabled ? '禁用' : '启用'}</button>
+                          <button class="btn small danger" data-content-del="${PCL.esc(it.name)}" title="删除" ${contentBusy ? 'disabled' : ''}>${Icons.trash}</button>
                         </div>`;
                       })
                       .join('')
@@ -662,8 +665,8 @@
             <div class="set-row"><label>版本目录</label><input class="input" value="${PCL.esc(detail.dir || '')}" readonly /></div>
             <div class="set-row"><label>导出内容</label><span class="tiny muted">版本 JSON、客户端 jar、Mods 与配置（不含存档与日志）</span></div>
             <div class="row" style="gap:8px;flex-wrap:wrap">
-              <button class="btn primary" id="vdExport">${Icons.package}导出为 ZIP 压缩包</button>
-              <button class="btn" id="vdExportPack">${Icons.package}导出整合包 (.mrpack)</button>
+              <button class="btn primary" id="vdExport" ${exportAction ? 'disabled' : ''}>${exportAction === 'zip' ? '导出中…' : `${Icons.package}导出为 ZIP 压缩包`}</button>
+              <button class="btn" id="vdExportPack" ${exportAction ? 'disabled' : ''}>${exportAction === 'pack' ? '导出中…' : `${Icons.package}导出整合包 (.mrpack)`}</button>
             </div>
             <div class="tiny muted mt-8">ZIP 用于备份/手动安装；.mrpack 会把 Mod、资源包、光影与配置放进 overrides，可在「下载 → 整合包」重新导入。</div>
           </div>`;
@@ -929,6 +932,31 @@
         }
         state.pageData.versionDetail = null;
       };
+      const syncContentActionUi = () => {
+        const busy = !!state.pageData.contentActionBusy;
+        const action = String(state.pageData.contentActionBusy || '');
+        const kind = state.pageData.contentKind || 'mods';
+        PCL.$$('[data-content-toggle]', root).forEach((b) => {
+          b.disabled = busy;
+          const orig = b.dataset.enabled === '1' ? '启用' : '禁用';
+          b.textContent = busy && action === `toggle:${kind}:${b.dataset.contentToggle}` ? '处理中…' : orig;
+        });
+        PCL.$$('[data-content-del]', root).forEach((b) => { b.disabled = busy; });
+        const enableAll = PCL.$('#vdContentEnableAll', root);
+        if (enableAll) {
+          enableAll.disabled = busy;
+          enableAll.textContent = busy && action === `all:${kind}:enable` ? '启用中…' : '全部启用';
+        }
+        const disableAll = PCL.$('#vdContentDisableAll', root);
+        if (disableAll) {
+          disableAll.disabled = busy;
+          disableAll.textContent = busy && action === `all:${kind}:disable` ? '禁用中…' : '全部禁用';
+        }
+      };
+      const restoreContentActionUi = async () => {
+        syncContentActionUi();
+        if (state.page === 'version' && state.pageData.vTab === 'mods') await PCL.render();
+      };
       PCL.$$('[data-ckey]', root).forEach((btn) =>
         btn.addEventListener('click', () => {
           state.pageData.contentKind = btn.dataset.ckey;
@@ -937,6 +965,7 @@
       );
       PCL.$$('[data-content-toggle]', root).forEach((btn) =>
         btn.addEventListener('click', async () => {
+          if (state.pageData.contentActionBusy) return;
           const kind = state.pageData.contentKind || 'mods';
           const label = contentLabel(kind);
           const name = btn.dataset.contentToggle;
@@ -949,15 +978,19 @@
             const hit = items.find((x) => x && (x.name === name || x.base === base));
             return hit && hit.name ? hit.name : name;
           };
-          btn.disabled = true;
+          // 启停会重命名磁盘文件，重绘后也不能恢复可点击：操作状态记在页面数据上并禁用整组内容按钮
+          state.pageData.contentActionBusy = `toggle:${kind}:${name}`;
+          syncContentActionUi();
           let r;
           try {
             r = await API.content.toggle(id, kind, name, enabled);
           } catch (e) {
+            state.pageData.contentActionBusy = '';
             PCL.reportActionError(action, e);
-            if (btn.isConnected) btn.disabled = false;
+            await restoreContentActionUi();
             return;
           }
+          state.pageData.contentActionBusy = '';
           // 切换接口本身返回最新列表：直接应用，避免列表刷新失败倒灌成“切换失败”
           if (applyContentResult(kind, r)) {
             await PCL.render();
@@ -969,23 +1002,30 @@
             PCL.toast(`已${enabled ? '启用' : '禁用'}「${shownName()}」`, 'success', 1500);
           } catch (e) {
             PCL.toast(`已${enabled ? '启用' : '禁用'}「${name}」，但刷新内容列表失败：${PCL.errorText(e)}`, 'error', 5600);
-            if (btn.isConnected) btn.disabled = false;
+            await restoreContentActionUi();
           }
         })
       );
       PCL.$$('[data-content-del]', root).forEach((btn) =>
         btn.addEventListener('click', () => {
+          if (state.pageData.contentActionBusy) return;
           const kind = state.pageData.contentKind || 'mods';
           const label = contentLabel(kind);
           const name = btn.dataset.contentDel;
           PCL.confirm('删除' + label, `确定删除「${name}」？此操作不可撤销。`, async () => {
+            if (state.pageData.contentActionBusy) return;
+            state.pageData.contentActionBusy = `delete:${kind}:${name}`;
+            syncContentActionUi();
             try {
               const r = await API.content.remove(id, kind, name);
               if (r && r.ok === false) throw new Error(r.error || '删除失败');
             } catch (e) {
+              state.pageData.contentActionBusy = '';
               PCL.reportActionError('删除「' + label + '」', e);
+              await restoreContentActionUi();
               return;
             }
+            state.pageData.contentActionBusy = '';
             // 删除已经生效：列表刷新失败只能提示警告，并在缓存中先移除已删除条目
             try {
               await reloadContent(kind);
@@ -1000,24 +1040,22 @@
         })
       );
       const toggleAll = async (btn, enabled) => {
-        if (!btn || btn.disabled) return;
+        if (!btn || btn.disabled || state.pageData.contentActionBusy) return;
         const kind = state.pageData.contentKind || 'mods';
         const label = contentLabel(kind);
         const action = `${enabled ? '全部启用' : '全部禁用'}「${label}」`;
-        const oldText = btn.textContent;
-        btn.disabled = true;
-        btn.textContent = enabled ? '启用中…' : '禁用中…';
+        state.pageData.contentActionBusy = `all:${kind}:${enabled ? 'enable' : 'disable'}`;
+        syncContentActionUi();
         let r;
         try {
           r = await API.content.toggleAll(id, kind, enabled);
         } catch (e) {
+          state.pageData.contentActionBusy = '';
           PCL.reportActionError(action, e);
-          if (btn.isConnected) {
-            btn.disabled = false;
-            btn.textContent = oldText;
-          }
+          await restoreContentActionUi();
           return;
         }
+        state.pageData.contentActionBusy = '';
         const failed = Array.isArray(r && r.failed) ? r.failed : [];
         if (applyContentResult(kind, r)) {
           await PCL.render();
@@ -1026,10 +1064,7 @@
             await reloadContent(kind);
           } catch (e) {
             PCL.toast(`已请求${enabled ? '启用' : '禁用'}全部${label}，但刷新内容列表失败：${PCL.errorText(e)}`, 'error', 6000);
-            if (btn.isConnected) {
-              btn.disabled = false;
-              btn.textContent = oldText;
-            }
+            await restoreContentActionUi();
             return;
           }
         }
@@ -1110,8 +1145,15 @@
       }
 
       PCL.$('#vdExport', root)?.addEventListener('click', async (e) => {
+        if (state.pageData.versionExportBusy) return;
         const btn = e.currentTarget;
+        const packBtn = PCL.$('#vdExportPack', root);
+        const zipOrig = btn.innerHTML;
+        const packOrig = packBtn ? packBtn.innerHTML : '';
+        state.pageData.versionExportBusy = 'zip';
         btn.disabled = true;
+        btn.textContent = '导出中…';
+        if (packBtn) packBtn.disabled = true;
         try {
           const r = await API.versions.export(id);
           if (r && r.ok === false) {
@@ -1122,23 +1164,51 @@
         } catch (err) {
           PCL.reportActionError('导出', err);
         } finally {
-          if (btn.isConnected) btn.disabled = false;
+          state.pageData.versionExportBusy = '';
+          if (btn.isConnected) {
+            btn.disabled = false;
+            btn.innerHTML = zipOrig;
+            const livePack = PCL.$('#vdExportPack', root);
+            if (livePack) {
+              livePack.disabled = false;
+              livePack.innerHTML = packOrig;
+            }
+          } else if (state.page === 'version' && state.pageData.vTab === 'export') {
+            // 导出期间发生过重绘：按清空后的状态重建按钮
+            await PCL.render();
+          }
         }
       });
 
       PCL.$('#vdExportPack', root)?.addEventListener('click', async (e) => {
+        if (state.pageData.versionExportBusy) return;
         const btn = e.currentTarget;
+        const zipBtn = PCL.$('#vdExport', root);
+        const packOrig = btn.innerHTML;
+        const zipOrig = zipBtn ? zipBtn.innerHTML : '';
+        state.pageData.versionExportBusy = 'pack';
         btn.disabled = true;
         btn.textContent = '导出中…';
+        if (zipBtn) zipBtn.disabled = true;
         try {
           const r = await API.versions.exportPack(id, '');
           if (r && r.ok === false) throw new Error(r.error || '导出失败');
           if (r && r.path) PCL.toast('已导出整合包：' + r.path, 'success', 5000);
         } catch (err) {
-          PCL.toast('导出整合包失败：' + String(err.message || err).replace(/^Error invoking remote method .*?: /, ''), 'error', 5000);
+          PCL.reportActionError('导出整合包', err);
         } finally {
-          btn.disabled = false;
-          btn.textContent = '导出整合包 (.mrpack)';
+          state.pageData.versionExportBusy = '';
+          if (btn.isConnected) {
+            btn.disabled = false;
+            btn.innerHTML = packOrig;
+            const liveZip = PCL.$('#vdExport', root);
+            if (liveZip) {
+              liveZip.disabled = false;
+              liveZip.innerHTML = zipOrig;
+            }
+          } else if (state.page === 'version' && state.pageData.vTab === 'export') {
+            await PCL.render();
+          }
         }
       });
     },

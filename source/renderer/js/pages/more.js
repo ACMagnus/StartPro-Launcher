@@ -331,11 +331,15 @@
   function renderSaves(pd) {
     const sub = pd.svTab || 'worlds';
     const d = pd.savesData;
+    const importBusy = !!pd.savesImportBusy;
+    const backupBusy = !!pd.savesBackupBusy;
+    const backupDir = String(pd.savesBackupDir || '');
+    const restoreBusy = String(pd.savesRestoreBusy || '');
     const head = headBar(
       '存档管理',
       '备份、还原与导入单人世界。备份会打包整个存档目录，还原时作为新世界导入，不覆盖现有存档',
       `<button class="btn small" data-sv="openBackup">${Icons.folder}备份目录</button>
-       <button class="btn small primary" data-sv="import">${Icons.download}导入存档</button>
+       <button class="btn small primary" data-sv="import" ${importBusy ? 'disabled' : ''}>${importBusy ? '选择文件…' : `${Icons.download}导入存档`}</button>
        <button class="btn small" data-sv="refresh" title="刷新">${Icons.refresh}</button>`
     );
     const count = d && d.items ? d.items.length : 0;
@@ -376,7 +380,7 @@
                 <div class="sv-sub"><span class="ellipsis">${PCL.esc(w.folder)}</span><span>${PCL.fmtSize(w.size)}</span><span title="${PCL.esc(new Date(w.lastPlayed || w.mtime || 0).toLocaleString('zh-CN'))}">最后游玩 ${shortTime(w.lastPlayed || w.mtime)}</span></div>
               </div>
               <div class="sv-actions">
-                <button class="btn small primary" data-sv-act="backup" data-dir="${PCL.esc(w.dir)}">${Icons.save}备份</button>
+                <button class="btn small primary" data-sv-act="backup" data-dir="${PCL.esc(w.dir)}" ${backupBusy ? 'disabled' : ''}>${backupBusy && backupDir === String(w.dir) ? '备份中…' : `${Icons.save}备份`}</button>
                 <button class="btn small" data-sv-act="open" data-dir="${PCL.esc(w.dir)}">打开</button>
                 <button class="btn small danger-ghost" data-sv-act="del" data-dir="${PCL.esc(w.dir)}" data-alias="${w.isAlias ? '1' : '0'}">删除</button>
               </div>
@@ -397,9 +401,9 @@
               <div class="sv-sub"><span>${PCL.fmtSize(b.size)}</span><span title="${PCL.esc(new Date(b.createdAt || b.mtime || 0).toLocaleString('zh-CN'))}">${shortTime(b.createdAt || b.mtime)}</span><span class="ellipsis" title="${PCL.esc(b.file || '')}">${PCL.esc(b.file || '')}</span></div>
             </div>
             <div class="sv-actions">
-              <button class="btn small primary" data-sv-act="restore" data-file="${PCL.esc(b.file)}">${Icons.refresh}还原</button>
+              <button class="btn small primary" data-sv-act="restore" data-file="${PCL.esc(b.file)}" ${restoreBusy ? 'disabled' : ''}>${restoreBusy === String(b.file) ? '还原中…' : `${Icons.refresh}还原`}</button>
               <button class="btn small" data-sv-act="bkopen" data-file="${PCL.esc(b.file)}">位置</button>
-              <button class="btn small danger-ghost" data-sv-act="bkdel" data-file="${PCL.esc(b.file)}">删除</button>
+              <button class="btn small danger-ghost" data-sv-act="bkdel" data-file="${PCL.esc(b.file)}" ${restoreBusy ? 'disabled' : ''}>删除</button>
             </div>
           </div>`
         )
@@ -479,20 +483,32 @@
         } else if (act === 'openBackup') {
           PCL.openDir('打开备份目录', () => API.saves.openBackupDir());
         } else if (act === 'import') {
+          if (pd.savesImportBusy) return;
           const old = btn.innerHTML;
+          pd.savesImportBusy = true;
           btn.disabled = true;
           btn.textContent = '选择文件…';
+          let refreshed = false;
           try {
             const r = await API.saves.import();
             if (r && r.canceled) return;
             if (r && r.ok === false) throw new Error(r.error || '导入失败');
+            pd.savesImportBusy = false;
             PCL.toast(`已导入存档「${(r && r.name) || '未命名'}」`, 'success', 3600);
+            refreshed = true;
             await loadSaves(state, true);
           } catch (e) {
+            pd.savesImportBusy = false;
             PCL.toast(safeErr(e, '导入失败'), 'error', 5200);
           } finally {
-            btn.disabled = false;
-            btn.innerHTML = old;
+            pd.savesImportBusy = false;
+            if (btn.isConnected) {
+              btn.disabled = false;
+              btn.innerHTML = old;
+            } else if (!refreshed && onSavesPage(state)) {
+              // 选择文件或导入期间发生过重绘/切换页签：按清空后的互斥状态重建入口
+              await PCL.render();
+            }
           }
         }
       })
@@ -505,18 +521,32 @@
         const file = btn.dataset.file || '';
         const isAlias = btn.dataset.alias === '1';
         if (act === 'backup') {
+          // 备份包按时间戳命名且会写 backups/saves：全局互斥，重绘后仍保持禁用
+          if (pd.savesBackupBusy) return;
           const old = btn.innerHTML;
+          pd.savesBackupBusy = true;
+          pd.savesBackupDir = dir;
           btn.disabled = true;
           btn.innerHTML = '备份中…';
+          PCL.$$('[data-sv-act="backup"]', root).forEach((b) => { b.disabled = true; });
           try {
             const r = await API.saves.backup(dir);
             if (r && r.ok === false) throw new Error(r.error || '备份失败');
+            pd.savesBackupBusy = false;
+            pd.savesBackupDir = '';
             PCL.toast(`已备份：${(r && r.name) || ''}`, 'success', 3600);
             await loadSaves(state, true);
           } catch (e) {
+            pd.savesBackupBusy = false;
+            pd.savesBackupDir = '';
             PCL.toast(safeErr(e, '备份失败'), 'error', 5200);
-            btn.disabled = false;
-            btn.innerHTML = old;
+            if (btn.isConnected) {
+              btn.disabled = false;
+              btn.innerHTML = old;
+              PCL.$$('[data-sv-act="backup"]', root).forEach((b) => { b.disabled = false; });
+            } else if (onSavesPage(state)) {
+              await PCL.render();
+            }
           }
         } else if (act === 'open') {
           PCL.openDir('打开存档', () => API.saves.open(dir));
@@ -540,20 +570,30 @@
             }
           }, '删除');
         } else if (act === 'restore') {
+          if (pd.savesRestoreBusy) return;
           PCL.confirm('还原备份', '备份会作为一个新存档导入，不会覆盖现有世界。确定还原吗？', async () => {
+            if (pd.savesRestoreBusy) return;
+            pd.savesRestoreBusy = file;
+            // 确认弹窗关闭后立即重绘：禁用全部还原与删除备份入口，重绘后也只允许一个还原任务
+            if (onSavesPage(state)) await PCL.render();
             try {
               const r = await API.saves.restore(file);
               if (r && r.ok === false) throw new Error(r.error || '还原失败');
+              pd.savesRestoreBusy = '';
               PCL.toast(`已还原为「${(r && r.name) || ''}」`, 'success', 3600);
               await loadSaves(state, true);
             } catch (e) {
+              pd.savesRestoreBusy = '';
               PCL.toast(safeErr(e, '还原失败'), 'error', 5200);
+              if (onSavesPage(state)) await PCL.render();
             }
           }, '还原');
         } else if (act === 'bkopen') {
           PCL.openDir('在文件夹中显示备份', () => API.saves.openBackup(file));
         } else if (act === 'bkdel') {
+          if (pd.savesRestoreBusy) return;
           PCL.confirm('删除备份', '备份文件会被移到系统回收站。确定删除吗？', async () => {
+            if (pd.savesRestoreBusy) return;
             try {
               const r = await API.saves.removeBackup(file);
               PCL.toast(r && r.trashed === false ? '系统回收站不可用，备份已移到 .spl-trash' : '备份已移到回收站', 'success', 3600);
