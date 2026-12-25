@@ -1,8 +1,8 @@
 {
-  "version": "1.5.96",
-  "notes": "修复设置页导出/导入配置连点重复弹出选择器、服务器全部测速进行中重复请求同一批地址、离开截图页或切换页签后仍在后台请求旧缩略图、加载器安装期间仍可切换加载器/修改名称并可能重复安装，以及版本设置页取消导出误弹错、导出失败提示残留 Electron IPC 前缀的问题：settings.js 配置备份按钮接入 bindOnceClick；more.js 为全部测速增加整批互斥与批次校验、为缩略图队列增加页面/列表存活检查；versions.js 安装期间锁定加载器下拉框与名称输入框并仅在失败时恢复，导出取消静默结束、异常统一清理前缀。ui-smoke 147→152 步，新增 5 个用例并在 1.5.95 旧代码上全部复现失败；源码/asar/源码包/完整包/网页版 152 步界面冒烟、32 组离线回归四环境、91 个 JS 语法检查、1.21.4 真实网络自检与 verify-release 12/12、14/14 全部通过。",
-  "url": "https://aka.doubaocdn.com/s/V1ccmzywUv",
-  "sha256": "ba633798304212e8af11c43a84bd56967fd5814360acbf4174f6ead16b07d235",
-  "size": 105196736,
+  "version": "1.5.97",
+  "notes": "修复下载页加载器安装向导安装期间仍可修改游戏版本/加载器版本/名称并在切换版本后重新启用安装按钮、整合包本地与在线安装缺少统一互斥导致并发安装、Java 管理弹窗可同时下载多个版本或切换默认 Java、联机页开始扫描/停止监听与设置页自动寻找 Java 按钮连续点击并发触发的问题：download.js 为向导增加控件锁定与 packInstallBusy/packInstallingId 全局互斥；settings.js 为 Java 下载增加 installing 锁并禁用全部版本按钮、为自动寻找 Java 增加进行中状态；multiplayer.js 为监听开始/停止增加 lanBusy 禁用与状态文案。ui-smoke 152→157 步，新增 5 个用例并在 1.5.96 旧代码上全部复现失败；源码/asar/源码包/完整包/网页版 157 步界面冒烟、32 组离线回归四环境、91 个 JS 语法检查、1.21.4 真实网络自检与 verify-release 12/12、14/14 全部通过。",
+  "url": "https://aka.doubaocdn.com/s/2ZsbUZz5dC",
+  "sha256": "a8fc7a85b3d2c14dda4c62c7aec030784c62dc37603bc93094bdc74ba577c8cb",
+  "size": 105198466,
   "publishedAt": "2026-12-25"
 }
