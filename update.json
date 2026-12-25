@@ -1,8 +1,8 @@
 {
-  "version": "1.5.99",
-  "notes": "修复设置页 AI 刷新模型与测试连接可并发、切换页签重绘后按钮恢复且模型列表丢失；配置导出/导入未互斥另一按钮且重绘后可再次触发；版本详情文件自检修复中切页重绘可重复修复且结果丢失；截图删除确认后其他删除仍可点击并并发刷新；服务器列表添加/编辑保存与删除期间仍可打开新弹窗或并发读改写 servers.dat 的问题：settings.js 增加 aiActionBusy、configBackupBusy 与模型结果页面数据；versions.js 增加 versionRepairBusy/versionRepairResult 并清理失败提示；more.js 增加 shotDeleteBusy 与 serversMutationBusy 统一锁定截图删除和服务器增删改。ui-smoke 163→169 步，新增 6 个用例并在 1.5.98 旧代码上全部复现失败；源码/asar/源码包/完整包/网页版 169 步界面冒烟、32 组离线回归四环境、91 个 JS 语法检查、1.21.4 真实网络自检与 verify-release 12/12、14/14 全部通过。",
-  "url": "https://aka.doubaocdn.com/s/VQ2XeGMO7p",
-  "sha256": "677f21d7a12e2de90ef19f7fb11746e58a903efd3758f9a4810a9ba9d53d689f",
-  "size": 105205911,
+  "version": "1.5.100",
+  "notes": "修复版本选择页文件夹切换/添加/新建/移除/刷新与选用/收藏/删除/复制操作未统一互斥、重绘后局部禁用状态丢失可并发写配置，以及版本管理页刷新/选用/复制/删除重入；同时修复无响应体下载提前创建并销毁写流，异步 open 偶发以 w 截断刚落盘文件、校验 size mismatch 并重复请求的问题：select.js 增加页面级 vselActionBusy 统一锁定全部文件夹与版本操作并保留重绘禁用态；versions.js 增加页面级 verPageBusy 锁定刷新及全部行内操作；core/net.js 仅在流式响应时创建写流，无响应体直接 writeFile/appendFile。ui-smoke 169→175 步，新增 6 个用例并在 1.5.99 旧代码上全部复现失败；net-test 42→43 项，无响应体下载用例在旧代码第 39 次复现 size mismatch 0/131072；修复后源码/asar/源码包/完整包/网页版 175 步界面冒烟、32 组 957 项离线回归四环境、91 个 JS 语法检查、1.21.4 真实网络自检与 verify-release 12/12、14/14 全部通过。",
+  "url": "https://aka.doubaocdn.com/s/Hmiva9WpI7",
+  "sha256": "44fcdc547d9c2b9b1f56afddb1719edae000c09b3d518743c9d095988e3154e4",
+  "size": 105209173,
   "publishedAt": "2026-12-25"
 }
