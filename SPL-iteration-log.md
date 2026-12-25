@@ -3429,3 +3429,37 @@
   - `update.json` 中 `bootstrap` 字段为附加信息，SPL 应用内自动更新仍按顶层 version/size/sha256/url 下载完整包，不受影响；豆包 CDN 短链后续会过期，引导器已内置 GitHub Release 直链回退，下载站/update.json 仍需按惯例重新上传同步。
   - 应用本体其余历史边界（Windows 实机 NTFS junction、`shell.trashItem`、跨盘复制与更新替换脚本、Minecraft/Forge/NeoForge/OptiFine 实装、移动端 390px 布局、外部网络偶发 503/超时/限速等）保持原状。
 - 本轮结束：2026-12-25 23:59（自 2026-12-25 23:25 起实际迭代约 34 分钟）。
+
+### 1.5.104：引导器分片下载与旧版本缓存自动清理
+
+- 起始检查（2026-12-26 00:04）：`HEAD=origin/main=95691b6`（`Log 1.5.103 iteration`），工作区干净，上一轮发布 1.5.103 与引导器 0.1.0；本轮针对上轮遗留的两个问题继续优化引导器（不改应用业务逻辑）：① 旧版本 `app-<版本>` 缓存不自动清理，多次升级会累积约 230 MB/版本；② 100 MB 运行时下载仅单连接，弱网/限速环境下缺少分片与失败回退策略。
+- 本轮实现（`source/bootstrap/` 升级至 0.2.0，仍为 Go 1.23 标准库、Windows x64 单 EXE）：
+  - 并发分片下载：运行时 ≥ 8 MB 时先用 `Range: bytes=0-0` 探测并校验 `Content-Range`；支持时分片为 1–8 个独立临时文件并发下载，每片校验 HTTP 206、`Content-Range` 起止与总大小、`Content-Length` 和实际字节数，全部完成后按顺序合并为最终 zip 并整体校验大小与 SHA-256；服务器不支持 Range、任一分片失败或校验失败时自动回退单连接重试；新增 `-parallel <N>`（默认 4，`1` 关闭分片，>8 自动收敛到 8），分片文件与临时 zip 失败时自动清理。
+  - 旧缓存自动清理：新增 `cleanupOldVersions`，在目标版本准备完成或直接命中缓存后运行；按语义版本比较删除低于当前目标的 `app-<旧版本>`，删除修改时间超过 1 小时的残留 `app-*.tmp-*` 解压目录与超过 2 小时的残留 `payload-*.zip`/`payload-*.zip.part*`；不删除比目标更新的缓存、目标自身或有效期内的并发临时文件；删除失败（如旧版本仍被占用）只打印提示、不影响启动和安装。
+  - 内置回退常量更新为 1.5.104（105,214,624 B，SHA-256 `53e1115e…`，顶层 `StartPro-Launcher-1.5.104`，CDN `rP8qnaLfrQ` + GitHub Release 直链）；`bootstrapVersion=0.2.0`；README 更新工作流程、`-parallel` 参数与发布联动说明。
+  - 版本升级：15 个含版本号文件升到 1.5.104；两份 `README.md` 逐字节一致（新增 `## v1.5.104 优化：引导器分片下载与旧缓存自动清理`，原 1.5.103 节保留为历史）；`运行说明.txt` 更新引导器步骤；`node scripts/build-web.js` 重建 `StartPro-Web.html`（752,087 B，SHA-256 `437bae617c6045c5ae423100bee939928707e3222e2401eb49523419d15d1044`）。
+- 测试与验证（全部通过）：
+  - Go 测试：`go vet ./...`、`go test -race -count=1 ./...` 18/18 通过（源码与从源码包解压的 `.spl15104-src-unzip/bootstrap` 均通过，日志 `spl15104-bootstrap-gotest.log`、`spl15104-bootstrap-srcunzip-gotest.log`）。新增用例覆盖：9 MB 分片下载内容一致且恰好 1 次探测 + 4 个 Range 请求、不支持 Range 自动回退单连接、分片失败自动回退单连接并清理临时片、分片 SHA-256 不符清理全部 part/zip、`Content-Range` 解析校验、版本比较、旧版本/陈旧临时文件清理且保留更新版本与新鲜临时文件、升级安装后自动清理旧版本。
+  - 应用本体回归：91 个 JS `node --check`、JSON 解析、`git diff --check` 通过；32 组离线回归 957 PASS、`GROUPS_PASS=32 GROUPS_FAIL=0`（`spl15104-tests-src.log`）；界面冒烟 181 步源码与 asar 解包两环境均通过，RC=0（`spl15104-ui-src.log`、`spl15104-ui-asar.log`）。
+  - asar 与发行完整性：`.spl15104-app.asar` 1,870,722 B，SHA-256 `912eaa19636dbfb2f56fe4089e83c2edcccf46188c3b8448d02c1f0ae532c58a`，`verify-release` asar 12/12（`spl15104-verify-asar.log`）；发行目录 14/14（`spl15104-verify-stage.log`）；完整包解压 14/14（`spl15104-verify-fullzip.log`，与发行目录 `diff -qr` 一致）；Release 回下载解压 14/14（`spl15104-verify-release-download.log`），与发行目录 `diff -qr` 0 字节（`spl15104-diff-release-full.log`）。
+  - VM 速度对比与模式验证（当前 VM 到豆包 CDN 带宽很快，网络本身波动明显）：旧 1.5.103 单连接端到端 3.4–5.9 秒；新 0.2.0 分片 4 连接在项目目录端到端 4.5–4.8 秒，`-parallel 1` 5.36 秒，`-parallel 2` 7.54 秒，`-parallel 8` 4.83 秒，`-parallel 999`（收敛为 8）7.45 秒，均校验通过且 asar/exe 与发行目录 `cmp` 一致；首次分片实现曾因多协程并发 `WriteAt` 同一文件在共享挂载上耗时 8–12 秒，改为独立分片文件后合并后恢复到 4.5–4.8 秒。缓存二次 `-prepare` 命中 1.9–4.1 秒（其中 4 秒来自当次 Pages 503 等待），离线（代理指向不可用端口）命中缓存 38 ms 并正确回退上次缓存清单。
+  - 真实升级链路（`.spl15104-upgrade-chain`）：预置旧 `app-1.5.103`、更旧 `app-1.5.101`、陈旧 `app-1.5.102.tmp-999` 与 `payload-1.5.101-99.zip`；用 0.1.0 旧引导器（/tmp 从 `95691b6` 编译）读取线上清单，前两次遇到 Pages 503 回退内置 1.5.103 命中旧缓存，第三次成功发现 1.5.104 并下载校验解压耗时 7.8 秒（旧缓存全部保留）；再运行 0.2.0 引导器 `-prepare` 命中 1.5.104 缓存耗时 1.918 秒，输出 `已清理旧缓存：app-1.5.101、app-1.5.102.tmp-999、app-1.5.103、payload-1.5.101-99.zip`，`-check` 输出 `READY …/app-1.5.104`，asar 与 exe 对发行目录 `cmp` 通过。
+  - 最终线上清单端到端（`.spl15104-e2e-final`）：0.2.0 引导器读取线上 `update.json` 发现 1.5.104，默认 4 连接分片下载 105,214,624 B、校验 `53e1115eb4e9…`、解压 26 个文件写入 `app-1.5.104`，耗时 4.974 秒；`-check` 输出 `READY`；`last-manifest.json` 写入 1.5.104 清单；asar 与 exe 均与发行目录 `cmp` 一致（`ASAR_CMP_OK`、`EXE_CMP_OK`）。
+  - 平台说明：本轮多环境列表仅有云主机 VM（用户设备切到移动端），未进行 Windows 实机复测；Windows 版 `StartPro-Bootstrap-1.5.104.exe` 交叉编译为 PE32+ x86-64 控制台程序（5,899,776 B，`go version -m` 确认 GOOS=windows/GOARCH=amd64/CGO_ENABLED=0/trimpath），Windows 专用控制台代码本轮未改动，核心下载/清理逻辑已在 VM 上以同一份 Go 代码实测。
+- 构建与发布：
+  - 功能提交 `9a71761545aa968f485581f5f50f5f3deb50638d`（`Bootstrap parallel download and old cache cleanup for 1.5.104`，21 files changed，773 insertions/64 deletions）；附注标签 `v1.5.104`（tag 对象 `8092c1a65540112ad177edbcab0100f959130d90`）；`git push origin main` 与 `git push origin v1.5.104` 成功（`spl15104-push-main.log`、`spl15104-push-tag.log`）。
+  - GitHub Release `v1.5.104` 创建成功：非 draft/非 prerelease，`published_at=2026-12-25T16:28:05Z`（北京时间 2026-12-26 00:28:05），四附件均 `uploaded`（`spl15104-gh-release.log`、`spl15104-gh-release-view.json`）；URL `https://github.com/ACMagnus/StartPro-Launcher/releases/tag/v1.5.104`。
+  - 产物：`StartPro-Launcher-1.5.104.zip` 105,214,624 B，SHA-256 `53e1115eb4e9fc65f41b4e41037da2e7a63df766a370a2847adc4fe63e34cbfc`；`StartPro-Launcher-1.5.104-source.zip` 1,336,771 B（123 文件，含最终版 bootstrap），SHA-256 `e5869d00402ec702f869d6d12265e126afdc98f9e15a1acd43851e2ecfde0cf2`；`StartPro-Bootstrap-1.5.104.exe` 5,899,776 B（约 5.63 MB，较 0.1.0 增加 49,152 B），SHA-256 `95d506b982fedca4ec177c8b20479cdf2c6bb94b948357843e5cb7d4a59dfd4b`；`StartPro-Launcher-1.5.104-SHA256SUMS.txt` 296 B，SHA-256 `57f9292ff6f59a052b3917128fd27d7c03a597d07eda1127872eabb9514d14a3`。
+- 下载站同步与豆包 CDN 镜像（提交 `35312b9bebcc55ec8107acbb61ede0cd5bb95bf2`，`Sync download site for 1.5.104`，3 files changed，45 insertions/35 deletions，已推送）：
+  - 豆包 CDN 上传并实测 `cmp` 一致（`.spl15104-cdn-check`）：完整包 `https://aka.doubaocdn.com/s/rP8qnaLfrQ`、源码包 `https://aka.doubaocdn.com/s/50Heo0wzto`、校验文件 `https://aka.doubaocdn.com/s/2tWZhx5oOn`、引导器 `https://aka.doubaocdn.com/s/11MpdRg42N`；完整包 Range 前 1024 字节一致（`FULL_CMP_OK/SOURCE_CMP_OK/SUMS_CMP_OK/BOOTSTRAP_CMP_OK/RANGE_CMP_OK`）。
+  - `site-repo/index.html` 458,441 B，SHA-256 `6e2dedacfe25840f5d2d3d8390a9c6bc464afd35b199e789535cd20ef0f13298`：导航/首屏/下载卡切到 1.5.104，主文案标签「引导器分片下载 旧缓存自动清理」；下载说明、侧栏步骤与三行 SHA-256 更新为 0.2.0 分片下载、旧缓存自动清理与 1.5.104 哈希；新增 1.5.104 当前日志卡、1.5.103 降级为「版本回顾」，旧 CDN/旧哈希全部清零，全页唯一 current 卡。
+  - `site-repo/update.json` 988 B，SHA-256 `859a11d169d6085d3430737577325aec0c7953afb0394e2ecc8f82d4dcdee48b`：version 1.5.104、size 105214624、sha256 `53e1115e…`、url `rP8qnaLfrQ`、publishedAt 2026-12-26，`bootstrap` 字段更新为 0.2.0 / `11MpdRg42N` / `95d506b9…` / 5,899,776 B；`SHA256SUMS.txt` 296 B 与 dist 一致（SHA-256 `57f9292f…`）。
+- 发布后复核：
+  - GitHub Pages 前期多次间歇 503（含清单请求），重试后 `.spl15104-pages-check` 三文件 HTTP 200 且与本地逐字节一致（`PAGES_OK_index.html/update.json/SHA256SUMS.txt`）；线上 `update.json` 解析 version 1.5.104/size 105214624/sha256 `53e1115e…`/bootstrap 0.2.0/5899776 通过；页面唯一 current 卡且包含新引导器文案与三个新 CDN 短链（`PAGES_CONTENT_OK`）。
+  - GitHub Release 四附件回下载至 `.spl15104-release-download`，与 `.spl15104-dist` 全部 `CMP_OK`，`sha256sum -c` 三文件 OK（`spl15104-gh-download.log`）；Release 完整包解压验证 14/14。
+- 遗留问题：
+  - 引导器体积 5.63 MB（并行分片代码增加约 48 KB），仍不是最初预估的约 1 MB；要显著减小可评估 UPX 或改用 WinHTTP/WinInet，但需 Windows 实机回归，暂不冒险；首次运行仍需下载约 100 MB Electron 运行时，真正几 MB 初始包需更换运行时。
+  - 分片下载在 VM 当前高速 CDN 下相对单连接没有稳定加速（有时略慢，网络本身波动明显），其价值主要在单连接受限/弱网环境下的多连接与自动回退；如用户网络反而变慢可加 `-parallel 1` 关闭分片；分片期间会临时占用额外约一份压缩包大小的临时磁盘空间（完成后自动释放）。
+  - 本轮仅有 VM 环境，Windows 实机未复测 0.2.0（交叉编译 PE、逻辑在 Linux 实测通过）；下轮 Windows 环境在线时应补一次真机下载、启动与旧缓存清理回归。
+  - 控制台进度窗口、无代码签名、仅 Windows x64、缓存清理不删除比目标更新的版本、占用中的旧目录会留待下次清理、豆包 CDN 短链会过期、应用本体历史边界（Windows NTFS junction、shell.trashItem、跨盘复制与更新替换脚本、Minecraft/Forge/NeoForge/OptiFine 实装、移动端 390px 布局、Pages 偶发 503 等）仍在。
+- 本轮结束：2026-12-26 00:35（自 2026-12-26 00:04 起实际迭代约 31 分钟）。
