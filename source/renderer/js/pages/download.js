@@ -148,21 +148,27 @@
       bannerDesc = `已自动高亮 ${gv} 对应的官方包，点「下载到 mods」会直接装进当前版本的 mods 文件夹。`;
     }
 
+    const starBusy = !!state.pageData.starMoonBusy;
+    const starBusyMc = String(state.pageData.starMoonBusyMc || '');
     const rows = STAR_MOON.map((x) => {
       const isCur = !!gv && x.mc === gv;
       const reason = blocked(x);
       const label = shortLabel(x);
+      const isBusyRow = starBusy && String(x.mc) === starBusyMc;
+      const disabledTitle = starBusy
+        ? (isBusyRow ? '正在下载，请稍候' : '其他彗星端下载进行中，请稍候')
+        : reason;
       const tags = [];
       if (x.latest) tags.push('<em class="sm-chip hot">最新</em>');
       if (x.alias) tags.push(`<em class="sm-chip alias">共用 ${PCL.esc(x.pkg)} 包</em>`);
       else if (x.note) tags.push(`<em class="sm-chip note">${PCL.esc(x.note)}</em>`);
       if (isCur) tags.push('<em class="sm-chip cur">当前版本</em>');
-      return `<div class="sm-row ${isCur ? 'current' : ''} ${reason ? 'blocked' : ''}" data-sm-row="${PCL.esc(x.mc)}">
+      return `<div class="sm-row ${isCur ? 'current' : ''} ${reason ? 'blocked' : ''}${isBusyRow ? ' busy' : ''}" data-sm-row="${PCL.esc(x.mc)}" aria-disabled="${reason || starBusy ? 'true' : 'false'}">
         <div class="sm-ver"><span>${PCL.esc(x.mc)}</span>${tags.join('')}</div>
         <div class="sm-build">${PCL.esc(x.build)}${x.alias ? `<small>star-moon-${PCL.esc(x.pkg)}.jar</small>` : ''}</div>
         <div class="sm-java">Java ${x.java}</div>
         <div class="sm-size">${(x.size / 1048576).toFixed(1)} MB</div>
-        <button type="button" class="btn small primary sm-btn" data-sm-download="${PCL.esc(x.mc)}" data-sm-pkg="${PCL.esc(x.pkg)}"${reason ? ` disabled title="${PCL.esc(reason)}"` : ''}>${Icons.download}<span>${PCL.esc(label)}</span></button>
+        <button type="button" class="btn small primary sm-btn" data-sm-download="${PCL.esc(x.mc)}" data-sm-pkg="${PCL.esc(x.pkg)}"${reason || starBusy ? ' disabled' : ''}${disabledTitle ? ` title="${PCL.esc(disabledTitle)}"` : ''}>${Icons.download}<span>${PCL.esc(isBusyRow ? '下载中…' : label)}</span></button>
       </div>`;
     }).join('');
 
@@ -204,8 +210,12 @@
 
   function mountHelper(root, state) {
     PCL.$('#btnStarMoonSite', root)?.addEventListener('click', () => PCL.openExternal(STAR_MOON_SITE, '打开 Star Moon 官网'));
+    const pd = state.pageData;
     PCL.$$('[data-sm-download]', root).forEach((btn) =>
       btn.addEventListener('click', async () => {
+        // 彗星端会写入当前版本的 mods 并清理旧的 star-moon 包：页面级互斥，重绘或切换内容标签后仍保持禁用，
+        // 避免重复点击或切走再回来时并发下载同一 jar，互相覆盖/清理对方的文件。
+        if (pd.starMoonBusy) return;
         if (btn.disabled) return;
         const mc = btn.dataset.smDownload;
         const pkg = btn.dataset.smPkg;
@@ -216,11 +226,23 @@
           PCL.toast(reason, 'warn', 4200);
           return;
         }
-        const label = btn.querySelector('span');
-        const oldText = label ? label.textContent : btn.textContent;
-        btn.disabled = true;
-        if (label) label.textContent = '下载中…';
-        else btn.textContent = '下载中…';
+        pd.starMoonBusy = true;
+        pd.starMoonBusyMc = String(mc);
+        PCL.$$('[data-sm-download]', root).forEach((b) => {
+          b.disabled = true;
+          const same = b === btn;
+          b.title = same ? '正在下载，请稍候' : '其他彗星端下载进行中，请稍候';
+          const row = b.closest('.sm-row');
+          if (row) {
+            row.classList.toggle('busy', same);
+            row.setAttribute('aria-disabled', 'true');
+          }
+          const span = b.querySelector('span');
+          if (same) {
+            if (span) span.textContent = '下载中…';
+            else b.textContent = '下载中…';
+          }
+        });
         try {
           const v = PCL.currentVersion();
           const versionId = (v && v.id) || state.settings.version || '';
@@ -231,13 +253,11 @@
           if (r.removed && r.removed.length) msg += `，并替换旧包 ${r.removed.join('、')}`;
           PCL.toast(msg, 'success', 3600);
         } catch (e) {
-          PCL.toast(lwErr(e), 'error', 5200);
+          PCL.toast('下载失败：' + PCL.errorText(e), 'error', 5200);
         } finally {
-          if (btn.isConnected) {
-            btn.disabled = false;
-            if (label) label.textContent = oldText;
-            else btn.textContent = oldText;
-          }
+          pd.starMoonBusy = false;
+          pd.starMoonBusyMc = '';
+          if (state.page === 'download' && (state.pageData.dlTab || 'auto') === 'helper') await PCL.render();
         }
       })
     );

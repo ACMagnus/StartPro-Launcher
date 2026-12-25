@@ -375,6 +375,8 @@
 
   /* ---------------------- 账号管理弹窗 ---------------------- */
   let accountManageOpen = false;
+  let accountDeleteBusy = false;
+  let accountDeleteId = '';
   function manageAccountsModal() {
     if (accountManageOpen) return;
     accountManageOpen = true;
@@ -386,12 +388,13 @@
       return `<div class="acc-manage-list">${list
         .map((a) => {
           const cur = a.id === curId;
+          const busyRow = accountDeleteBusy && accountDeleteId === a.id;
           return `<div class="acc-manage-row">
             <div class="acc-manage-main">
               <div class="bold ellipsis">${PCL.esc(a.name)} ${cur ? '<span class="tag">当前</span>' : ''}</div>
               <div class="tiny muted ellipsis" title="${PCL.esc(a.server || '')}">${PCL.esc(typeLabel(a))}${a.server ? ' · ' + PCL.esc(a.server) : ''}</div>
             </div>
-            <button class="btn small danger-ghost" data-acc-del="${PCL.esc(a.id)}">删除</button>
+            <button class="btn small danger-ghost" data-acc-del="${PCL.esc(a.id)}" ${accountDeleteBusy ? 'disabled' : ''}>${busyRow ? '删除中…' : '删除'}</button>
           </div>`;
         })
         .join('')}</div>
@@ -401,16 +404,22 @@
       title: '账号管理',
       width: 520,
       body: `<div id="accManageList">${listHtml()}</div>`,
-      footer: `<button class="btn" data-close>关闭</button><button class="btn primary" id="accManageAdd">添加账号</button>`,
+      footer: `<button class="btn" data-close>关闭</button><button class="btn primary" id="accManageAdd" ${accountDeleteBusy ? 'disabled' : ''}>${accountDeleteBusy ? '删除账号中…' : '添加账号'}</button>`,
       onClose: () => {
         accountManageOpen = false;
       },
       onMount: (wrap, close) => {
         const box = wrap.querySelector('#accManageList');
+        const addBtn = wrap.querySelector('#accManageAdd');
         const paint = () => {
           box.innerHTML = listHtml();
+          if (addBtn) {
+            addBtn.disabled = !!accountDeleteBusy;
+            addBtn.textContent = accountDeleteBusy ? '删除账号中…' : '添加账号';
+          }
           PCL.$$('[data-acc-del]', box).forEach((btn) => {
             btn.addEventListener('click', () => {
+              if (accountDeleteBusy) return;
               const id = btn.dataset.accDel;
               const target = (PCL.state.accounts || []).find((a) => a.id === id);
               if (!target) return;
@@ -418,6 +427,12 @@
                 '删除账号',
                 `确定删除账号「${target.name}」吗？${target.type === 'offline' ? '离线账号可随时用相同用户名重新添加。' : '之后需要重新登录。'}`,
                 async () => {
+                  if (accountDeleteBusy) return;
+                  // 删除账号会改写账号列表与当前账号配置：同一时间只允许一个删除，重绘/关窗重开后仍保持禁用
+                  accountDeleteBusy = true;
+                  accountDeleteId = id;
+                  if (document.body.contains(box)) paint();
+                  let changed = false;
                   try {
                     const list = await API.accounts.remove(id);
                     PCL.state.accounts = Array.isArray(list) ? list : await API.accounts.list();
@@ -426,11 +441,15 @@
                     if (!PCL.state.accounts.some((a) => a.id === PCL.state.settings.account)) {
                       PCL.state.settings.account = PCL.state.accounts[0] ? PCL.state.accounts[0].id : '';
                     }
+                    changed = true;
                     PCL.toast(`已删除账号 ${target.name}`, 'success', 2400);
-                    if (document.body.contains(box)) paint();
-                    if (PCL.state.page === 'home') PCL.render();
                   } catch (e) {
-                    PCL.toast('删除账号失败：' + String(e.message || e).replace(/^Error invoking remote method .*?: /, ''), 'error', 4500);
+                    PCL.toast('删除账号失败：' + PCL.errorText(e), 'error', 4500);
+                  } finally {
+                    accountDeleteBusy = false;
+                    accountDeleteId = '';
+                    if (document.body.contains(box)) paint();
+                    if (changed && PCL.state.page === 'home') PCL.render();
                   }
                 },
                 '删除'
@@ -439,7 +458,8 @@
           });
         };
         paint();
-        wrap.querySelector('#accManageAdd')?.addEventListener('click', () => {
+        addBtn?.addEventListener('click', () => {
+          if (accountDeleteBusy) return;
           close();
           addAccountModal();
         });

@@ -573,6 +573,9 @@
       const contentBusy = !!contentAction;
       const exportAction = String(pd.versionExportBusy || '');
       const repairBusyId = String(pd.versionRepairBusy || '');
+      const renameBusyId = String(pd.versionRenameBusy || '');
+      // 导出、文件修复、内容启停/删除、重命名都会读写同一个版本目录：共用页面级互斥，切页签重绘后仍保持禁用
+      const fileBusy = contentBusy || !!exportAction || !!repairBusyId || !!renameBusyId;
       const repairResult = pd.versionRepairResult && pd.versionRepairResult.id === id ? pd.versionRepairResult.text : '';
       const s = state.settings || {};
       const info = pd.appInfo || {};
@@ -613,7 +616,7 @@
                 <div class="vd-over-sub">${PCL.esc(v.loader || '原版')} · ${PCL.fmtSize(v.size)} · ${v.mods ? v.mods + ' 个 Mod' : '无 Mod'}</div>
               </div>
               <div class="vd-over-actions">
-                <button class="btn small" id="vdRename">${Icons.copy}重命名</button>
+                <button class="btn small" id="vdRename" ${fileBusy ? 'disabled' : ''}>${Icons.copy}${renameBusyId === id ? '重命名中…' : '重命名'}</button>
                 <button class="btn small" id="vdOpenDir2">${Icons.folder}打开版本目录</button>
               </div>
             </div>
@@ -633,11 +636,13 @@
                     ? pd.versionRepairText || '正在逐个检查版本文件，缺失的会自动补全…'
                     : repairBusyId
                       ? '其他版本正在检查修复，请稍候…'
-                      : repairResult || '检查客户端 jar、依赖库、资源索引与资源文件，缺什么补什么。'
+                      : fileBusy
+                        ? '其他版本文件操作进行中，请稍候…'
+                        : repairResult || '检查客户端 jar、依赖库、资源索引与资源文件，缺什么补什么。'
                 )}</div>
               </div>
-              <button class="btn small" id="vdRepair" ${repairBusyId ? 'disabled' : ''}>${Icons.wrench}${
-                repairBusyId === id ? '检查中…' : repairBusyId ? '其他版本修复中…' : '检查并修复'
+              <button class="btn small" id="vdRepair" ${fileBusy ? 'disabled' : ''}>${Icons.wrench}${
+                repairBusyId === id ? '检查中…' : repairBusyId ? '其他版本修复中…' : fileBusy ? '其他操作进行中…' : '检查并修复'
               }</button>
             </div>
           </div>`;
@@ -699,8 +704,8 @@
             <div class="card-title">内容管理
               <span class="sub" style="margin-left:7px">${items.length} 个文件${kind === 'mods' ? '' : ' · ' + curKind.label}</span>
               <div style="margin-left:auto;display:flex;gap:6px">
-                <button class="btn small" id="vdContentEnableAll" ${contentBusy ? 'disabled' : ''}>${contentAction === `all:${kind}:enable` ? '启用中…' : '全部启用'}</button>
-                <button class="btn small" id="vdContentDisableAll" ${contentBusy ? 'disabled' : ''}>${contentAction === `all:${kind}:disable` ? '禁用中…' : '全部禁用'}</button>
+                <button class="btn small" id="vdContentEnableAll" ${fileBusy ? 'disabled' : ''}>${contentAction === `all:${kind}:enable` ? '启用中…' : '全部启用'}</button>
+                <button class="btn small" id="vdContentDisableAll" ${fileBusy ? 'disabled' : ''}>${contentAction === `all:${kind}:disable` ? '禁用中…' : '全部禁用'}</button>
                 <button class="btn small" id="vdContentOpen">${Icons.folder}打开目录</button>
               </div>
             </div>
@@ -721,8 +726,8 @@
                             <span class="content-sub ellipsis">${PCL.esc(sub)} · ${PCL.fmtSize(it.size)}</span>
                           </span>
                           <span class="tag">${enabled ? '已启用' : '已禁用'}</span>
-                          <button class="btn small" data-content-toggle="${PCL.esc(it.name)}" data-enabled="${enabled ? '0' : '1'}" ${contentBusy ? 'disabled' : ''}>${contentAction === `toggle:${kind}:${it.name}` ? '处理中…' : enabled ? '禁用' : '启用'}</button>
-                          <button class="btn small danger" data-content-del="${PCL.esc(it.name)}" title="删除" ${contentBusy ? 'disabled' : ''}>${Icons.trash}</button>
+                          <button class="btn small" data-content-toggle="${PCL.esc(it.name)}" data-enabled="${enabled ? '0' : '1'}" ${fileBusy ? 'disabled' : ''}>${contentAction === `toggle:${kind}:${it.name}` ? '处理中…' : enabled ? '禁用' : '启用'}</button>
+                          <button class="btn small danger" data-content-del="${PCL.esc(it.name)}" title="删除" ${fileBusy ? 'disabled' : ''}>${Icons.trash}</button>
                         </div>`;
                       })
                       .join('')
@@ -738,8 +743,8 @@
             <div class="set-row"><label>版本目录</label><input class="input" value="${PCL.esc(detail.dir || '')}" readonly /></div>
             <div class="set-row"><label>导出内容</label><span class="tiny muted">版本 JSON、客户端 jar、Mods 与配置（不含存档与日志）</span></div>
             <div class="row" style="gap:8px;flex-wrap:wrap">
-              <button class="btn primary" id="vdExport" ${exportAction ? 'disabled' : ''}>${exportAction === 'zip' ? '导出中…' : `${Icons.package}导出为 ZIP 压缩包`}</button>
-              <button class="btn" id="vdExportPack" ${exportAction ? 'disabled' : ''}>${exportAction === 'pack' ? '导出中…' : `${Icons.package}导出整合包 (.mrpack)`}</button>
+              <button class="btn primary" id="vdExport" ${fileBusy ? 'disabled' : ''}>${exportAction === 'zip' ? '导出中…' : `${Icons.package}导出为 ZIP 压缩包`}</button>
+              <button class="btn" id="vdExportPack" ${fileBusy ? 'disabled' : ''}>${exportAction === 'pack' ? '导出中…' : `${Icons.package}导出整合包 (.mrpack)`}</button>
             </div>
             <div class="tiny muted mt-8">ZIP 用于备份/手动安装；.mrpack 会把 Mod、资源包、光影与配置放进 overrides，可在「下载 → 整合包」重新导入。</div>
           </div>`;
@@ -861,6 +866,8 @@
 
     async mount(root, state) {
       const id = state.params.id || state.settings.version;
+      const isDetailFileBusy = () =>
+        !!(state.pageData.versionExportBusy || state.pageData.versionRepairBusy || state.pageData.contentActionBusy || state.pageData.versionRenameBusy);
       PCL.$$('[data-vtab]', root).forEach((el) =>
         el.addEventListener('click', () => {
           state.pageData.vTab = el.dataset.vtab;
@@ -874,6 +881,7 @@
       });
       PCL.$('#vdOpenDir2', root)?.addEventListener('click', () => PCL.openDir('打开版本目录', () => API.versions.open(id)));
       PCL.$('#vdRename', root)?.addEventListener('click', () => {
+        if (isDetailFileBusy()) return;
         const body = `<div class="set-row"><label>新版本名称</label><input class="input" id="vdRenameInput" value="${PCL.esc(id)}" maxlength="80" /></div>
           <div class="tiny muted mt-8">只修改版本文件夹、JSON 与 jar 的名称，Mod、存档和独立设置都会保留。</div>
           <div class="tiny mt-8" id="vdRenameErr" style="color:var(--danger)"></div>`;
@@ -892,23 +900,32 @@
             input?.select();
             const submit = async () => {
               if (saving) return;
+              if (isDetailFileBusy()) {
+                if (err) err.textContent = '其他版本文件操作正在进行，请稍候';
+                return;
+              }
               const name = String(input?.value || '').trim();
               if (!name) { if (err) err.textContent = '请输入新版本名称'; return; }
               if (name === id) { if (err) err.textContent = '新名称和原版本相同'; return; }
               saving = true;
+              state.pageData.versionRenameBusy = id;
               saveBtn.disabled = true;
               saveBtn.textContent = '重命名中…';
+              if (state.page === 'version') await PCL.render();
               let r;
               try {
                 r = await API.versions.rename(id, name);
                 if (!r || r.ok === false) throw new Error((r && r.error) || '重命名失败');
               } catch (e) {
+                state.pageData.versionRenameBusy = '';
                 saving = false;
                 if (err) err.textContent = PCL.errorText(e);
                 saveBtn.disabled = false;
                 saveBtn.textContent = '重命名';
+                if (state.page === 'version') await PCL.render();
                 return;
               }
+              state.pageData.versionRenameBusy = '';
               // 重命名已经在磁盘生效：后续刷新列表/同步当前版本失败要独立提示，不能回灌成“重命名失败”
               close();
               PCL.toast(`已重命名为 ${r.id}`, 'success', 2400);
@@ -935,8 +952,8 @@
         });
       });
       PCL.$('#vdRepair', root)?.addEventListener('click', async (ev) => {
-        // 修复会下载/覆盖版本文件：页面级互斥，期间重绘或切到其他版本仍保持禁用，完成后结果按版本保留
-        if (state.pageData.versionRepairBusy) return;
+        // 修复会下载/覆盖版本文件：与其他版本文件操作页面级互斥，期间重绘或切到其他版本仍保持禁用，完成后结果按版本保留
+        if (isDetailFileBusy()) return;
         const btn = ev.currentTarget;
         const desc = PCL.$('#vdRepairDesc', root);
         const runningText = '正在逐个检查版本文件，缺失的会自动补全…';
@@ -1037,7 +1054,7 @@
       };
       const restoreContentActionUi = async () => {
         syncContentActionUi();
-        if (state.page === 'version' && state.pageData.vTab === 'mods') await PCL.render();
+        if (state.page === 'version') await PCL.render();
       };
       PCL.$$('[data-ckey]', root).forEach((btn) =>
         btn.addEventListener('click', () => {
@@ -1047,7 +1064,7 @@
       );
       PCL.$$('[data-content-toggle]', root).forEach((btn) =>
         btn.addEventListener('click', async () => {
-          if (state.pageData.contentActionBusy) return;
+          if (isDetailFileBusy()) return;
           const kind = state.pageData.contentKind || 'mods';
           const label = contentLabel(kind);
           const name = btn.dataset.contentToggle;
@@ -1090,12 +1107,12 @@
       );
       PCL.$$('[data-content-del]', root).forEach((btn) =>
         btn.addEventListener('click', () => {
-          if (state.pageData.contentActionBusy) return;
+          if (isDetailFileBusy()) return;
           const kind = state.pageData.contentKind || 'mods';
           const label = contentLabel(kind);
           const name = btn.dataset.contentDel;
           PCL.confirm('删除' + label, `确定删除「${name}」？此操作不可撤销。`, async () => {
-            if (state.pageData.contentActionBusy) return;
+            if (isDetailFileBusy()) return;
             state.pageData.contentActionBusy = `delete:${kind}:${name}`;
             syncContentActionUi();
             try {
@@ -1122,7 +1139,7 @@
         })
       );
       const toggleAll = async (btn, enabled) => {
-        if (!btn || btn.disabled || state.pageData.contentActionBusy) return;
+        if (!btn || btn.disabled || isDetailFileBusy()) return;
         const kind = state.pageData.contentKind || 'mods';
         const label = contentLabel(kind);
         const action = `${enabled ? '全部启用' : '全部禁用'}「${label}」`;
@@ -1227,7 +1244,7 @@
       }
 
       PCL.$('#vdExport', root)?.addEventListener('click', async (e) => {
-        if (state.pageData.versionExportBusy) return;
+        if (isDetailFileBusy()) return;
         const btn = e.currentTarget;
         const packBtn = PCL.$('#vdExportPack', root);
         const zipOrig = btn.innerHTML;
@@ -1255,15 +1272,15 @@
               livePack.disabled = false;
               livePack.innerHTML = packOrig;
             }
-          } else if (state.page === 'version' && state.pageData.vTab === 'export') {
-            // 导出期间发生过重绘：按清空后的状态重建按钮
+          } else if (state.page === 'version') {
+            // 导出期间发生过重绘或切到其他页签：按清空后的状态重建当前版本页，避免恢复后仍残留禁用状态
             await PCL.render();
           }
         }
       });
 
       PCL.$('#vdExportPack', root)?.addEventListener('click', async (e) => {
-        if (state.pageData.versionExportBusy) return;
+        if (isDetailFileBusy()) return;
         const btn = e.currentTarget;
         const zipBtn = PCL.$('#vdExport', root);
         const packOrig = btn.innerHTML;

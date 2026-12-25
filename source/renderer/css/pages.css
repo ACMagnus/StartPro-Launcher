@@ -2164,3 +2164,12 @@
 .version-row[aria-disabled="true"] .actions {
   opacity: 0.45;
 }
+
+/* 游玩辅助：彗星端下载进行中保留禁用态，重绘后不恢复可点击 */
+.sm-row.busy {
+  opacity: 0.62;
+}
+
+.sm-row.busy:hover {
+  background: transparent;
+}
