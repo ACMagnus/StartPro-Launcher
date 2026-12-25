@@ -1,8 +1,8 @@
 {
-  "version": "1.5.98",
-  "notes": "修复下载页内容下载可并发点击与重绘后重复下载、版本内容管理启停/批量/删除可并发以及重绘后重复点击、版本 ZIP 与整合包导出可同时触发且重绘后重复导出、百宝箱存档导入/备份/还原可重复执行且重绘后入口重新可点、设置页下载源测速切页再回来可重复测速并丢失结果的问题：download.js 增加 contentInstallBusy/contentInstallingId 页面级互斥；versions.js 增加 contentActionBusy 与 versionExportBusy 并统一清理导出失败提示；more.js 增加 savesImportBusy、savesBackupBusy、savesRestoreBusy 互斥；settings.js 增加 mirrorTesting/mirrorTestResult 并清理测速失败提示。ui-smoke 157→163 步，新增 6 个用例并在 1.5.97 旧代码上全部复现失败；源码/asar/源码包/完整包/网页版 163 步界面冒烟、32 组离线回归四环境、91 个 JS 语法检查、1.21.4 真实网络自检与 verify-release 12/12、14/14 全部通过。",
-  "url": "https://aka.doubaocdn.com/s/C1GvthdglV",
-  "sha256": "6cbca2742688d70b5bd50e06bcbda0bd755ac0f6bb0ef23d81d51095fac32e45",
-  "size": 105202581,
+  "version": "1.5.99",
+  "notes": "修复设置页 AI 刷新模型与测试连接可并发、切换页签重绘后按钮恢复且模型列表丢失；配置导出/导入未互斥另一按钮且重绘后可再次触发；版本详情文件自检修复中切页重绘可重复修复且结果丢失；截图删除确认后其他删除仍可点击并并发刷新；服务器列表添加/编辑保存与删除期间仍可打开新弹窗或并发读改写 servers.dat 的问题：settings.js 增加 aiActionBusy、configBackupBusy 与模型结果页面数据；versions.js 增加 versionRepairBusy/versionRepairResult 并清理失败提示；more.js 增加 shotDeleteBusy 与 serversMutationBusy 统一锁定截图删除和服务器增删改。ui-smoke 163→169 步，新增 6 个用例并在 1.5.98 旧代码上全部复现失败；源码/asar/源码包/完整包/网页版 169 步界面冒烟、32 组离线回归四环境、91 个 JS 语法检查、1.21.4 真实网络自检与 verify-release 12/12、14/14 全部通过。",
+  "url": "https://aka.doubaocdn.com/s/VQ2XeGMO7p",
+  "sha256": "677f21d7a12e2de90ef19f7fb11746e58a903efd3758f9a4810a9ba9d53d689f",
+  "size": 105205911,
   "publishedAt": "2026-12-25"
 }
