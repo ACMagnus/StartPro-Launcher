@@ -3463,3 +3463,35 @@
   - 本轮仅有 VM 环境，Windows 实机未复测 0.2.0（交叉编译 PE、逻辑在 Linux 实测通过）；下轮 Windows 环境在线时应补一次真机下载、启动与旧缓存清理回归。
   - 控制台进度窗口、无代码签名、仅 Windows x64、缓存清理不删除比目标更新的版本、占用中的旧目录会留待下次清理、豆包 CDN 短链会过期、应用本体历史边界（Windows NTFS junction、shell.trashItem、跨盘复制与更新替换脚本、Minecraft/Forge/NeoForge/OptiFine 实装、移动端 390px 布局、Pages 偶发 503 等）仍在。
 - 本轮结束：2026-12-26 00:35（自 2026-12-26 00:04 起实际迭代约 31 分钟）。
+
+### 1.5.105：游戏异常退出自动崩溃分析与信号退出码修复
+
+- 起始检查（2026-12-26 02:09:02）：`HEAD=origin/main=7a12f7b`（`Log 1.5.104 iteration`），工作区干净，当前基准版本 1.5.104、引导器 0.2.0，未发现错峰新提交；环境列表只有云主机 VM，无 Windows 实机。本轮聚焦启动器本体可用性：① 游戏异常退出后还需要手动进「更多 → 崩溃分析」再点分析，容易漏看；② 进程被信号终止时 `code=null` 被 `Number(null)===0` 误判为正常退出，日志也不显示信号名。
+- 本轮实现（启动器本体升到 1.5.105，引导器内置回退常量升到 0.2.1）：
+  - 自动崩溃分析：`main.js` 启动游戏时记录 `startedAt=Date.now()`；`launch:exit` 增加 `startedAt`、`stopped`、`signal`，`launch:stop` 记录 `stopRequestedPid`，用户主动结束游戏时 `stopped=true`。渲染层 `API.on('launch:exit')` 调用新增 `PCL.handleGameExit(p)`：非 0 退出、非主动结束、且本次启动后有新日志时自动调用 `API.crash.analyze(versionId, { since: startedAt })`，弹出「崩溃分析 · 自动检测」窗口；旧日志只 toast 提示不弹旧报告；正常退出/主动结束不分析；新启动进行中（`PCL.state.running`）丢弃自动弹窗。
+  - 崩溃分析弹窗统一与复制摘要：`renderer/js/app.js` 新增 `PCL.showCrashAnalysis(r, versionId, opts)`，复用原 `more.js` 崩溃分析样式/打开目录逻辑并新增 `[data-copy-crash]`「复制摘要」按钮（文案含 `StartPro 崩溃分析`、版本、来源文件、Suspected Mods、摘要、关键堆栈、排查建议；成功 toast「已复制崩溃摘要」）；`more.js` 手动 `analyzeCrash()` 改为调用该 helper，错误弹窗行为保持原样。
+  - 旧日志过滤：`core/crash.js` 的 `analyze({..., since})` 只取 `mtime >= since` 的候选；无新候选时返回 `{ok:false, stale:true, latestMtime, error:'本次启动后没有生成新的崩溃报告或日志（只找到更早的记录）。'}`；不传 `since` 或非法 `since` 时保持手动分析原行为；`main.js` 的 `crash:analyze` 改为 `(e, id, opts)` 安全解析 `opts.since`，`preload.js` 的 `crash.analyze(id, opts)` 透传参数。
+  - 信号退出修复：`core/launch.js` 的 `finish(code, err, signal)` 将 `null`/非整数退出码归一化为 `-1`，`proc.on('close',(code,signal)=>...)` 把 signal 传给 `onExit(exitCode, err, signal||'')`；日志区分 `游戏进程退出，代码 N` 与 `游戏进程被信号 SIGxxx 终止`。`main.js` 的 `onExit(code, err, signal)` 归一化后把 `signal` 写入 `launch:exit`；渲染层 toast/自动分析标题显示「信号 SIGxxx」，修正 `Number(null)===0` 误判。
+  - 版本文档与引导器：15 个含版本号文件从 1.5.104 升到 1.5.105；两份 `README.md` 逐字节一致（212,013 B，SHA-256 `b36d9717…`，新增 `## v1.5.105 新增：游戏异常退出自动崩溃分析` 并保留历史 1.5.104 节）；`运行说明.txt` 更新；`node scripts/build-web.js` 重建 `StartPro-Web.html`（755,726 B，SHA-256 `8ee847fa…`）。`source/bootstrap/main.go` 升级到 0.2.1，内置回退更新为 1.5.105 / 105,218,996 B / SHA-256 `594de216…` / CDN `sUgnsXxtTc` + GitHub Release 直链，分片下载与旧缓存清理逻辑不变；`bootstrap/build.sh` 交叉编译 `StartPro-Bootstrap-1.5.105.exe` 5,899,776 B（PE32+ x86-64 控制台，GOOS=windows/GOARCH=amd64/CGO_ENABLED=0/trimpath）。
+- 测试与验证（全部通过）：
+  - 离线回归：`spl15105-tests-src.log` 共 32 组 **970 PASS**、`GROUPS_PASS=32 GROUPS_FAIL=0`（1.5.104 为 957）；其中 `scripts/crash-test.js` 14→19/19（since 晚于全部日志返回 stale 不误报、优先新日志而非旧报告、since 晚于新日志同样 stale、非法 since 保持原行为、手动分析仍读旧报告），`scripts/launch-test.js` 新增非 Windows 下 `sleep-java.sh` 被 SIGTERM 终止用例（`signalCode=-1`、`signalName=SIGTERM`、日志含信号文案），`scripts/main-launch-test.js` 188→195/195（主动结束 stopped=true、异常退出 startedAt、`onExit(null,null,'SIGKILL')` 透传 code=-1/signal、主动结束标记不污染下一进程、`crash:analyze` 透传 since/stale/忽略非对象 opts）。
+  - 语法与 Go：91 个 JS `node --check` 全通过、JSON 解析通过、`git diff --check` 通过；bootstrap `gofmt`、`go vet ./...`、`go test -race -count=1 ./...` 通过（`ok startpro/bootstrap 1.874s`，`spl15105-bootstrap-build.log`）。
+  - 界面冒烟：181→183 步，新增「崩溃分析·异常退出自动分析并复制摘要，正常退出或主动结束不触发」与「崩溃分析·本次启动没有新日志时只提示不弹旧报告」；源码与 app.asar 两环境均 RC=0、各 183 条步骤行（`spl15105-ui-src.log`、`spl15105-ui-asar.log`）。
+  - 发行完整性：`.spl15105-app.asar` 1,875,961 B，SHA-256 `655e45800d44ac78bf25fd1280f6b21d242422f5426790957d4c29cbaa2dfd83`，95 条目/39 core；`verify-release` asar 12/12（`spl15105-verify-asar.log`）、发行目录 14/14（`spl15105-verify-release.log`）、完整包与 Release 回下载解压各 14/14（`spl15105-verify-release-unzip.log`），Release 回下载与发行目录 `diff -qr` 0 字节（`spl15105-release-diff.log`）。
+- 构建与发布：
+  - 功能提交 `c1d1ca8326646dcf6835349a9ba927d8148b1f3c`（`Auto crash analysis and signal exit handling for 1.5.105`，27 files changed，408 insertions/143 deletions）；附注标签 `v1.5.105`（tag 对象 `f04bf03f460bd8d6bd8fd6b1fcdf92cf7f07f75d`）；`git push origin main`、`git push origin v1.5.105` 成功（`spl15105-push-main.log`、`spl15105-push-tag.log`）。
+  - GitHub Release `v1.5.105` 创建成功：非 draft/非 prerelease，`published_at=2026-12-25T18:40:46Z`（北京时间 2026-12-26 02:40:46），四附件均 `uploaded`（`spl15105-gh-release-view.json`）；URL `https://github.com/ACMagnus/StartPro-Launcher/releases/tag/v1.5.105`。
+  - 产物：`StartPro-Launcher-1.5.105.zip` 105,218,996 B，SHA-256 `594de216d037d6e186119bd0cd2c9d5d612192ab995e875552ec91085153e4ce`；`StartPro-Launcher-1.5.105-source.zip` 1,343,514 B（123 文件，由提交树 `c1d1ca8:source` 以 `git archive --format=zip -9` 导出），SHA-256 `056705e661e85f0dbbe5bda751d3889e1cf1687589a41eaa30fcf5b003e053bc`；`StartPro-Bootstrap-1.5.105.exe` 5,899,776 B，SHA-256 `bd27c5d5cf3d4f07d8e73265c593d88ab93d9a87aab8b5417a6bf634f21bd7fa`；`StartPro-Launcher-1.5.105-SHA256SUMS.txt` 296 B，SHA-256 `2606aaa4ac8f11af14ea9d695ad258f22d216b3705ddc6165f8da536868e1c37`。
+- 下载站同步与豆包 CDN 镜像（提交 `48c07525fda6f504851915083aa87d69fda89cec`，`Sync download site for 1.5.105`，已推送）：
+  - 豆包 CDN 上传并实测 `cmp` 一致（`.spl15105-cdn-check`）：完整包 `https://aka.doubaocdn.com/s/sUgnsXxtTc`、源码包 `https://aka.doubaocdn.com/s/sNEXPVpMi1`、校验文件 `https://aka.doubaocdn.com/s/ZGZ5kUM226`、引导器 `https://aka.doubaocdn.com/s/mpos7BEZEi`（`FULL_CMP_OK/SOURCE_CMP_OK/SUMS_CMP_OK/BOOT_CMP_OK`）。
+  - `site-repo/index.html` 460,655 B，SHA-256 `abd820c9e96861a02aa5a944fb99ec82cbd61af36f9a1753b8bbc4189521fbb8`：导航/首屏/下载卡切到 1.5.105，标签「异常退出自动崩溃分析」；下载说明更新为引导器 0.2.1 + 自动崩溃分析（只读本次启动后新日志、可复制摘要、正常退出/主动结束不误报）；三行 SHA-256 与三个 CDN 短链更新；新增 1.5.105 当前日志卡、1.5.104 降级为「版本回顾」，旧 CDN/旧哈希全部清零，全页唯一 current 卡。
+  - `site-repo/update.json` 992 B，SHA-256 `ba71adb3784cf3e477c32d754a7e1ab85731af90435c26a80eb6a4b4faa5e6c1`：version 1.5.105、size 105218996、sha256 `594de216…`、url `sUgnsXxtTc`、publishedAt 2026-12-26，`bootstrap` 字段为 0.2.1 / `mpos7BEZEi` / `bd27c5d5…` / 5,899,776 B；`SHA256SUMS.txt` 296 B 与 dist 一致（SHA-256 `2606aaa4…`）。
+- 发布后复核：
+  - GitHub Release 四附件回下载至 `.spl15105-release-download`，与 `.spl15105-dist` 全部 `CMP_OK`；完整包解压验证 14/14 且与发行目录 `diff -qr` 0 字节。
+  - GitHub Pages 线上核对（`.spl15105-pages-check`）：第 2 次重试后 `index.html`/`update.json`/`SHA256SUMS.txt` 均与本地逐字节一致（`PAGES_OK=1`）；线上 `update.json` 解析 version 1.5.105/size 105218996/sha256 `594de216…`/bootstrap 0.2.1/5899776 通过。
+- 遗留问题：
+  - 本轮环境只有云主机 VM，没有 Windows 实机：0.2.1 引导器仅刷新内置常量，Windows 专用代码未改且在 VM 用同一份 Go 代码通过 `go vet` / `go test -race`，但仍未在真实 Windows 上复测下载与启动；自动崩溃分析通过 IPC 与界面冒烟回归，未用真实 Minecraft 崩溃日志在 Windows 实机走完整链路。
+  - `since` 依赖日志文件 `mtime`，若文件系统时间精度异常或日志在启动前已创建且未刷新时间戳，可能被判为旧日志而只提示不分析（安全侧不误报）。
+  - 用户关心的下载包体积与首次等待仍在：轻量引导器 5.63 MB（约 5.6 MB），首次运行仍需拉取约 100 MB Electron 运行时，不是 PCL 那种几百 KB 级单 EXE；要进一步逼近需换运行时或评估压缩引导器，但需 Windows 实机回归，本轮未冒险改动。
+  - 控制台进度窗口、无代码签名、仅 Windows x64、豆包 CDN 短链会过期，以及应用本体历史边界（Windows NTFS junction、shell.trashItem、跨盘复制与更新替换脚本、Minecraft/Forge/NeoForge/OptiFine 实装、移动端 390px 布局、Pages 偶发 503 等）仍在。
+- 本轮结束：2026-12-26 02:44（自 2026-12-26 02:09:02 起实际迭代约 35 分钟）。
