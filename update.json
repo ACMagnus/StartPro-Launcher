@@ -1,14 +1,14 @@
 {
-  "version": "1.5.106",
-  "notes": "版本设置新增「存档保护 → 启动前自动备份存档」开关（默认关闭）：开启后每次启动前只备份有变化的世界，版本隔离时只备份当前版本存档、关闭隔离时只备份根 saves，每个世界保留最近 3 份自动备份，手动备份不受影响；备份目录或压缩异常会中止启动并说明原因。引导器升级到 0.2.2，仅刷新内置回退版本与校验信息；测试：存档测试 41/41、主进程启动 200/200、32 组 981 项离线回归、184 步界面冒烟两环境、verify-release 12/12 与 14/14 全部通过。",
-  "url": "https://aka.doubaocdn.com/s/12lAsthUFy",
-  "sha256": "22da7412ce6a4e475ce5a1c4f9d4b3cf318aaf7cb6151801dd2385386c184389",
-  "size": 105221417,
+  "version": "1.5.107",
+  "notes": "更新清单双源并行竞速：引导器 0.2.3 与启动器更新检查同时读取 GitHub Pages 与仓库 raw 备用清单，优先采用版本较新的合法清单；主源 503 或卡住时不再干等，最多约 1.5 秒宽限即用备用源，缓存清单较新时不降级。测试：bootstrap Go 新增 4 个用例并通过 go test -race 与 go vet，updater 22/22、32 组 984 项离线回归、184 步界面冒烟两环境、verify-release 12/12 与 14/14 全部通过。",
+  "url": "https://aka.doubaocdn.com/s/Y5F2QAl8UX",
+  "sha256": "4e15a618e29cb4bfb19710cf678794fc41e7b67ca109c4d007b8dac8e07c3235",
+  "size": 105222682,
   "publishedAt": "2026-12-26",
   "bootstrap": {
-    "version": "0.2.2",
-    "url": "https://aka.doubaocdn.com/s/tUgZF7xPw5",
-    "sha256": "50b09545ed068767ece655d5c43b80eb47996e2220546557d4b6c5943eb3a19e",
-    "size": 5899776
+    "version": "0.2.3",
+    "url": "https://aka.doubaocdn.com/s/RSewe4cHjx",
+    "sha256": "e87c3f3315c1a0e8c02bf9cc6bf34cec16637c8443a51548e6f5430dc0d7531e",
+    "size": 5908992
   }
 }
