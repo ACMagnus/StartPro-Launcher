@@ -3357,3 +3357,39 @@
   - GitHub Pages 线上核对（`.spl15101-pages-check`）：首次请求即三文件与本地逐字节一致；线上页面显示「下载 1.5.101」、唯一 current 卡、`update.json` 解析 version 1.5.101/size 105211577/url 豆包 CDN 通过。
 - 遗留问题：本轮未引入新的已知缺陷；三个修复均为页面级互斥与状态重建，进行中离开页面不会中止主进程已在途任务，结束后仅在仍位于对应页面时重绘；豆包 CDN 链接为本次上传生成的短链（后续失效需重新上传并同步 `update.json`、下载站与 Release 说明，GitHub Release 附件保留备用）；Windows 实机 NTFS junction、`shell.trashItem`、真实跨盘复制与更新替换脚本仍未实机验证；Minecraft/Forge/NeoForge/OptiFine 实装与 Adoptium 自动下载、移动端 390px 布局、下载站历史日志区重复 `log-section` 标记、外部网络偶发 503/超时/限速/QUIC 等历史边界仍在。
 - 本轮结束：2026-12-25 20:38（自 2026-12-25 19:33:37 起实际迭代约 64 分钟）。
+
+### 1.5.102：统一百宝箱存档管理五类写操作互斥并补齐删除进行中状态
+
+- 起始检查（2026-12-25 22:04:39）：工作区干净，`HEAD=origin/main=dc3b982`（`Log 1.5.101 iteration`），源码版本 1.5.101；两份 `SPL-iteration-log.md` 逐字节一致。
+- 本轮排查与旧代码复现：
+  - 百宝箱「存档管理」的导入、备份、还原各自只做局部互斥：导入选择文件或备份/还原进行中，其他存档入口仍可点击；导入与备份/还原、删除世界、删除备份之间没有统一页面级互斥，可能并发写同一存档目录或备份目录。
+  - 删除世界与删除备份原本完全没有进行中状态：按钮和入口不拦截重复触发，确认框 key 只含标题与固定提示，失败也未走统一的 IPC 前缀清理。
+  - `source/scripts/ui-smoke.js` 从 178 增至 181 步，新增「删除存档期间禁用全部存档操作且重绘后保持并清理原因」「删除备份期间禁用全部存档操作且重绘后保持并清理原因」「导入存档选择期间禁用备份删除入口且重绘后保持互斥」；旧 1.5.101 源码在 `.spl15102-old-env` 运行（日志 `spl15102-ui-before.log`）：原 178 步通过，新增 3 步全部报错——`删除存档期间其他存档入口未禁用: false,false|false,false|false`、`删除备份期间其他存档入口未禁用: false,false|false,false|false`、`导入选择期间其他存档入口未禁用: true|false,false|false,false`（runner 会记录异常后继续执行，最终 3 个 EVAL 错误、退出码 1）。
+- 本轮实现（`source/renderer/js/pages/more.js`）：
+  - 新增 `savesBusyState(pd)` 与 `syncSavesBusyUi(root, pd)`，把 `savesImportBusy`、`savesBackupBusy`/`savesBackupDir`、`savesRestoreBusy`、`savesDeleteWorldBusy`、`savesDeleteBackupBusy` 统一为一个页面级 `any` 互斥；`renderSaves` 与 `syncSavesBusyUi` 在任一操作进行中禁用导入、全部备份、还原、删除世界、删除备份按钮，当前项显示「选择文件…」「备份中…」「还原中…」「删除中…」，重绘或切换世界/备份页签后状态保持。
+  - `mountSaves` 的导入、备份、删除世界、还原、删除备份入口与确认回调都先检查全局互斥；删除世界和删除备份设置各自的进行中目标 `savesDeleteWorldBusy` / `savesDeleteBackupBusy`；删除存档确认框 key 改为 `confirm:delete-save:${dir}`，删除备份改为 `confirm:delete-backup:${file}`，还原确认框 key 绑定备份文件，避免同一确认框复用到其他目标。
+  - 删除世界/删除备份新增 `r.ok === false` 防御；导入、备份、还原、删除失败统一用 `safeErr` 清理 IPC 前缀并恢复按钮，操作期间若发生重绘或切换页签则按当前页面状态重建；成功后先清空互斥并调用 `syncSavesBusyUi` 恢复按钮，再执行 `loadSaves(state, true)` 静默刷新，避免刷新较慢时其他入口残留禁用。
+  - 开发中先发现并修复一处回归：备份成功后清空 `savesBackupBusy` 但尚未静默刷新时，旧 DOM 的其他存档按钮仍保持禁用，导致既有「百宝箱·存档静默刷新期间删除不丢补刷新」用例找不到删除确认按钮；在五类操作成功清空互斥后先同步界面再刷新，回归通过。
+  - 版本与文档：15 个含版本号文件从 1.5.101 升至 1.5.102（`package.json`、`package-lock.json`、`main.js`、`core/{accounts,curseforge,diagnostics,modrinth,net}.js`、`renderer/index.html`、`renderer/js/api.js`、`scripts/{diagnostics-report-test,logger-test,log-viewer-test,main-launch-test}.js`、`运行说明.txt`）；两份 `README.md` 逐字节一致（206,446 B，SHA-256 `b14cfed26092d0bfa3f51a0dd04a12243933e67ddc938ca5264234ec88c809e3`），新增 `## v1.5.102 修复`；`node scripts/build-web.js` 重建 `StartPro-Web.html`（752,087 B，SHA-256 `517c9f4cbe825db060f4163ad9bfd71613d8aee463e30f2cdd246c1f4bf38bae`）。
+- 发布前验证（全部通过）：
+  - 语法与格式：91 个 JS `node --check` 通过；JSON 解析通过；`git diff --check` 通过。
+  - 离线回归 32 组四环境均 957 PASS、`ALL_PASS 32`：源码 `spl15102-tests-src.log`（设置 `NODE_PATH`）、asar 解包 `.spl15102-asar-env` `spl15102-tests-asar-env.log`（`env -u NODE_PATH`）、源码包解压 `.spl15102-src-unzip` `spl15102-tests-srcunzip.log`（设置 `NODE_PATH`）、完整包解包 `.spl15102-full-unzip/app` `spl15102-tests-full.log`（`env -u NODE_PATH`）。
+  - 界面冒烟 181 步五环境全过（每份日志 181 条步骤行、尾行「界面冒烟测试通过：无 JS 异常」、RC=0）：源码 `spl15102-ui-src.log`、asar 解包 `spl15102-ui-asar.log`、完整包 `spl15102-ui-full.log`、源码包解压 `spl15102-ui-srcunzip.log`、网页版 `spl15102-ui-web.log`（运行器 `.spl15102-ui-web.js`，端口 9363）。
+  - 真实网络自检：`PCL2_TEST_DIR=../../.spl15102-selftest node scripts/selftest.js 1.21.4` RC=0、35.6 秒（`spl15102-selftest.log`），7/7 启动链路 OK，启动参数版本 1.5.102。
+  - 发行完整性：asar `spl15102-verify-asar.log` 12/12（`.spl15102-app.asar` 1,870,722 B、95 条目、39 core、版本 1.5.102，SHA-256 `67059131a6902323dfa915c194e9ecdb23e158e36c78ad2a2fae58c8c52ac685`）；发行目录 `.spl15102-full-stage/StartPro-Launcher-1.5.102` `spl15102-verify-stage.log` 14/14；完整 zip 解压 `spl15102-verify-fullzip.log` 14/14。
+- 构建与发布：
+  - `.spl15102-asar-stage` 由 1.5.101 asar 解包目录复制后替换 `core`、`renderer`、`main.js`、`preload.js`、`package.json`（保留 `node_modules/adm-zip`）并打包；完整发行目录从 1.5.101 发行目录复制并替换 `resources/app.asar`、`README.md`、`StartPro-Web.html`、`运行说明.txt`（含 `StartPro Launcher.exe` 188,856,832 B、`start.bat` 2,690 B）。
+  - 完整包 `StartPro-Launcher-1.5.102.zip` 105,212,860 B，SHA-256 `78a9b61a8744fe81e026775981fb6ea28617d1da8f8dec39b7035a5f598eaf0f`；源码包由功能提交树 `ba33d22d732702012fc0591c9a251a479111ce4b:source` 用 `git archive --format=zip -9` 导出，115 文件，1,316,965 B，SHA-256 `d56fd15e868bdb25340a13e965de414301b2d03d079f59a82c871d753f4caa10`；校验文件 `StartPro-Launcher-1.5.102-SHA256SUMS.txt` 199 B，SHA-256 `e1f4271ab77a8df9f856f9ce3b0d6c0cd8e8697c38e657c29598a414045da7e1`。
+  - 功能提交 `3623d2433f42681670f0e349e59bfccbb3d2f0e7`（`Unify save management operation locking for 1.5.102`，20 files changed，289 insertions/115 deletions）；附注标签 `v1.5.102`（tag 对象 `dba540e15b591588b3a9d8432002387332bfe19d`，指向 `3623d24`）；`git push origin main`（`dc3b982..e414898`）与 `git push origin v1.5.102` 成功。
+  - `gh release create v1.5.102 --repo ACMagnus/StartPro-Launcher` 成功：非 draft/非 prerelease，`published_at=2026-12-25T15:22:20Z`（北京时间 23:22:20），三附件均 `uploaded`（完整包 105,212,860 B、源码包 1,316,965 B、校验文件 199 B）；URL `https://github.com/ACMagnus/StartPro-Launcher/releases/tag/v1.5.102`。
+- 下载站同步与豆包 CDN 镜像：
+  - 豆包 CDN 上传：完整包 `https://aka.doubaocdn.com/s/fvD6uqLurS`、源码包 `https://aka.doubaocdn.com/s/SP6dUpcWh6`、校验文件 `https://aka.doubaocdn.com/s/23pNCmVUiu`；实测（`.spl15102-cdn-check`）三文件 `cmp` 与本地一致（`FULL_CMP_OK`、`SOURCE_CMP_OK`、`SUMS_CMP_OK`），完整包 Range 前 1024 字节一致（`RANGE_CMP_OK`）。
+  - `site-repo/index.html` 454,445 B，SHA-256 `19e2846b4acf38c67252ad970119727b21deb32a3a65baef426560ee64bcb95e`：导航/首屏/下载卡当前版本切到 1.5.102，文案「存档操作互斥 状态不丢失」，下载与源码按钮改用本轮豆包 CDN，新增 1.5.102 当前日志卡并将 1.5.101 卡降级为普通 `log-card` +「版本回顾」，旧 CDN/旧哈希清零，全页唯一 `log-card current` 与唯一 `<b>1.5.102</b><span>当前版本</span>`。
+  - `site-repo/update.json` 1,023 B，SHA-256 `600d9d04b1dbc872dcef17ef6729a57b9c245733937f64d55243a55b36ccc3af`：version 1.5.102、size 105212860、sha256 `78a9b61a…`、url 指向豆包 CDN 镜像、publishedAt `2026-12-25`；`site-repo/SHA256SUMS.txt` 199 B 与 dist 一致。
+  - 下载站同步提交 `e41489834b9899a03d15920a50269af63e5df1ca`（`Sync download site for 1.5.102`，3 files changed，30 insertions/20 deletions）已推送，推送后 `HEAD=origin/main=e414898`。
+- 发布后复核：
+  - Release 三附件回下载至 `.spl15102-release-download`：与 `.spl15102-dist` 均 `CMP_OK`，`sha256sum -c` 两包 OK；完整包解压 `.spl15102-release-unzip/StartPro-Launcher-1.5.102`，`verify-release` 14/14（`spl15102-verify-release-download.log`），与发行目录 `diff -qr` RC=0（`spl15102-diff-release-full.log`，0 字节）。
+  - GitHub Pages 线上核对（`.spl15102-pages-check`）：首次请求即三文件与本地逐字节一致；线上页面显示「下载 1.5.102」、唯一 current 卡、`update.json` 解析 version 1.5.102/size 105212860/url 豆包 CDN 通过。
+  - 在线更新链路（`.spl15102-online-update.js`，日志 `spl15102-online-update.log`，输出 `ONLINE_UPDATE_CHAIN_OK`）：`check('', '1.5.101')` 首次即识别 1.5.102（`hasUpdate:true`、size 105212860、sha256 `78a9b61a…`、url 豆包 CDN）；`check('', '1.5.102')` 返回 `hasUpdate:false`；`downloadUpdate` 7,466 ms 下载 105,212,860 B 哈希一致；`stageUpdate` 11,489 ms 解压到 `.spl15102-online-stage/staging-1.5.102/StartPro-Launcher-1.5.102`，asar（`67059131…`）、`StartPro-Web.html`（`517c9f4c…`）、`StartPro Launcher.exe`（188,856,832 B）、`start.bat`（2,690 B）、`README.md`、`运行说明.txt` 与发行目录一致；暂存目录 `verify-release` 14/14（`spl15102-verify-online-stage.log`）。
+- 遗留问题：本轮未引入新的已知缺陷；存档操作采用页面级互斥，进行中离开页面不会中止主进程已在途任务，结束后只在仍位于对应页面时重绘；成功后先恢复按钮再静默刷新，列表在刷新完成前可能短暂保留旧内容；Windows 实机 NTFS junction、`shell.trashItem`、真实跨盘复制与更新替换脚本仍未实机验证；Minecraft/Forge/NeoForge/OptiFine 实装与 Adoptium 自动下载、移动端 390px 布局、外部网络偶发 503/超时/限速/QUIC、豆包 CDN 短链会过期、下载站历史日志区重复 `log-section` 标记等历史边界仍在。另：用户反馈 PCL 下载是单 EXE 且很快——SPL 基于 Electron，完整包需携带 Chromium/Node 运行时（压缩后约 105.2 MB），单 EXE 自解压壳不会减少下载体积，真正显著瘦身需评估更换运行时/技术栈或轻量引导器，后续可专项评估。
+- 本轮结束：2026-12-25 23:24（自 2026-12-25 22:04:39 起实际迭代约 79 分钟）。
