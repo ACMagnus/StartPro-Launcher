@@ -3323,7 +3323,7 @@ body:has(.launch-power) .web-note{display:none}
       <div class="brand">
         <span class="brand-mark">SPL</span>
         <span class="brand-logo">StartPro</span>
-        <span class="brand-ver" id="brandVer">1.5.98</span><span class="web-tag">WEB</span>
+        <span class="brand-ver" id="brandVer">1.5.99</span><span class="web-tag">WEB</span>
       </div>
       <div class="vdtb" id="vdBar" hidden>
         <button class="vd-back" id="vdBack" title="返回">
@@ -3659,7 +3659,7 @@ window.Icons = (() => {
   ]);
 
   const MOCK_LAUNCHER_LOGS = [
-    '2026-12-21T07:30:00.000Z [INFO] [app] 启动器已启动 | {"version":"1.5.98","platform":"linux","logLevel":"info"}',
+    '2026-12-21T07:30:00.000Z [INFO] [app] 启动器已启动 | {"version":"1.5.99","platform":"linux","logLevel":"info"}',
     '2026-12-21T07:30:00.120Z [INFO] [window] 创建主窗口 | {"width":1024,"height":640}',
     '2026-12-21T07:30:01.200Z [INFO] [settings] 保存设置 | {"keys":["logLevel"],"logLevel":"debug"}',
     '2026-12-21T07:30:01.250Z [INFO] [settings] 日志级别已切换 | {"level":"debug","file":"浏览器预览不写入本地日志"}',
@@ -3669,7 +3669,7 @@ window.Icons = (() => {
     '2026-12-21T07:30:15.000Z [INFO] [settings] 保存设置 | {"keys":["aiApiKey"],"aiApiKey":"***"}',
   ];
   const MOCK_LAUNCHER_HISTORY = [
-    '2026-12-21T07:20:00.000Z [INFO] [app] 历史轮转日志：启动器上次运行记录 | {"version":"1.5.98","note":"rotated"}',
+    '2026-12-21T07:20:00.000Z [INFO] [app] 历史轮转日志：启动器上次运行记录 | {"version":"1.5.99","note":"rotated"}',
     '2026-12-21T07:20:02.000Z [INFO] [update] 更新检查完成 | {"hasUpdate":false}',
   ];
   const mockLogSummary = (lines) => {
@@ -3731,7 +3731,7 @@ window.Icons = (() => {
     const conclusion = counts.fail ? `发现 ${counts.fail} 个必须处理的问题` : counts.warn ? `发现 ${counts.warn} 个建议优化项` : '全部通过，可以放心启动';
     const text = [
       'StartPro Launcher 诊断与日志报告',
-      '启动器版本: 1.5.98',
+      '启动器版本: 1.5.99',
       '运行平台: 浏览器预览 · 网页版',
       `生成时间: ${new Date().toLocaleString('zh-CN', { hour12: false })}`,
       `诊断时间: ${new Date(result.generatedAt || Date.now()).toLocaleString('zh-CN', { hour12: false })}`,
@@ -7330,6 +7330,8 @@ window.Icons = (() => {
       const contentAction = String(pd.contentActionBusy || '');
       const contentBusy = !!contentAction;
       const exportAction = String(pd.versionExportBusy || '');
+      const repairBusyId = String(pd.versionRepairBusy || '');
+      const repairResult = pd.versionRepairResult && pd.versionRepairResult.id === id ? pd.versionRepairResult.text : '';
       const s = state.settings || {};
       const info = pd.appInfo || {};
       const javas = pd.javaList || [];
@@ -7384,9 +7386,17 @@ window.Icons = (() => {
             <div class="vd-repair">
               <div class="vd-repair-main">
                 <div class="vd-repair-title">版本文件自检</div>
-                <div class="vd-repair-desc" id="vdRepairDesc">检查客户端 jar、依赖库、资源索引与资源文件，缺什么补什么。</div>
+                <div class="vd-repair-desc" id="vdRepairDesc">${PCL.esc(
+                  repairBusyId === id
+                    ? pd.versionRepairText || '正在逐个检查版本文件，缺失的会自动补全…'
+                    : repairBusyId
+                      ? '其他版本正在检查修复，请稍候…'
+                      : repairResult || '检查客户端 jar、依赖库、资源索引与资源文件，缺什么补什么。'
+                )}</div>
               </div>
-              <button class="btn small" id="vdRepair">${Icons.wrench}检查并修复</button>
+              <button class="btn small" id="vdRepair" ${repairBusyId ? 'disabled' : ''}>${Icons.wrench}${
+                repairBusyId === id ? '检查中…' : repairBusyId ? '其他版本修复中…' : '检查并修复'
+              }</button>
             </div>
           </div>`;
       } else if (tab === 'mods') {
@@ -7683,11 +7693,17 @@ window.Icons = (() => {
         });
       });
       PCL.$('#vdRepair', root)?.addEventListener('click', async (ev) => {
+        // 修复会下载/覆盖版本文件：页面级互斥，期间重绘或切到其他版本仍保持禁用，完成后结果按版本保留
+        if (state.pageData.versionRepairBusy) return;
         const btn = ev.currentTarget;
         const desc = PCL.$('#vdRepairDesc', root);
+        const runningText = '正在逐个检查版本文件，缺失的会自动补全…';
+        state.pageData.versionRepairBusy = id;
+        state.pageData.versionRepairText = runningText;
+        state.pageData.versionRepairResult = null;
         btn.disabled = true;
         btn.innerHTML = `${Icons.refresh}<span>检查中…</span>`;
-        if (desc) desc.textContent = '正在逐个检查版本文件，缺失的会自动补全…';
+        if (desc) desc.textContent = runningText;
         try {
           const r = await API.versions.repair(id);
           if (!r || r.ok === false) throw new Error((r && r.error) || '修复失败');
@@ -7697,17 +7713,20 @@ window.Icons = (() => {
             : (r.message || '文件完整，无需修复');
           const errCount = (r.errors || []).length;
           const errText = errCount ? `；${errCount} 个文件未能下载（${(r.errors || []).slice(0, 2).join('；')}）` : '';
-          if (desc) desc.textContent = `已检查 ${(r.checked && r.checked.libraries) || 0} 个依赖库、${(r.checked && r.checked.assets) || 0} 个资源。${baseText}${errText}`;
+          const resultText = `已检查 ${(r.checked && r.checked.libraries) || 0} 个依赖库、${(r.checked && r.checked.assets) || 0} 个资源。${baseText}${errText}`;
+          state.pageData.versionRepairResult = { id, text: resultText };
+          if (desc) desc.textContent = resultText;
           PCL.toast(r.totalFixed ? `已补全 ${r.totalFixed} 个文件` : '版本文件完整', errCount ? 'error' : 'success', 3600);
         } catch (e) {
-          const msg = String(e.message || e).replace(/^Error invoking remote method .*?: /, '');
-          if (desc) desc.textContent = '修复失败：' + msg;
-          PCL.toast('修复失败：' + msg, 'error', 5200);
+          const msg = PCL.errorText(e);
+          const resultText = '修复失败：' + msg;
+          state.pageData.versionRepairResult = { id, text: resultText };
+          if (desc) desc.textContent = resultText;
+          PCL.toast(resultText, 'error', 5200);
         } finally {
-          if (btn.isConnected) {
-            btn.disabled = false;
-            btn.innerHTML = `${Icons.wrench}检查并修复`;
-          }
+          state.pageData.versionRepairBusy = '';
+          state.pageData.versionRepairText = '';
+          if (state.page === 'version') await PCL.render();
         }
       });
       PCL.$('#vdOpenMods', root)?.addEventListener('click', () => PCL.openDir('打开Mod文件夹', () => API.mods.open(id)));
@@ -10767,6 +10786,9 @@ window.Icons = (() => {
     const pd = state.pageData || {};
     const mirrorTesting = !!pd.mirrorTesting;
     const mirrorResult = pd.mirrorTestResult || '实测官方源与 BMCLAPI 延迟，自动选更快的那个';
+    const aiBusy = String(pd.aiActionBusy || '');
+    const aiModels = Array.isArray(pd.aiModels) ? pd.aiModels : [];
+    const backupBusy = String(pd.configBackupBusy || '');
     return `
       <div class="card settings-card">
         <div class="card-title">游戏目录</div>
@@ -10840,9 +10862,9 @@ window.Icons = (() => {
           <label>模型</label>
           <div class="control">
             <input class="input" id="setAiModel" value="${PCL.esc(s.aiModel || '')}" placeholder="deepseek-chat / gpt-4o-mini / qwen2.5:7b" list="aiModelList" />
-            <datalist id="aiModelList"></datalist>
-            <button class="btn small" id="btnAiModels">刷新模型</button>
-            <button class="btn small" id="btnAiTest">测试连接</button>
+            <datalist id="aiModelList">${aiModels.map((m) => `<option value="${PCL.esc(m)}"></option>`).join('')}</datalist>
+            <button class="btn small" id="btnAiModels" ${aiBusy ? 'disabled' : ''}>${aiBusy === 'models' ? '读取中…' : '刷新模型'}</button>
+            <button class="btn small" id="btnAiTest" ${aiBusy ? 'disabled' : ''}>${aiBusy === 'test' ? '测试中…' : '测试连接'}</button>
           </div>
         </div>
         <div class="tiny muted" style="line-height:1.8">
@@ -10886,8 +10908,8 @@ window.Icons = (() => {
         <div class="card-title">配置备份</div>
         <div class="tiny muted" style="line-height:1.8">导出界面主题、游戏启动与下载偏好到 JSON；不包含账号令牌、API Key 和本机路径。换电脑或重装启动器后可一键恢复。</div>
         <div class="pers-btns mt-8">
-          <button class="btn small" id="btnExportConfig">导出配置</button>
-          <button class="btn small" id="btnImportConfig">导入配置</button>
+          <button class="btn small" id="btnExportConfig" ${backupBusy ? 'disabled' : ''}>${backupBusy === 'export' ? '导出中…' : '导出配置'}</button>
+          <button class="btn small" id="btnImportConfig" ${backupBusy ? 'disabled' : ''}>${backupBusy === 'import' ? '导入中…' : '导入配置'}</button>
           <span class="tiny muted ellipsis" id="configBackupResult">${PCL.esc((state.pageData && state.pageData.configBackupMsg) || '')}</span>
         </div>
       </div>
@@ -10915,7 +10937,27 @@ window.Icons = (() => {
       ollama: { base: 'http://127.0.0.1:11434/v1', model: 'qwen2.5:7b' },
     };
     const aiField = (id) => PCL.$(`#${id}`, root);
-    bindOnceClick(PCL.$('#btnExportConfig', root), async () => {
+    // 配置导出与导入共用配置/文件链路：记在页面数据中互斥，期间切换页签重绘后按钮仍保持禁用
+    const restoreConfigBackupButtons = () => {
+      const exp = PCL.$('#btnExportConfig', root);
+      const imp = PCL.$('#btnImportConfig', root);
+      if (!exp || !imp) return false;
+      exp.disabled = false;
+      imp.disabled = false;
+      exp.textContent = '导出配置';
+      imp.textContent = '导入配置';
+      return true;
+    };
+    PCL.$('#btnExportConfig', root)?.addEventListener('click', async () => {
+      if (state.pageData.configBackupBusy) return;
+      const btn = PCL.$('#btnExportConfig', root);
+      const other = PCL.$('#btnImportConfig', root);
+      state.pageData.configBackupBusy = 'export';
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = '导出中…';
+      }
+      if (other) other.disabled = true;
       const out = PCL.$('#configBackupResult', root);
       try {
         const r = await API.settings.exportBackup();
@@ -10923,14 +10965,26 @@ window.Icons = (() => {
           if (!(r && r.cancelled)) PCL.toast((r && r.error) || '导出失败', 'error');
           return;
         }
-        PCL.state.pageData.configBackupMsg = `已导出 ${r.keys || ''} 项 → ${r.path}`;
-        if (out) out.textContent = PCL.state.pageData.configBackupMsg;
+        state.pageData.configBackupMsg = `已导出 ${r.keys || ''} 项 → ${r.path}`;
+        if (out) out.textContent = state.pageData.configBackupMsg;
         PCL.toast('启动器配置已导出', 'success', 2400);
       } catch (e) {
         PCL.reportActionError('导出配置', e);
+      } finally {
+        state.pageData.configBackupBusy = '';
+        if (!restoreConfigBackupButtons() && state.page === 'settings' && (state.pageData.setTab || 'game') === 'launcher') await PCL.render();
       }
     });
-    bindOnceClick(PCL.$('#btnImportConfig', root), async () => {
+    PCL.$('#btnImportConfig', root)?.addEventListener('click', async () => {
+      if (state.pageData.configBackupBusy) return;
+      const btn = PCL.$('#btnImportConfig', root);
+      const other = PCL.$('#btnExportConfig', root);
+      state.pageData.configBackupBusy = 'import';
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = '导入中…';
+      }
+      if (other) other.disabled = true;
       const out = PCL.$('#configBackupResult', root);
       try {
         const prevSettings = PCL.state.settings || {};
@@ -10959,23 +11013,38 @@ window.Icons = (() => {
         const suffix = `${ignored}${invalid}`;
         const msg = `已恢复 ${r.applied} 项设置${suffix}`;
         // 结果保存在页面状态中，PCL.render() 与异步个性化刷新重绘后仍能保留提示
-        PCL.state.pageData.configBackupMsg = msg;
+        state.pageData.configBackupMsg = msg;
         PCL.toast(`已导入 ${r.applied} 项启动器配置${suffix}`, 'success', (r.ignoredVersion || Number(r.invalidFields) > 0) ? 3400 : 2600);
-        PCL.render();
+        state.pageData.configBackupBusy = '';
+        await PCL.render();
         const freshOut = PCL.$('#configBackupResult');
         if (freshOut) freshOut.textContent = msg;
       } catch (e) {
         PCL.reportActionError('导入配置', e);
+      } finally {
+        state.pageData.configBackupBusy = '';
+        if (!restoreConfigBackupButtons() && state.page === 'settings' && (state.pageData.setTab || 'game') === 'launcher') await PCL.render();
       }
     });
-    const saveAiFields = async () => {
-      if (!aiField('setAiBase')) return PCL.state.settings;
+    const saveAiFields = async (scope = root) => {
+      const field = (id) => PCL.$(`#${id}`, scope);
+      if (!field('setAiBase')) return PCL.state.settings;
       return saveSettingsSafely({
-        aiProvider: aiField('setAiProvider')?.value || 'custom',
-        aiBaseUrl: aiField('setAiBase')?.value.trim() || '',
-        aiApiKey: aiField('setAiKey')?.value.trim() || '',
-        aiModel: aiField('setAiModel')?.value.trim() || '',
+        aiProvider: field('setAiProvider')?.value || 'custom',
+        aiBaseUrl: field('setAiBase')?.value.trim() || '',
+        aiApiKey: field('setAiKey')?.value.trim() || '',
+        aiModel: field('setAiModel')?.value.trim() || '',
       });
+    };
+    const restoreAiButtons = () => {
+      const m = PCL.$('#btnAiModels', root);
+      const t = PCL.$('#btnAiTest', root);
+      if (!m || !t) return false;
+      m.disabled = false;
+      t.disabled = false;
+      m.textContent = '刷新模型';
+      t.textContent = '测试连接';
+      return true;
     };
 
     PCL.$('#setAiProvider', root)?.addEventListener('change', async (e) => {
@@ -10990,46 +11059,61 @@ window.Icons = (() => {
     ['setAiBase', 'setAiKey', 'setAiModel'].forEach((id) =>
       aiField(id)?.addEventListener('change', () => { void saveAiFields(); })
     );
-    PCL.$('#btnAiModels', root)?.addEventListener('click', async (e) => {
-      const btn = e.currentTarget;
-      btn.disabled = true;
-      btn.textContent = '读取中…';
+    // 刷新模型与测试连接共用 AI 配置：页面级互斥，期间重绘或切页签回来仍保持禁用，晚到结果写入页面数据不丢失
+    PCL.$('#btnAiModels', root)?.addEventListener('click', async () => {
+      if (state.pageData.aiActionBusy) return;
+      const btn = PCL.$('#btnAiModels', root);
+      const testBtn = PCL.$('#btnAiTest', root);
+      state.pageData.aiActionBusy = 'models';
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = '读取中…';
+      }
+      if (testBtn) testBtn.disabled = true;
       try {
-        if (!(await saveAiFields())) return;
+        const scope = root.isConnected ? root : document;
+        if (!(await saveAiFields(scope))) return;
         const r = await API.ai.models();
         if (!r || r.ok === false) throw new Error((r && r.error) || '读取模型列表失败');
-        const list = PCL.$('#aiModelList', root);
-        if (list) list.innerHTML = (r.models || []).map((m) => `<option value="${PCL.esc(m)}"></option>`).join('');
-        if ((r.models || []).length && !aiField('setAiModel').value) {
-          aiField('setAiModel').value = r.models[0];
-          await saveAiFields();
+        const models = Array.isArray(r.models) ? r.models : [];
+        state.pageData.aiModels = models;
+        const liveScope = root.isConnected ? root : document;
+        const list = PCL.$('#aiModelList', liveScope);
+        if (list) list.innerHTML = models.map((m) => `<option value="${PCL.esc(m)}"></option>`).join('');
+        const modelInput = PCL.$('#setAiModel', liveScope);
+        if (models.length && modelInput && !modelInput.value) {
+          modelInput.value = models[0];
+          await saveAiFields(liveScope);
         }
-        PCL.toast(`已读取 ${r.models.length} 个模型`, 'success', 2200);
+        PCL.toast(`已读取 ${models.length} 个模型`, 'success', 2200);
       } catch (err) {
         PCL.toast('读取模型列表失败：' + PCL.errorText(err), 'error', 6000);
       } finally {
-        if (btn.isConnected) {
-          btn.disabled = false;
-          btn.textContent = '刷新模型';
-        }
+        state.pageData.aiActionBusy = '';
+        if (!restoreAiButtons() && state.page === 'settings' && (state.pageData.setTab || 'game') === 'launcher') await PCL.render();
       }
     });
-    PCL.$('#btnAiTest', root)?.addEventListener('click', async (e) => {
-      const btn = e.currentTarget;
-      btn.disabled = true;
-      btn.textContent = '测试中…';
+    PCL.$('#btnAiTest', root)?.addEventListener('click', async () => {
+      if (state.pageData.aiActionBusy) return;
+      const btn = PCL.$('#btnAiTest', root);
+      const modelBtn = PCL.$('#btnAiModels', root);
+      state.pageData.aiActionBusy = 'test';
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = '测试中…';
+      }
+      if (modelBtn) modelBtn.disabled = true;
       try {
-        if (!(await saveAiFields())) return;
+        const scope = root.isConnected ? root : document;
+        if (!(await saveAiFields(scope))) return;
         const r = await API.ai.test();
         if (!r || r.ok === false) throw new Error((r && r.error) || 'AI 连接失败');
         PCL.toast(`AI 连接成功：${r.reply || 'OK'}`, 'success', 4000);
       } catch (err) {
         PCL.toast('测试 AI 连接失败：' + PCL.errorText(err), 'error', 7000);
       } finally {
-        if (btn.isConnected) {
-          btn.disabled = false;
-          btn.textContent = '测试连接';
-        }
+        state.pageData.aiActionBusy = '';
+        if (!restoreAiButtons() && state.page === 'settings' && (state.pageData.setTab || 'game') === 'launcher') await PCL.render();
       }
     });
 
@@ -11807,6 +11891,7 @@ window.Icons = (() => {
   /* ------------------------------ 截图管理 ------------------------------ */
   function renderShots(pd) {
     const d = pd.shotsData;
+    const deleteBusy = String(pd.shotDeleteBusy || '');
     const head = headBar(
       '截图管理',
       '游戏内按 F2 生成的截图会自动出现在这里，支持缩略图浏览与大图查看',
@@ -11845,7 +11930,7 @@ window.Icons = (() => {
             </div>
             <div class="shot-actions">
               <button class="btn small" data-shot-open="${PCL.esc(s.file)}">文件位置</button>
-              <button class="btn small danger-ghost" data-shot-del="${PCL.esc(s.file)}" data-alias="${s.isAlias ? '1' : '0'}">删除</button>
+              <button class="btn small danger-ghost" data-shot-del="${PCL.esc(s.file)}" data-alias="${s.isAlias ? '1' : '0'}" ${deleteBusy ? 'disabled' : ''}>${deleteBusy === s.file ? '删除中…' : '删除'}</button>
             </div>
           </div>`;
         })
@@ -12028,6 +12113,7 @@ window.Icons = (() => {
 
     PCL.$$('[data-shot-del]', root).forEach((btn) =>
       btn.addEventListener('click', () => {
+        if (pd.shotDeleteBusy) return;
         const file = btn.dataset.shotDel;
         const isAlias = btn.dataset.alias === '1';
         const item = ((pd.shotsData && pd.shotsData.items) || []).find((x) => x.file === file);
@@ -12035,8 +12121,13 @@ window.Icons = (() => {
           ? `「${(item && item.name) || '这张截图'}」是软链接别名，删除会把它指向的真实图片移入回收站并移除这个别名。确定删除吗？`
           : `确定删除「${(item && item.name) || '这张截图'}」吗？文件会被移到系统回收站。`;
         PCL.confirm('删除截图', delTip, async () => {
+          // 删除会移入回收站并触发列表补刷新：一次只允许删除一张，重绘或切页签后仍保持全部删除入口禁用
+          if (pd.shotDeleteBusy) return;
+          pd.shotDeleteBusy = file;
+          if (onShotsPage(state)) await PCL.render();
           try {
             const r = await API.screenshots.remove(file);
+            if (r && r.ok === false) throw new Error(r.error || '删除失败');
             if (r && r.aliasRemoved === false) {
               PCL.toast(`截图已移到回收站，但移除软链接别名失败：${r.aliasError || '请手动删除残留别名'}`, 'error', 5200);
             } else if (r && r.isAlias) {
@@ -12047,6 +12138,9 @@ window.Icons = (() => {
             await loadShots(state, true);
           } catch (e) {
             PCL.toast(safeErr(e, '删除失败'), 'error', 5200);
+          } finally {
+            pd.shotDeleteBusy = '';
+            if (onShotsPage(state)) await PCL.render();
           }
         }, '删除');
       })
@@ -12069,6 +12163,9 @@ window.Icons = (() => {
   function renderServerRow(pd, s, i) {
     const d = pd.serversData;
     const rawIndex = serverRawIndex(s, i);
+    const mutation = pd.serversMutationBusy || null;
+    const deletingThis = mutation && mutation.kind === 'delete' && mutation.index === rawIndex;
+    const savingThis = mutation && mutation.kind === 'save' && mutation.index === rawIndex;
     let status;
     if (d.pinging && d.pinging[s.ip]) {
       status = `<div class="srv-stat pinging"><span class="spinner sm"></span><span>正在测速…</span></div>`;
@@ -12097,9 +12194,9 @@ window.Icons = (() => {
       <div class="srv-main"><div class="srv-name ellipsis" title="${PCL.esc(s.name)}">${PCL.esc(s.name)}</div><div class="srv-ip ellipsis" title="${PCL.esc(s.ip)}">${PCL.esc(s.ip)}</div></div>
       <div class="srv-status-wrap">${status}</div>
       <div class="srv-actions">
-        <button class="btn small" data-srv-act="ping" data-ip="${PCL.esc(s.ip)}">测速</button>
-        <button class="btn small" data-srv-act="edit" data-index="${rawIndex}">编辑</button>
-        <button class="btn small danger-ghost" data-srv-act="del" data-index="${rawIndex}">删除</button>
+        <button class="btn small" data-srv-act="ping" data-ip="${PCL.esc(s.ip)}" ${mutation ? 'disabled' : ''}>测速</button>
+        <button class="btn small" data-srv-act="edit" data-index="${rawIndex}" ${mutation ? 'disabled' : ''}>${savingThis ? '保存中…' : '编辑'}</button>
+        <button class="btn small danger-ghost" data-srv-act="del" data-index="${rawIndex}" ${mutation ? 'disabled' : ''}>${deletingThis ? '删除中…' : '删除'}</button>
       </div>
     </div>`;
   }
@@ -12107,13 +12204,15 @@ window.Icons = (() => {
   function renderServers(pd) {
     const d = pd.serversData;
     const ctx = d && d.context;
+    const mutation = pd.serversMutationBusy || null;
+    const savingNew = mutation && mutation.kind === 'save' && mutation.index == null;
     const scopeText = ctx && ctx.isolated ? `版本「${ctx.versionId}」的隔离目录` : '当前游戏目录';
     const head = headBar(
       '服务器列表',
       `读写${scopeText}的 servers.dat；测速使用 Minecraft 服务器列表查询，会返回延迟、版本、人数与 MOTD`,
-      `<button class="btn small" data-srv="add">${Icons.plus}添加服务器</button>
-       <button class="btn small primary" data-srv="pingAll">${Icons.wifi}全部测速</button>
-       <button class="btn small" data-srv="refresh" title="刷新">${Icons.refresh}</button>`
+      `<button class="btn small" data-srv="add" ${mutation ? 'disabled' : ''}>${Icons.plus}${savingNew ? '保存中…' : '添加服务器'}</button>
+       <button class="btn small primary" data-srv="pingAll" ${mutation ? 'disabled' : ''}>${Icons.wifi}全部测速</button>
+       <button class="btn small" data-srv="refresh" title="刷新" ${mutation ? 'disabled' : ''}>${Icons.refresh}</button>`
     );
     let inner = '';
     if (!d || d.loading) {
@@ -12126,7 +12225,7 @@ window.Icons = (() => {
           'globe',
           '服务器列表是空的',
           '添加常玩的服务器后，可以直接在启动器里查看延迟、在线人数与服务器标题；它们也会同步到游戏内的多人游戏列表。',
-          `<button class="btn small primary" data-srv="add">${Icons.plus}添加服务器</button>`
+          `<button class="btn small primary" data-srv="add" ${mutation ? 'disabled' : ''}>${Icons.plus}${savingNew ? '保存中…' : '添加服务器'}</button>`
         )}
         ${ctx && ctx.file ? `<div class="tiny muted mt-8" style="padding:0 4px;word-break:break-all">当前读写：${PCL.esc(ctx.file)}${ctx.isolated ? '（版本隔离）' : ''}</div>` : ''}
       </div>`;
@@ -12210,6 +12309,7 @@ window.Icons = (() => {
 
   function editServer(state, index) {
     const pd = state.pageData;
+    if (pd.serversMutationBusy) return;
     const d = pd.serversData;
     const cur = index != null ? serverByIndex(d, index) : null;
     PCL.modal({
@@ -12229,7 +12329,7 @@ window.Icons = (() => {
         setTimeout(() => (cur ? ipI : nameI).focus(), 30);
         let saving = false;
         const save = async () => {
-          if (saving) return;
+          if (saving || pd.serversMutationBusy) return;
           const ip = ipI.value.trim();
           const name = nameI.value.trim();
           if (!ip) {
@@ -12238,6 +12338,8 @@ window.Icons = (() => {
             return;
           }
           saving = true;
+          pd.serversMutationBusy = { kind: 'save', index: cur ? index : null };
+          if (onServersPage(state)) await PCL.render();
           okBtn.disabled = true;
           okBtn.textContent = '保存中…';
           try {
@@ -12248,9 +12350,14 @@ window.Icons = (() => {
             await loadServers(state, { autoPing: true });
           } catch (e) {
             saving = false;
-            okBtn.disabled = false;
-            okBtn.textContent = '保存';
+            if (okBtn.isConnected) {
+              okBtn.disabled = false;
+              okBtn.textContent = '保存';
+            }
             PCL.toast(safeErr(e, '保存失败'), 'error', 5000);
+          } finally {
+            pd.serversMutationBusy = null;
+            if (onServersPage(state)) await PCL.render();
           }
         };
         okBtn.addEventListener('click', save);
@@ -12271,6 +12378,7 @@ window.Icons = (() => {
   // 版本/文件夹可能在别处切换（版本管理、启动、重命名或文件夹菜单），挂载时核对真实上下文
   async function verifyServersContext(state, cached, gen) {
     const pd = state.pageData;
+    if (pd.serversMutationBusy) return;
     if (!API.servers || typeof API.servers.context !== 'function') return;
     if (pd._srvCtxChecking === cached) return;
     pd._srvCtxChecking = cached;
@@ -12295,6 +12403,7 @@ window.Icons = (() => {
 
     PCL.$$('[data-srv]', root).forEach((btn) =>
       btn.addEventListener('click', () => {
+        if (pd.serversMutationBusy) return;
         const act = btn.dataset.srv;
         if (act === 'refresh') loadServers(state, { autoPing: true });
         else if (act === 'pingAll') pingAll(state);
@@ -12304,6 +12413,7 @@ window.Icons = (() => {
 
     PCL.$$('[data-srv-act]', root).forEach((btn) =>
       btn.addEventListener('click', async () => {
+        if (pd.serversMutationBusy) return;
         const act = btn.dataset.srvAct;
         if (act === 'ping') {
           pingOne(state, btn.dataset.ip);
@@ -12313,12 +12423,20 @@ window.Icons = (() => {
           const index = Number(btn.dataset.index);
           const cur = serverByIndex(pd.serversData, index);
           PCL.confirm('删除服务器', `确定从列表中删除「${(cur && cur.name) || '这个服务器'}」吗？`, async () => {
+            // servers.dat 是整文件读改写：一次只允许一个增删改，期间重绘/切页签后仍禁用全部操作，避免并发覆盖
+            if (pd.serversMutationBusy) return;
+            pd.serversMutationBusy = { kind: 'delete', index, ip: cur && cur.ip };
+            if (onServersPage(state)) await PCL.render();
             try {
-              await API.servers.remove(index);
+              const r = await API.servers.remove(index);
+              if (r && r.ok === false) throw new Error(r.error || '删除失败');
               PCL.toast('服务器已删除', 'success', 2400);
               await loadServers(state, { autoPing: true });
             } catch (e) {
               PCL.toast(safeErr(e, '删除失败'), 'error', 5000);
+            } finally {
+              pd.serversMutationBusy = null;
+              if (onServersPage(state)) await PCL.render();
             }
           }, '删除');
         }

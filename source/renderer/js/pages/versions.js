@@ -509,6 +509,8 @@
       const contentAction = String(pd.contentActionBusy || '');
       const contentBusy = !!contentAction;
       const exportAction = String(pd.versionExportBusy || '');
+      const repairBusyId = String(pd.versionRepairBusy || '');
+      const repairResult = pd.versionRepairResult && pd.versionRepairResult.id === id ? pd.versionRepairResult.text : '';
       const s = state.settings || {};
       const info = pd.appInfo || {};
       const javas = pd.javaList || [];
@@ -563,9 +565,17 @@
             <div class="vd-repair">
               <div class="vd-repair-main">
                 <div class="vd-repair-title">版本文件自检</div>
-                <div class="vd-repair-desc" id="vdRepairDesc">检查客户端 jar、依赖库、资源索引与资源文件，缺什么补什么。</div>
+                <div class="vd-repair-desc" id="vdRepairDesc">${PCL.esc(
+                  repairBusyId === id
+                    ? pd.versionRepairText || '正在逐个检查版本文件，缺失的会自动补全…'
+                    : repairBusyId
+                      ? '其他版本正在检查修复，请稍候…'
+                      : repairResult || '检查客户端 jar、依赖库、资源索引与资源文件，缺什么补什么。'
+                )}</div>
               </div>
-              <button class="btn small" id="vdRepair">${Icons.wrench}检查并修复</button>
+              <button class="btn small" id="vdRepair" ${repairBusyId ? 'disabled' : ''}>${Icons.wrench}${
+                repairBusyId === id ? '检查中…' : repairBusyId ? '其他版本修复中…' : '检查并修复'
+              }</button>
             </div>
           </div>`;
       } else if (tab === 'mods') {
@@ -862,11 +872,17 @@
         });
       });
       PCL.$('#vdRepair', root)?.addEventListener('click', async (ev) => {
+        // 修复会下载/覆盖版本文件：页面级互斥，期间重绘或切到其他版本仍保持禁用，完成后结果按版本保留
+        if (state.pageData.versionRepairBusy) return;
         const btn = ev.currentTarget;
         const desc = PCL.$('#vdRepairDesc', root);
+        const runningText = '正在逐个检查版本文件，缺失的会自动补全…';
+        state.pageData.versionRepairBusy = id;
+        state.pageData.versionRepairText = runningText;
+        state.pageData.versionRepairResult = null;
         btn.disabled = true;
         btn.innerHTML = `${Icons.refresh}<span>检查中…</span>`;
-        if (desc) desc.textContent = '正在逐个检查版本文件，缺失的会自动补全…';
+        if (desc) desc.textContent = runningText;
         try {
           const r = await API.versions.repair(id);
           if (!r || r.ok === false) throw new Error((r && r.error) || '修复失败');
@@ -876,17 +892,20 @@
             : (r.message || '文件完整，无需修复');
           const errCount = (r.errors || []).length;
           const errText = errCount ? `；${errCount} 个文件未能下载（${(r.errors || []).slice(0, 2).join('；')}）` : '';
-          if (desc) desc.textContent = `已检查 ${(r.checked && r.checked.libraries) || 0} 个依赖库、${(r.checked && r.checked.assets) || 0} 个资源。${baseText}${errText}`;
+          const resultText = `已检查 ${(r.checked && r.checked.libraries) || 0} 个依赖库、${(r.checked && r.checked.assets) || 0} 个资源。${baseText}${errText}`;
+          state.pageData.versionRepairResult = { id, text: resultText };
+          if (desc) desc.textContent = resultText;
           PCL.toast(r.totalFixed ? `已补全 ${r.totalFixed} 个文件` : '版本文件完整', errCount ? 'error' : 'success', 3600);
         } catch (e) {
-          const msg = String(e.message || e).replace(/^Error invoking remote method .*?: /, '');
-          if (desc) desc.textContent = '修复失败：' + msg;
-          PCL.toast('修复失败：' + msg, 'error', 5200);
+          const msg = PCL.errorText(e);
+          const resultText = '修复失败：' + msg;
+          state.pageData.versionRepairResult = { id, text: resultText };
+          if (desc) desc.textContent = resultText;
+          PCL.toast(resultText, 'error', 5200);
         } finally {
-          if (btn.isConnected) {
-            btn.disabled = false;
-            btn.innerHTML = `${Icons.wrench}检查并修复`;
-          }
+          state.pageData.versionRepairBusy = '';
+          state.pageData.versionRepairText = '';
+          if (state.page === 'version') await PCL.render();
         }
       });
       PCL.$('#vdOpenMods', root)?.addEventListener('click', () => PCL.openDir('打开Mod文件夹', () => API.mods.open(id)));

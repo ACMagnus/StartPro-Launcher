@@ -2,7 +2,7 @@
 
 StartPro Launcher（简称 SPL）是以 Plain Craft Launcher 2（PCL2）界面为蓝本的开源 Minecraft 启动器：**布局与配色按 PCL2 实机截图逐页对齐**，底层是真实的 Mojang 下载与启动流程，而不是只有外壳的演示页。
 
-Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.98**。
+Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.99**。
 
 作者：**竹下一刀魂**。
 
@@ -189,6 +189,15 @@ npm run dist          # 当前系统出安装包；--win / --mac / --linux 可�
 ```
 
 `package.json` 里已写好 `build` 配置（Windows NSIS、macOS dmg、Linux AppImage）。
+
+## v1.5.99 修复
+
+- 修复设置页内置 AI「刷新模型」与「测试连接」只禁用被点击按钮、另一按钮仍可并发请求，切换页签重绘后按钮恢复可点且模型列表丢失的问题：`renderer/js/pages/settings.js` 用页面级 `aiActionBusy` 互斥并禁用两个按钮，当前按钮显示「读取中… / 测试中…」，模型结果存入页面数据并在重绘后保留，完成后按最新页面状态恢复。
+- 修复设置页「导出配置」「导入配置」只防本按钮连点、未互斥另一按钮且切换页签重绘后恢复可点的问题：两项操作改用页面级 `configBackupBusy` 互斥并同步按钮禁用与进行中文案，重绘后保持禁用，完成、取消或失败后恢复并清理失败原因。
+- 修复版本详情「检查并修复」在修复过程中切换页签或重绘后按钮重新可点、重复修复，且完成结果丢失的问题：修复状态与结果按版本记入页面数据，进行中禁用所有版本的修复入口并显示「检查中…」，重绘后保持进度说明，完成后结果继续显示。
+- 修复百宝箱「截图管理」确认删除后其他截图删除按钮仍可点击、可并发删除并触发列表补刷新竞态的问题：删除期间禁用全部删除入口，当前截图显示「删除中…」，重绘或切换页签后仍保持互斥，失败后恢复并显示清理后的原因。
+- 修复百宝箱「服务器列表」添加/编辑保存或删除期间仍可打开新的编辑弹窗、并发修改 `servers.dat` 导致读改写覆盖的问题：保存与删除共用页面级互斥，期间禁用添加、测速、刷新与全部行内操作，当前项显示「保存中… / 删除中…」，重绘或切页签后仍保持禁用，完成后刷新列表并恢复。
+- 回归：`scripts/ui-smoke.js` 163→169 步，新增 6 个用例（AI 刷新模型/测试连接互斥与重绘、配置导出导入互斥与重绘、版本文件修复互斥与结果保留、截图删除互斥与重绘、服务器添加保存互斥与重绘、服务器删除互斥与重绘）；6 个用例在 1.5.98 旧代码上全部复现失败，修复后通过。
 
 ## v1.5.98 修复
 
@@ -737,7 +746,7 @@ node scripts/lan-test.js           # 局域网发现：默认/自定义监听端
 node scripts/logger-test.js         # 启动器日志：info/debug 过滤、1 MB 轮转保留 3 份、令牌/API Key/密码/Bearer/JSON 敏感键脱敏、换行压平、不可写目录不抛出、按白名单文件名单独读取轮转文件（21 项）
 node scripts/log-viewer-test.js     # 启动器日志查看辅助：级别识别、问题/仅错误筛选、关键词搜索、统计、日志文件选择与范围、导出头部与二次脱敏（17 项）
 node scripts/window-state-test.js   # 主窗口位置/尺寸持久化：880×560 最小限制、多显示器恢复与夹紧、离屏回退、move/resize 防抖、最大化/全屏/最小化忽略、关闭立即冲刷与释放（19 项）
-NODE_PATH=/tmp/tools/node_modules node scripts/verify-release.js ../../StartPro-Launcher-1.5.98  # 发行包完整性：asar 核心文件、生产依赖（adm-zip）与干净环境模块加载校验
+NODE_PATH=/tmp/tools/node_modules node scripts/verify-release.js ../../StartPro-Launcher-1.5.99  # 发行包完整性：asar 核心文件、生产依赖（adm-zip）与干净环境模块加载校验
 node scripts/starmoon-test.js      # 游玩辅助·彗星端：版本表与别名解析、下载落盘隔离/共享目录、旧包与禁用包替换、下载失败保护（6 项）
 NODE_PATH=/tmp/tools/node_modules node scripts/content-test.js  # 内容管理：带版本号/点号的资源包与光影包文件夹启停删除、Mod 元数据与重复检测、重名与路径校验、批量启停冲突失败记录（24 项）
 node scripts/modrinth-test.js      # Modrinth 安装：资源包/数据包加载器筛选、前置兼容校验、事务式失败回滚、主/前置校验复用、整合包版本/加载器筛选、Forge 整合包按基础版本解析 Java、client-overrides 优先级、版本元数据保护、安装前预检与失败清理新建底座（20 项）

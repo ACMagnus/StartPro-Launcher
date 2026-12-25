@@ -610,6 +610,7 @@
   /* ------------------------------ 截图管理 ------------------------------ */
   function renderShots(pd) {
     const d = pd.shotsData;
+    const deleteBusy = String(pd.shotDeleteBusy || '');
     const head = headBar(
       '截图管理',
       '游戏内按 F2 生成的截图会自动出现在这里，支持缩略图浏览与大图查看',
@@ -648,7 +649,7 @@
             </div>
             <div class="shot-actions">
               <button class="btn small" data-shot-open="${PCL.esc(s.file)}">文件位置</button>
-              <button class="btn small danger-ghost" data-shot-del="${PCL.esc(s.file)}" data-alias="${s.isAlias ? '1' : '0'}">删除</button>
+              <button class="btn small danger-ghost" data-shot-del="${PCL.esc(s.file)}" data-alias="${s.isAlias ? '1' : '0'}" ${deleteBusy ? 'disabled' : ''}>${deleteBusy === s.file ? '删除中…' : '删除'}</button>
             </div>
           </div>`;
         })
@@ -831,6 +832,7 @@
 
     PCL.$$('[data-shot-del]', root).forEach((btn) =>
       btn.addEventListener('click', () => {
+        if (pd.shotDeleteBusy) return;
         const file = btn.dataset.shotDel;
         const isAlias = btn.dataset.alias === '1';
         const item = ((pd.shotsData && pd.shotsData.items) || []).find((x) => x.file === file);
@@ -838,8 +840,13 @@
           ? `「${(item && item.name) || '这张截图'}」是软链接别名，删除会把它指向的真实图片移入回收站并移除这个别名。确定删除吗？`
           : `确定删除「${(item && item.name) || '这张截图'}」吗？文件会被移到系统回收站。`;
         PCL.confirm('删除截图', delTip, async () => {
+          // 删除会移入回收站并触发列表补刷新：一次只允许删除一张，重绘或切页签后仍保持全部删除入口禁用
+          if (pd.shotDeleteBusy) return;
+          pd.shotDeleteBusy = file;
+          if (onShotsPage(state)) await PCL.render();
           try {
             const r = await API.screenshots.remove(file);
+            if (r && r.ok === false) throw new Error(r.error || '删除失败');
             if (r && r.aliasRemoved === false) {
               PCL.toast(`截图已移到回收站，但移除软链接别名失败：${r.aliasError || '请手动删除残留别名'}`, 'error', 5200);
             } else if (r && r.isAlias) {
@@ -850,6 +857,9 @@
             await loadShots(state, true);
           } catch (e) {
             PCL.toast(safeErr(e, '删除失败'), 'error', 5200);
+          } finally {
+            pd.shotDeleteBusy = '';
+            if (onShotsPage(state)) await PCL.render();
           }
         }, '删除');
       })
@@ -872,6 +882,9 @@
   function renderServerRow(pd, s, i) {
     const d = pd.serversData;
     const rawIndex = serverRawIndex(s, i);
+    const mutation = pd.serversMutationBusy || null;
+    const deletingThis = mutation && mutation.kind === 'delete' && mutation.index === rawIndex;
+    const savingThis = mutation && mutation.kind === 'save' && mutation.index === rawIndex;
     let status;
     if (d.pinging && d.pinging[s.ip]) {
       status = `<div class="srv-stat pinging"><span class="spinner sm"></span><span>正在测速…</span></div>`;
@@ -900,9 +913,9 @@
       <div class="srv-main"><div class="srv-name ellipsis" title="${PCL.esc(s.name)}">${PCL.esc(s.name)}</div><div class="srv-ip ellipsis" title="${PCL.esc(s.ip)}">${PCL.esc(s.ip)}</div></div>
       <div class="srv-status-wrap">${status}</div>
       <div class="srv-actions">
-        <button class="btn small" data-srv-act="ping" data-ip="${PCL.esc(s.ip)}">测速</button>
-        <button class="btn small" data-srv-act="edit" data-index="${rawIndex}">编辑</button>
-        <button class="btn small danger-ghost" data-srv-act="del" data-index="${rawIndex}">删除</button>
+        <button class="btn small" data-srv-act="ping" data-ip="${PCL.esc(s.ip)}" ${mutation ? 'disabled' : ''}>测速</button>
+        <button class="btn small" data-srv-act="edit" data-index="${rawIndex}" ${mutation ? 'disabled' : ''}>${savingThis ? '保存中…' : '编辑'}</button>
+        <button class="btn small danger-ghost" data-srv-act="del" data-index="${rawIndex}" ${mutation ? 'disabled' : ''}>${deletingThis ? '删除中…' : '删除'}</button>
       </div>
     </div>`;
   }
@@ -910,13 +923,15 @@
   function renderServers(pd) {
     const d = pd.serversData;
     const ctx = d && d.context;
+    const mutation = pd.serversMutationBusy || null;
+    const savingNew = mutation && mutation.kind === 'save' && mutation.index == null;
     const scopeText = ctx && ctx.isolated ? `版本「${ctx.versionId}」的隔离目录` : '当前游戏目录';
     const head = headBar(
       '服务器列表',
       `读写${scopeText}的 servers.dat；测速使用 Minecraft 服务器列表查询，会返回延迟、版本、人数与 MOTD`,
-      `<button class="btn small" data-srv="add">${Icons.plus}添加服务器</button>
-       <button class="btn small primary" data-srv="pingAll">${Icons.wifi}全部测速</button>
-       <button class="btn small" data-srv="refresh" title="刷新">${Icons.refresh}</button>`
+      `<button class="btn small" data-srv="add" ${mutation ? 'disabled' : ''}>${Icons.plus}${savingNew ? '保存中…' : '添加服务器'}</button>
+       <button class="btn small primary" data-srv="pingAll" ${mutation ? 'disabled' : ''}>${Icons.wifi}全部测速</button>
+       <button class="btn small" data-srv="refresh" title="刷新" ${mutation ? 'disabled' : ''}>${Icons.refresh}</button>`
     );
     let inner = '';
     if (!d || d.loading) {
@@ -929,7 +944,7 @@
           'globe',
           '服务器列表是空的',
           '添加常玩的服务器后，可以直接在启动器里查看延迟、在线人数与服务器标题；它们也会同步到游戏内的多人游戏列表。',
-          `<button class="btn small primary" data-srv="add">${Icons.plus}添加服务器</button>`
+          `<button class="btn small primary" data-srv="add" ${mutation ? 'disabled' : ''}>${Icons.plus}${savingNew ? '保存中…' : '添加服务器'}</button>`
         )}
         ${ctx && ctx.file ? `<div class="tiny muted mt-8" style="padding:0 4px;word-break:break-all">当前读写：${PCL.esc(ctx.file)}${ctx.isolated ? '（版本隔离）' : ''}</div>` : ''}
       </div>`;
@@ -1013,6 +1028,7 @@
 
   function editServer(state, index) {
     const pd = state.pageData;
+    if (pd.serversMutationBusy) return;
     const d = pd.serversData;
     const cur = index != null ? serverByIndex(d, index) : null;
     PCL.modal({
@@ -1032,7 +1048,7 @@
         setTimeout(() => (cur ? ipI : nameI).focus(), 30);
         let saving = false;
         const save = async () => {
-          if (saving) return;
+          if (saving || pd.serversMutationBusy) return;
           const ip = ipI.value.trim();
           const name = nameI.value.trim();
           if (!ip) {
@@ -1041,6 +1057,8 @@
             return;
           }
           saving = true;
+          pd.serversMutationBusy = { kind: 'save', index: cur ? index : null };
+          if (onServersPage(state)) await PCL.render();
           okBtn.disabled = true;
           okBtn.textContent = '保存中…';
           try {
@@ -1051,9 +1069,14 @@
             await loadServers(state, { autoPing: true });
           } catch (e) {
             saving = false;
-            okBtn.disabled = false;
-            okBtn.textContent = '保存';
+            if (okBtn.isConnected) {
+              okBtn.disabled = false;
+              okBtn.textContent = '保存';
+            }
             PCL.toast(safeErr(e, '保存失败'), 'error', 5000);
+          } finally {
+            pd.serversMutationBusy = null;
+            if (onServersPage(state)) await PCL.render();
           }
         };
         okBtn.addEventListener('click', save);
@@ -1074,6 +1097,7 @@
   // 版本/文件夹可能在别处切换（版本管理、启动、重命名或文件夹菜单），挂载时核对真实上下文
   async function verifyServersContext(state, cached, gen) {
     const pd = state.pageData;
+    if (pd.serversMutationBusy) return;
     if (!API.servers || typeof API.servers.context !== 'function') return;
     if (pd._srvCtxChecking === cached) return;
     pd._srvCtxChecking = cached;
@@ -1098,6 +1122,7 @@
 
     PCL.$$('[data-srv]', root).forEach((btn) =>
       btn.addEventListener('click', () => {
+        if (pd.serversMutationBusy) return;
         const act = btn.dataset.srv;
         if (act === 'refresh') loadServers(state, { autoPing: true });
         else if (act === 'pingAll') pingAll(state);
@@ -1107,6 +1132,7 @@
 
     PCL.$$('[data-srv-act]', root).forEach((btn) =>
       btn.addEventListener('click', async () => {
+        if (pd.serversMutationBusy) return;
         const act = btn.dataset.srvAct;
         if (act === 'ping') {
           pingOne(state, btn.dataset.ip);
@@ -1116,12 +1142,20 @@
           const index = Number(btn.dataset.index);
           const cur = serverByIndex(pd.serversData, index);
           PCL.confirm('删除服务器', `确定从列表中删除「${(cur && cur.name) || '这个服务器'}」吗？`, async () => {
+            // servers.dat 是整文件读改写：一次只允许一个增删改，期间重绘/切页签后仍禁用全部操作，避免并发覆盖
+            if (pd.serversMutationBusy) return;
+            pd.serversMutationBusy = { kind: 'delete', index, ip: cur && cur.ip };
+            if (onServersPage(state)) await PCL.render();
             try {
-              await API.servers.remove(index);
+              const r = await API.servers.remove(index);
+              if (r && r.ok === false) throw new Error(r.error || '删除失败');
               PCL.toast('服务器已删除', 'success', 2400);
               await loadServers(state, { autoPing: true });
             } catch (e) {
               PCL.toast(safeErr(e, '删除失败'), 'error', 5000);
+            } finally {
+              pd.serversMutationBusy = null;
+              if (onServersPage(state)) await PCL.render();
             }
           }, '删除');
         }

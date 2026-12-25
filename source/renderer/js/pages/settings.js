@@ -854,6 +854,9 @@
     const pd = state.pageData || {};
     const mirrorTesting = !!pd.mirrorTesting;
     const mirrorResult = pd.mirrorTestResult || '实测官方源与 BMCLAPI 延迟，自动选更快的那个';
+    const aiBusy = String(pd.aiActionBusy || '');
+    const aiModels = Array.isArray(pd.aiModels) ? pd.aiModels : [];
+    const backupBusy = String(pd.configBackupBusy || '');
     return `
       <div class="card settings-card">
         <div class="card-title">游戏目录</div>
@@ -927,9 +930,9 @@
           <label>模型</label>
           <div class="control">
             <input class="input" id="setAiModel" value="${PCL.esc(s.aiModel || '')}" placeholder="deepseek-chat / gpt-4o-mini / qwen2.5:7b" list="aiModelList" />
-            <datalist id="aiModelList"></datalist>
-            <button class="btn small" id="btnAiModels">刷新模型</button>
-            <button class="btn small" id="btnAiTest">测试连接</button>
+            <datalist id="aiModelList">${aiModels.map((m) => `<option value="${PCL.esc(m)}"></option>`).join('')}</datalist>
+            <button class="btn small" id="btnAiModels" ${aiBusy ? 'disabled' : ''}>${aiBusy === 'models' ? '读取中…' : '刷新模型'}</button>
+            <button class="btn small" id="btnAiTest" ${aiBusy ? 'disabled' : ''}>${aiBusy === 'test' ? '测试中…' : '测试连接'}</button>
           </div>
         </div>
         <div class="tiny muted" style="line-height:1.8">
@@ -973,8 +976,8 @@
         <div class="card-title">配置备份</div>
         <div class="tiny muted" style="line-height:1.8">导出界面主题、游戏启动与下载偏好到 JSON；不包含账号令牌、API Key 和本机路径。换电脑或重装启动器后可一键恢复。</div>
         <div class="pers-btns mt-8">
-          <button class="btn small" id="btnExportConfig">导出配置</button>
-          <button class="btn small" id="btnImportConfig">导入配置</button>
+          <button class="btn small" id="btnExportConfig" ${backupBusy ? 'disabled' : ''}>${backupBusy === 'export' ? '导出中…' : '导出配置'}</button>
+          <button class="btn small" id="btnImportConfig" ${backupBusy ? 'disabled' : ''}>${backupBusy === 'import' ? '导入中…' : '导入配置'}</button>
           <span class="tiny muted ellipsis" id="configBackupResult">${PCL.esc((state.pageData && state.pageData.configBackupMsg) || '')}</span>
         </div>
       </div>
@@ -1002,7 +1005,27 @@
       ollama: { base: 'http://127.0.0.1:11434/v1', model: 'qwen2.5:7b' },
     };
     const aiField = (id) => PCL.$(`#${id}`, root);
-    bindOnceClick(PCL.$('#btnExportConfig', root), async () => {
+    // 配置导出与导入共用配置/文件链路：记在页面数据中互斥，期间切换页签重绘后按钮仍保持禁用
+    const restoreConfigBackupButtons = () => {
+      const exp = PCL.$('#btnExportConfig', root);
+      const imp = PCL.$('#btnImportConfig', root);
+      if (!exp || !imp) return false;
+      exp.disabled = false;
+      imp.disabled = false;
+      exp.textContent = '导出配置';
+      imp.textContent = '导入配置';
+      return true;
+    };
+    PCL.$('#btnExportConfig', root)?.addEventListener('click', async () => {
+      if (state.pageData.configBackupBusy) return;
+      const btn = PCL.$('#btnExportConfig', root);
+      const other = PCL.$('#btnImportConfig', root);
+      state.pageData.configBackupBusy = 'export';
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = '导出中…';
+      }
+      if (other) other.disabled = true;
       const out = PCL.$('#configBackupResult', root);
       try {
         const r = await API.settings.exportBackup();
@@ -1010,14 +1033,26 @@
           if (!(r && r.cancelled)) PCL.toast((r && r.error) || '导出失败', 'error');
           return;
         }
-        PCL.state.pageData.configBackupMsg = `已导出 ${r.keys || ''} 项 → ${r.path}`;
-        if (out) out.textContent = PCL.state.pageData.configBackupMsg;
+        state.pageData.configBackupMsg = `已导出 ${r.keys || ''} 项 → ${r.path}`;
+        if (out) out.textContent = state.pageData.configBackupMsg;
         PCL.toast('启动器配置已导出', 'success', 2400);
       } catch (e) {
         PCL.reportActionError('导出配置', e);
+      } finally {
+        state.pageData.configBackupBusy = '';
+        if (!restoreConfigBackupButtons() && state.page === 'settings' && (state.pageData.setTab || 'game') === 'launcher') await PCL.render();
       }
     });
-    bindOnceClick(PCL.$('#btnImportConfig', root), async () => {
+    PCL.$('#btnImportConfig', root)?.addEventListener('click', async () => {
+      if (state.pageData.configBackupBusy) return;
+      const btn = PCL.$('#btnImportConfig', root);
+      const other = PCL.$('#btnExportConfig', root);
+      state.pageData.configBackupBusy = 'import';
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = '导入中…';
+      }
+      if (other) other.disabled = true;
       const out = PCL.$('#configBackupResult', root);
       try {
         const prevSettings = PCL.state.settings || {};
@@ -1046,23 +1081,38 @@
         const suffix = `${ignored}${invalid}`;
         const msg = `已恢复 ${r.applied} 项设置${suffix}`;
         // 结果保存在页面状态中，PCL.render() 与异步个性化刷新重绘后仍能保留提示
-        PCL.state.pageData.configBackupMsg = msg;
+        state.pageData.configBackupMsg = msg;
         PCL.toast(`已导入 ${r.applied} 项启动器配置${suffix}`, 'success', (r.ignoredVersion || Number(r.invalidFields) > 0) ? 3400 : 2600);
-        PCL.render();
+        state.pageData.configBackupBusy = '';
+        await PCL.render();
         const freshOut = PCL.$('#configBackupResult');
         if (freshOut) freshOut.textContent = msg;
       } catch (e) {
         PCL.reportActionError('导入配置', e);
+      } finally {
+        state.pageData.configBackupBusy = '';
+        if (!restoreConfigBackupButtons() && state.page === 'settings' && (state.pageData.setTab || 'game') === 'launcher') await PCL.render();
       }
     });
-    const saveAiFields = async () => {
-      if (!aiField('setAiBase')) return PCL.state.settings;
+    const saveAiFields = async (scope = root) => {
+      const field = (id) => PCL.$(`#${id}`, scope);
+      if (!field('setAiBase')) return PCL.state.settings;
       return saveSettingsSafely({
-        aiProvider: aiField('setAiProvider')?.value || 'custom',
-        aiBaseUrl: aiField('setAiBase')?.value.trim() || '',
-        aiApiKey: aiField('setAiKey')?.value.trim() || '',
-        aiModel: aiField('setAiModel')?.value.trim() || '',
+        aiProvider: field('setAiProvider')?.value || 'custom',
+        aiBaseUrl: field('setAiBase')?.value.trim() || '',
+        aiApiKey: field('setAiKey')?.value.trim() || '',
+        aiModel: field('setAiModel')?.value.trim() || '',
       });
+    };
+    const restoreAiButtons = () => {
+      const m = PCL.$('#btnAiModels', root);
+      const t = PCL.$('#btnAiTest', root);
+      if (!m || !t) return false;
+      m.disabled = false;
+      t.disabled = false;
+      m.textContent = '刷新模型';
+      t.textContent = '测试连接';
+      return true;
     };
 
     PCL.$('#setAiProvider', root)?.addEventListener('change', async (e) => {
@@ -1077,46 +1127,61 @@
     ['setAiBase', 'setAiKey', 'setAiModel'].forEach((id) =>
       aiField(id)?.addEventListener('change', () => { void saveAiFields(); })
     );
-    PCL.$('#btnAiModels', root)?.addEventListener('click', async (e) => {
-      const btn = e.currentTarget;
-      btn.disabled = true;
-      btn.textContent = '读取中…';
+    // 刷新模型与测试连接共用 AI 配置：页面级互斥，期间重绘或切页签回来仍保持禁用，晚到结果写入页面数据不丢失
+    PCL.$('#btnAiModels', root)?.addEventListener('click', async () => {
+      if (state.pageData.aiActionBusy) return;
+      const btn = PCL.$('#btnAiModels', root);
+      const testBtn = PCL.$('#btnAiTest', root);
+      state.pageData.aiActionBusy = 'models';
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = '读取中…';
+      }
+      if (testBtn) testBtn.disabled = true;
       try {
-        if (!(await saveAiFields())) return;
+        const scope = root.isConnected ? root : document;
+        if (!(await saveAiFields(scope))) return;
         const r = await API.ai.models();
         if (!r || r.ok === false) throw new Error((r && r.error) || '读取模型列表失败');
-        const list = PCL.$('#aiModelList', root);
-        if (list) list.innerHTML = (r.models || []).map((m) => `<option value="${PCL.esc(m)}"></option>`).join('');
-        if ((r.models || []).length && !aiField('setAiModel').value) {
-          aiField('setAiModel').value = r.models[0];
-          await saveAiFields();
+        const models = Array.isArray(r.models) ? r.models : [];
+        state.pageData.aiModels = models;
+        const liveScope = root.isConnected ? root : document;
+        const list = PCL.$('#aiModelList', liveScope);
+        if (list) list.innerHTML = models.map((m) => `<option value="${PCL.esc(m)}"></option>`).join('');
+        const modelInput = PCL.$('#setAiModel', liveScope);
+        if (models.length && modelInput && !modelInput.value) {
+          modelInput.value = models[0];
+          await saveAiFields(liveScope);
         }
-        PCL.toast(`已读取 ${r.models.length} 个模型`, 'success', 2200);
+        PCL.toast(`已读取 ${models.length} 个模型`, 'success', 2200);
       } catch (err) {
         PCL.toast('读取模型列表失败：' + PCL.errorText(err), 'error', 6000);
       } finally {
-        if (btn.isConnected) {
-          btn.disabled = false;
-          btn.textContent = '刷新模型';
-        }
+        state.pageData.aiActionBusy = '';
+        if (!restoreAiButtons() && state.page === 'settings' && (state.pageData.setTab || 'game') === 'launcher') await PCL.render();
       }
     });
-    PCL.$('#btnAiTest', root)?.addEventListener('click', async (e) => {
-      const btn = e.currentTarget;
-      btn.disabled = true;
-      btn.textContent = '测试中…';
+    PCL.$('#btnAiTest', root)?.addEventListener('click', async () => {
+      if (state.pageData.aiActionBusy) return;
+      const btn = PCL.$('#btnAiTest', root);
+      const modelBtn = PCL.$('#btnAiModels', root);
+      state.pageData.aiActionBusy = 'test';
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = '测试中…';
+      }
+      if (modelBtn) modelBtn.disabled = true;
       try {
-        if (!(await saveAiFields())) return;
+        const scope = root.isConnected ? root : document;
+        if (!(await saveAiFields(scope))) return;
         const r = await API.ai.test();
         if (!r || r.ok === false) throw new Error((r && r.error) || 'AI 连接失败');
         PCL.toast(`AI 连接成功：${r.reply || 'OK'}`, 'success', 4000);
       } catch (err) {
         PCL.toast('测试 AI 连接失败：' + PCL.errorText(err), 'error', 7000);
       } finally {
-        if (btn.isConnected) {
-          btn.disabled = false;
-          btn.textContent = '测试连接';
-        }
+        state.pageData.aiActionBusy = '';
+        if (!restoreAiButtons() && state.page === 'settings' && (state.pageData.setTab || 'game') === 'launcher') await PCL.render();
       }
     });
 
