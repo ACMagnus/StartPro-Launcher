@@ -1,8 +1,14 @@
 {
-  "version": "1.5.102",
-  "notes": "修复百宝箱存档管理中导入、备份、还原、删除世界与删除备份未统一互斥，删除操作可并发触发、重绘后按钮状态丢失及失败提示未清理 IPC 前缀的问题：五种存档写操作共用页面级互斥，进行中禁用全部存档操作入口并在当前项显示处理中，重绘/切页签后仍保持禁用；删除确认框绑定目标路径并在回调二次检查，成功后先恢复按钮再静默刷新，失败统一清理原因并恢复。ui-smoke 178→181 步，新增 3 个用例并在 1.5.101 旧代码上全部复现失败；修复后源码/asar/源码包/完整包/网页版 181 步界面冒烟、32 组 957 项离线回归四环境、91 个 JS 语法检查、1.21.4 真实网络自检与 verify-release 12/12、14/14 全部通过。",
-  "url": "https://aka.doubaocdn.com/s/fvD6uqLurS",
-  "sha256": "78a9b61a8744fe81e026775981fb6ea28617d1da8f8dec39b7035a5f598eaf0f",
-  "size": 105212860,
-  "publishedAt": "2026-12-25"
+  "version": "1.5.103",
+  "notes": "新增轻量引导器 StartPro-Bootstrap.exe（约 5.6 MB 单 EXE）：首次运行从豆包 CDN 下载完整运行时并校验 SHA-256 后缓存，之后直接启动本地缓存；引导器读取 update.json 自动跟随最新版本，支持 CDN 失败回退 GitHub Release、上次清单缓存与内置版本回退；下载锁防重复下载，解压剥离固定顶层目录并拦截路径穿越，Windows 控制台 UTF-8 中文进度。测试：go test 10 项通过、32 组 957 项离线回归、181 步界面冒烟、verify-release 12/12 与 14/14 通过。",
+  "url": "https://aka.doubaocdn.com/s/9CM7V58OZU",
+  "sha256": "d82698f22d0920b6fbf57c343632252f7ddd936648622a6f0867ffbc93d34960",
+  "size": 105213925,
+  "publishedAt": "2026-12-25",
+  "bootstrap": {
+    "version": "0.1.0",
+    "url": "https://aka.doubaocdn.com/s/RMNR9XGtqj",
+    "sha256": "a14837c6f839b1a7082a4c733a98592edb9b7cfbec4966248c6c82eb9cd922b6",
+    "size": 5850624
+  }
 }
