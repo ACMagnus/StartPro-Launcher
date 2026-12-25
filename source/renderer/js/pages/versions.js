@@ -797,6 +797,17 @@
           </div>
 
           <div class="card vd-card mt-12">
+            <div class="card-title">存档保护</div>
+            <div class="set-row vd-row"><label>启动前自动备份存档</label>
+              <select class="select" id="vdAutoBackupSaves">
+                <option value="off" ${vc.autoBackupSaves !== 'on' ? 'selected' : ''}>关闭</option>
+                <option value="on" ${vc.autoBackupSaves === 'on' ? 'selected' : ''}>开启</option>
+              </select>
+            </div>
+            <div class="tiny muted" style="line-height:1.7">开启后，每次启动该版本前只备份有变化的世界，每个世界保留最近 3 份自动备份，可在「更多 → 百宝箱 → 存档管理」查看与还原；手动备份不受影响。</div>
+          </div>
+
+          <div class="card vd-card mt-12">
             <div class="card-title">游戏内存</div>
             <div class="vd-mem-modes">
               <label class="skin-radio ${memMode === 'global' ? 'on' : ''}" data-memmode="global"><span class="radio-dot"></span>跟随全局设置</label>
@@ -1226,6 +1237,7 @@
       PCL.$('#vdFullscreen', root)?.addEventListener('change', (e) => save({ fullscreen: e.target.value }));
       PCL.$('#vdJvmArgs', root)?.addEventListener('change', (e) => save({ jvmArgs: e.target.value.trim() }));
       PCL.$('#vdGameArgs', root)?.addEventListener('change', (e) => save({ gameArgs: e.target.value.trim() }));
+      PCL.$('#vdAutoBackupSaves', root)?.addEventListener('change', (e) => save({ autoBackupSaves: e.target.value }));
       PCL.$('#vdOptimize', root)?.addEventListener('change', (e) => save({ optimizeMem: e.target.value }));
       PCL.$('#vdLoginMode', root)?.addEventListener('change', (e) => save({ loginMode: e.target.value }));
       PCL.$('#vdServer', root)?.addEventListener('change', (e) => save({ serverAddress: e.target.value.trim() }));

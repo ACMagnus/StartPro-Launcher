@@ -376,7 +376,8 @@ function effectiveLaunch(id) {
   const loginMode = vc.loginMode || '';
   const gameTitle = vc.gameTitle || config.get('gameTitle') || '';
   const launcherBrand = vc.customInfo || config.get('customInfo') || 'StartPro';
-  return { vc, isolation, maxMemory, windowWidth, windowHeight, javaPath, serverAddress, extraJvmArgs, extraGameArgs, fullscreen, optimizeMem, loginMode, gameTitle, launcherBrand };
+  const autoBackupSaves = vc.autoBackupSaves === 'on';
+  return { vc, isolation, maxMemory, windowWidth, windowHeight, javaPath, serverAddress, extraJvmArgs, extraGameArgs, fullscreen, optimizeMem, loginMode, gameTitle, launcherBrand, autoBackupSaves };
 }
 
 function resolveInitialBounds(c) {
@@ -1469,7 +1470,7 @@ function registerIpc() {
     if (!acc || acc.type !== 'msa' || !acc.accessToken) return { ok: false };
     try {
       const res = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.105' },
+        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.106' },
         signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) return { ok: false };
@@ -2124,6 +2125,29 @@ function registerIpc() {
       }
       checkCancel();
       if (javaPath && !(pick.java && pick.java.path === javaPath)) launchPhase('整理版本文件', '正在检查客户端与依赖库', 55);
+      if (eff.autoBackupSaves) {
+        launchPhase('备份存档', '正在自动备份本次启动的存档', 58);
+        const autoBackup = await saves.autoBackupBeforeLaunch({
+          gameDir: config.get('gameDir'),
+          versionId,
+          isolation: eff.isolation,
+          keep: 3,
+        });
+        checkCancel();
+        if (autoBackup && autoBackup.backedUp && autoBackup.backedUp.length) {
+          logInfo('launch', '启动前自动备份存档', {
+            versionId,
+            scope: autoBackup.scope,
+            backedUp: autoBackup.backedUp.length,
+            skipped: autoBackup.skipped,
+            removed: autoBackup.removed.length,
+          });
+          send('launch:log', {
+            versionId,
+            lines: [`[自动备份] 已备份 ${autoBackup.backedUp.length} 个存档：${autoBackup.backedUp.map((x) => x.name).join('、')}`],
+          });
+        }
+      }
       let logBuf = [];
       let logTimer = null;
       const flushGameLog = () => {

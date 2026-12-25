@@ -572,6 +572,57 @@ async function main() {
   ok('上一次主动结束不会让下一次异常退出被误标为 stopped',
     okNext.ok && !!nextExit && nextExit.payload.stopped === false && nextExit.payload.startedAt >= abnormalExit.payload.startedAt);
 
+  // 3.3 启动前自动备份存档：开启后启动前先生成备份，未变化跳过，关闭后不再备份
+  const abWorld = path.join(gameDir, 'versions', '1.0', 'saves', '自动备份世界');
+  fs.mkdirSync(abWorld, { recursive: true });
+  fs.writeFileSync(path.join(abWorld, 'level.dat'), 'auto-backup-level-v1');
+  const badAbEnum = await settle(Promise.resolve().then(() => call('versions:settings:set', '1.0', { autoBackupSaves: 'bogus' })));
+  ok('版本设置拒绝非法的自动备份开关取值', !!badAbEnum.error && /autoBackupSaves/.test(badAbEnum.error.message || ''));
+  const abSetOn = await call('versions:settings:set', '1.0', { autoBackupSaves: 'on' });
+  const abBefore = await call('saves:backups');
+  const abLaunch1 = await call('launch:start', '1.0');
+  const abAfter1 = await call('saves:backups');
+  const abPhase = sent.filter((x) => x.channel === 'launch:phase' && /备份存档/.test(String(x.payload.phase || '')));
+  const abLog = sent.filter((x) => x.channel === 'launch:log' && x.payload.versionId === '1.0'
+    && (x.payload.lines || []).some((l) => String(l).includes('[自动备份]')));
+  ok('开启自动备份后启动前先备份隔离存档并回传进度与日志',
+    abSetOn.autoBackupSaves === 'on' && abLaunch1.ok && abAfter1.length === abBefore.length + 1 && abPhase.length >= 1 && abLog.length >= 1);
+  await call('launch:stop');
+  await sleep(40);
+  const abLaunch2 = await call('launch:start', '1.0');
+  const abAfter2 = await call('saves:backups');
+  ok('自动备份后世界未变化时再次启动不会重复生成备份',
+    abLaunch2.ok && abAfter2.length === abAfter1.length);
+  await call('launch:stop');
+  await sleep(40);
+  const abSetOff = await call('versions:settings:set', '1.0', { autoBackupSaves: 'off' });
+  const abLaunch3 = await call('launch:start', '1.0');
+  const abAfter3 = await call('saves:backups');
+  ok('关闭自动备份后启动不再新增存档备份',
+    abSetOff.autoBackupSaves === 'off' && abLaunch3.ok && abAfter3.length === abAfter2.length);
+  await call('launch:stop');
+  await sleep(40);
+  const abBackupRoot = path.join(gameDir, 'backups');
+  const abBackupKeep = abBackupRoot + '.keep-autobackup-test';
+  const abProcsBeforeFail = scenario.gameProcs.length;
+  fs.renameSync(abBackupRoot, abBackupKeep);
+  fs.writeFileSync(abBackupRoot, 'not-a-directory');
+  let abFail;
+  try {
+    await call('versions:settings:set', '1.0', { autoBackupSaves: 'on' });
+    abFail = await settle(Promise.resolve().then(() => call('launch:start', '1.0')));
+  } finally {
+    fs.rmSync(abBackupRoot, { force: true });
+    fs.renameSync(abBackupKeep, abBackupRoot);
+    await call('versions:settings:set', '1.0', { autoBackupSaves: 'off' });
+  }
+  const abStatusAfterFail = await call('launch:status');
+  ok('自动备份目录异常时中止启动并提示具体原因，不会拉起游戏进程',
+    !!abFail.error && /启动前自动备份存档失败/.test(abFail.error.message || '')
+      && /备份目录 backups 不是文件夹/.test(abFail.error.message || '')
+      && scenario.gameProcs.length === abProcsBeforeFail
+      && abStatusAfterFail.starting === false && abStatusAfterFail.running === false);
+
   // 4. 自动安装 Java 期间取消：中止信号、任务已取消、立即接管重启且旧流程收尾不干扰新运行
   scenario.pickMode = 'needJava';
   const beforeCancelledTasks = sent.filter((x) => x.channel === 'task:done' && x.payload.cancelled).length;
@@ -1583,7 +1634,7 @@ async function main() {
     checks: [
       {
         group: 'runtime', id: 'runtime', title: '运行环境', status: 'pass',
-        detail: `StartPro 1.5.105 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
+        detail: `StartPro 1.5.106 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
       },
       {
         group: 'java', id: 'match', title: 'Java 版本匹配', status: 'warn', detail: '当前版本需要 Java 21',
@@ -1598,7 +1649,7 @@ async function main() {
     'diagnostics:copyReport 重算评分并把脱敏诊断与全部启动器日志写入剪贴板',
     diagCopy && diagCopy.ok === true && diagCopy.score === 92 && diagCopy.lines >= 3 && diagCopy.selectedFile === 'all'
       && diagCopy.scopeLabel === '全部日志（含轮转历史）' && diagCopy.bytes === Buffer.byteLength(diagClip, 'utf8')
-      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.105')
+      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.106')
       && diagClip.includes('综合评分: 92 / 100（通过 1 · 警告 1 · 失败 0 · 提示 0）')
       && diagClip.includes('检查结论: 发现 1 个建议优化项')
       && diagClip.includes('日志范围: 全部日志（含轮转历史）') && diagClip.includes('附带日志行数: ')

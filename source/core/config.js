@@ -88,6 +88,7 @@ const VERSION_ENUM_SETTINGS = {
   optimizeMem: ['', 'on', 'off'],
   loginMode: ['', 'online', 'offline'],
   fullscreen: ['', 'on', 'off'],
+  autoBackupSaves: ['', 'on', 'off'],
 };
 const THEME_COLOR_RE = /^#[0-9a-f]{6}$/i;
 const DEFAULT_THEME_COLOR = DEFAULTS.themeColor;

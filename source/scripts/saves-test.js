@@ -9,7 +9,7 @@ const os = require('os');
 const path = require('path');
 const zlib = require('zlib');
 const assert = require('assert');
-const { importZip, listSaves, resolveSaveDir, resolveBackupFile, listBackups, backupSave, ensureBackupDir } = require('../core/saves');
+const { importZip, listSaves, resolveSaveDir, resolveBackupFile, listBackups, backupSave, ensureBackupDir, autoBackupBeforeLaunch } = require('../core/saves');
 
 const table = (() => {
   const t = [];
@@ -446,6 +446,52 @@ function makeZip(file, entries) {
         && dotList.some((s) => s.folder === '点前缀世界' && s.versionId === '.spl-my-version')
         && dotList.some((s) => s.folder === '误穿世界' && s.versionId === '.spl-deleting-not-generated')
         && !dotList.some((s) => s.folder === '暂存世界' || String(s.versionId).startsWith('.spl-copying-')));
+
+    // 14. 启动前自动备份存档：只备份当前隔离版本、跳过未变化世界、保留策略与损坏状态容错
+    const abGame = path.join(root, 'auto-backup-game');
+    const abCurrent = path.join(abGame, 'versions', '1.21.4', 'saves', '当前世界');
+    const abOtherVersion = path.join(abGame, 'versions', '1.20.1', 'saves', '其他版本世界');
+    const abGlobal = path.join(abGame, 'saves', '全局世界');
+    for (const d of [abCurrent, abOtherVersion, abGlobal]) {
+      fs.mkdirSync(path.join(d, 'region'), { recursive: true });
+      fs.writeFileSync(path.join(d, 'level.dat'), 'level-' + path.basename(d));
+      fs.writeFileSync(path.join(d, 'region', 'r.0.0.mca'), 'region-' + path.basename(d));
+    }
+    const abFirst = await autoBackupBeforeLaunch({ gameDir: abGame, versionId: '1.21.4', isolation: true, keep: 2 });
+    const abFirstFiles = await listBackups(abGame);
+    ok('启动前自动备份只备份当前隔离版本的世界并生成可列出的备份',
+      abFirst.ok && abFirst.scope === 'version:1.21.4' && abFirst.saveCount === 1 && abFirst.backedUp.length === 1
+        && abFirst.backedUp[0].folder === '当前世界' && fs.existsSync(abFirst.backedUp[0].file)
+        && abFirstFiles.length === 1 && abFirstFiles[0].name === abFirst.backedUp[0].name
+        && !abFirst.backedUp.some((x) => x.folder === '其他版本世界' || x.folder === '全局世界'));
+    const abSecond = await autoBackupBeforeLaunch({ gameDir: abGame, versionId: '1.21.4', isolation: true, keep: 2 });
+    const abSecondFiles = await listBackups(abGame);
+    ok('存档未变化时再次启动跳过备份，不会重复生成压缩包',
+      abSecond.backedUp.length === 0 && abSecond.skipped === 1 && abSecondFiles.length === 1);
+    fs.unlinkSync(abFirst.backedUp[0].file);
+    const abRegen = await autoBackupBeforeLaunch({ gameDir: abGame, versionId: '1.21.4', isolation: true, keep: 2 });
+    ok('上次自动备份被手动删除后，下次启动会重新生成备份',
+      abRegen.backedUp.length === 1 && abRegen.backedUp[0].folder === '当前世界'
+        && fs.existsSync(abRegen.backedUp[0].file) && abRegen.skipped === 0);
+    const abManual = await backupSave(abGame, abCurrent);
+    fs.writeFileSync(path.join(abCurrent, 'region', 'r.0.0.mca'), 'changed-region-data-longer');
+    const abThird = await autoBackupBeforeLaunch({ gameDir: abGame, versionId: '1.21.4', isolation: true, keep: 1 });
+    const abThirdFiles = (await listBackups(abGame)).map((b) => b.name);
+    ok('存档变化后再次备份，并按保留数量删除最旧的自动备份且保留手动备份',
+      abThird.backedUp.length === 1 && abThird.backedUp[0].folder === '当前世界'
+        && abThird.removed.includes(abRegen.backedUp[0].name)
+        && !fs.existsSync(abRegen.backedUp[0].file)
+        && fs.existsSync(abThird.backedUp[0].file)
+        && fs.existsSync(abManual.file) && abThirdFiles.includes(abManual.name) && abThirdFiles.includes(abThird.backedUp[0].name));
+    fs.writeFileSync(path.join(abGame, 'backups', '.auto-backup.json'), '{broken-json', 'utf8');
+    const abFourth = await autoBackupBeforeLaunch({ gameDir: abGame, versionId: '1.21.4', isolation: true, keep: 2 });
+    ok('自动备份状态文件损坏时按首次备份处理并重新生成备份',
+      abFourth.ok && abFourth.backedUp.length === 1 && fs.existsSync(abFourth.backedUp[0].file));
+    const abGlobalRes = await autoBackupBeforeLaunch({ gameDir: abGame, versionId: '1.21.4', isolation: false, keep: 2 });
+    const abGlobalAgain = await autoBackupBeforeLaunch({ gameDir: abGame, versionId: '1.21.4', isolation: false, keep: 2 });
+    ok('关闭版本隔离时只备份根 saves 下的全局世界，第二次启动命中跳过',
+      abGlobalRes.scope === 'global' && abGlobalRes.saveCount === 1 && abGlobalRes.backedUp.length === 1
+        && abGlobalRes.backedUp[0].folder === '全局世界' && abGlobalAgain.backedUp.length === 0 && abGlobalAgain.skipped === 1);
 
     console.log(`\n存档导入安全测试：${pass}/${pass} 通过`);
   } finally {

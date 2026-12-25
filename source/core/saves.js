@@ -468,10 +468,119 @@ async function importBackup(gameDir, backupFile) {
   return importZip(gameDir, abs, { folderName });
 }
 
+const AUTO_BACKUP_STATE_VERSION = 1;
+const AUTO_BACKUP_KEEP = 3;
+
+function autoBackupStatePath(gameDir) {
+  return path.join(gameDir, 'backups', '.auto-backup.json');
+}
+
+/** 读取自动备份记录；文件缺失、损坏或结构异常时当作首次备份，不影响正常启动 */
+async function readAutoBackupState(gameDir) {
+  try {
+    const raw = JSON.parse(await fsp.readFile(autoBackupStatePath(gameDir), 'utf8'));
+    if (raw && raw.v === AUTO_BACKUP_STATE_VERSION && raw.scopes && typeof raw.scopes === 'object' && !Array.isArray(raw.scopes)) return raw;
+  } catch {}
+  return { v: AUTO_BACKUP_STATE_VERSION, scopes: {} };
+}
+
+async function writeAutoBackupState(gameDir, state) {
+  const file = autoBackupStatePath(gameDir);
+  const temp = `${file}.${process.pid}.${Date.now()}.tmp`;
+  try {
+    await fsp.mkdir(path.dirname(file), { recursive: true });
+    await fsp.writeFile(temp, JSON.stringify(state), 'utf8');
+    await fsp.rename(temp, file);
+  } catch (e) {
+    await fsp.unlink(temp).catch(() => {});
+    throw e;
+  }
+}
+
+/** 世界是否变化以「最近游玩时间 + 大小 + 目录修改时间」共同判断，任一变化都会触发下一次备份 */
+function autoBackupSignature(save) {
+  return [
+    Math.round(Number(save.lastPlayed) || 0),
+    Math.round(Number(save.size) || 0),
+    Math.round(Number(save.mtime) || 0),
+  ].join(':');
+}
+
+/**
+ * 启动前自动备份存档：
+ * - 版本隔离开启时只备份 versions/<版本>/saves 下的世界，关闭时只备份根 saves；
+ * - 只备份自上次自动备份后有变化的世界，未变化直接跳过；
+ * - 每个世界保留最近 keep 份由本功能生成的自动备份，更旧的自动备份自动删除，手动备份不受影响；
+ * - 备份或记录写入失败会抛出带存档名称的中文错误，由启动流程中止并提示用户，避免无保护地进游戏。
+ */
+async function autoBackupBeforeLaunch({ gameDir, versionId = '', isolation = true, keep = AUTO_BACKUP_KEEP } = {}) {
+  if (!gameDir) throw new Error('还没有设置游戏目录');
+  if (isolation && !String(versionId || '').trim()) throw new Error('缺少版本信息，无法自动备份隔离存档');
+  let backupsDir;
+  try {
+    backupsDir = await ensureBackupDir(gameDir);
+  } catch (e) {
+    throw new Error(`启动前自动备份存档失败：${(e && e.message) || e}`);
+  }
+  const state = await readAutoBackupState(gameDir);
+  const scopeKey = isolation ? `version:${versionId}` : 'global';
+  const scope =
+    state.scopes[scopeKey] && typeof state.scopes[scopeKey] === 'object' && !Array.isArray(state.scopes[scopeKey])
+      ? state.scopes[scopeKey]
+      : (state.scopes[scopeKey] = {});
+  const allSaves = await listSaves(gameDir);
+  const targets = allSaves.filter((s) => (isolation ? s.scope === 'version' && s.versionId === String(versionId) : s.scope === 'global'));
+  const keepN = Math.max(1, Math.min(20, Math.round(Number(keep) || AUTO_BACKUP_KEEP)));
+  const backedUp = [];
+  const removed = [];
+  let skipped = 0;
+
+  for (const s of targets) {
+    const folder = String(s.folder || path.basename(s.dir));
+    const sig = autoBackupSignature(s);
+    const prev = scope[folder] && typeof scope[folder] === 'object' ? scope[folder] : null;
+    const existingBackups = prev && Array.isArray(prev.backups)
+      ? prev.backups.filter((n) => {
+          if (typeof n !== 'string' || !n || path.basename(n) !== n || !/\.zip$/i.test(n)) return false;
+          return fs.existsSync(path.join(backupsDir, n));
+        })
+      : [];
+    if (prev && prev.sig === sig && existingBackups.length) {
+      skipped++;
+      continue;
+    }
+    let result;
+    try {
+      result = await backupSave(gameDir, s.dir);
+    } catch (e) {
+      throw new Error(`启动前自动备份存档「${s.name || folder}」失败：${(e && e.message) || e}`);
+    }
+    backedUp.push({ folder, name: result.name, file: result.file, size: result.size });
+    const keepNames = [result.name, ...existingBackups.filter((n) => n !== result.name)].slice(0, keepN);
+    const dropNames = [result.name, ...existingBackups.filter((n) => n !== result.name)].slice(keepN);
+    scope[folder] = { sig, lastBackup: Date.now(), backups: keepNames };
+    try {
+      await writeAutoBackupState(gameDir, state);
+    } catch (e) {
+      throw new Error(`自动备份「${s.name || folder}」已生成，但写入备份记录失败：${(e && e.message) || e}`);
+    }
+    for (const name of dropNames) {
+      const abs = path.resolve(backupsDir, name);
+      if (path.dirname(abs) !== path.resolve(backupsDir)) continue;
+      try {
+        await fsp.unlink(abs);
+        removed.push(name);
+      } catch {}
+    }
+  }
+  return { ok: true, scope: scopeKey, saveCount: targets.length, backedUp, skipped, removed };
+}
+
 module.exports = {
   listSaves,
   listBackups,
   backupSave,
+  autoBackupBeforeLaunch,
   importBackup,
   importZip,
   resolveSaveDir,
