@@ -101,6 +101,8 @@ async function main() {
       res.end(typeof obj === 'string' ? obj : JSON.stringify(obj));
     };
     if (req.url === '/ok') return json(200, manifest);
+    if (req.url === '/old') return json(200, { ...manifest, version: '9.9.8' });
+    if (req.url === '/new') return json(200, { ...manifest, version: '9.9.10' });
     if (req.url === '/ok-nosize') { const m = { ...manifest }; delete m.size; return json(200, m); }
     if (req.url === '/ok-badsize') {
       return json(200, { ...manifest, url: `${base}/pkg-ok.zip`, sha256: goodPkg.sha, size: goodPkg.buf.length + 64 });
@@ -162,8 +164,28 @@ async function main() {
     const e = await updater.check(`${base}/always503`, '1.5.0', { ...fast, retries: 2, fallbackUrls: [`${base}/ok`] });
     ok('主地址失败回退备用地址', e.version === '9.9.9' && counts['/ok'] === 1 && counts['/always503'] === 1);
 
+    // 3.5 并行查询双源并选择较新清单，不等待卡住的主源
+    counts['/old'] = 0;
+    counts['/new'] = 0;
+    const raced = await updater.check(`${base}/old`, '1.5.0', { ...fast, fallbackUrls: [`${base}/new`] });
+    ok('双源并行时选择版本较新的清单', raced.version === '9.9.10' && raced.hasUpdate === true && counts['/old'] === 1 && counts['/new'] === 1);
+
+    counts['/slow'] = 0;
+    slowLeft = 1;
+    counts['/ok'] = 0;
+    const raceStart = Date.now();
+    const hung = await updater.check(`${base}/slow`, '1.5.0', { timeout: 5000, retries: 1, graceMs: 120, fallbackUrls: [`${base}/ok`] });
+    const hungMs = Date.now() - raceStart;
+    ok('主源卡住时按宽限时间返回可用的备用清单', hung.version === '9.9.9' && counts['/ok'] === 1 && hungMs < 600);
+
+    counts['/always503'] = 0;
+    counts['/ok'] = 0;
+    const oneOk = await updater.check(`${base}/always503`, '1.5.0', { ...fast, fallbackUrls: [`${base}/ok`] });
+    ok('双源中主源 503 时仍使用备用清单', oneOk.version === '9.9.9' && counts['/ok'] === 1);
+
     // 4. 超时后重试并成功
     counts['/slow'] = 0;
+    slowLeft = 1;
     const f = await updater.check(`${base}/slow`, '1.5.0', { timeout: 120, retries: 2, retryDelay: 10 });
     ok('请求超时后重试成功', f.version === '9.9.9' && counts['/slow'] === 2);
 

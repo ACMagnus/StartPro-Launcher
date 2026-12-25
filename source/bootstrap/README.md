@@ -6,7 +6,7 @@
 
 ## 工作流程
 
-1. 读取线上版本清单 `https://acmagnus.github.io/StartPro-Launcher/update.json`（版本、大小、SHA-256、下载地址）；失败时回退到上次成功缓存的清单 `last-manifest.json`，再失败回退到编译期内置版本。
+1. 并行读取线上版本清单 `https://acmagnus.github.io/StartPro-Launcher/update.json` 与备用 raw 清单 `https://raw.githubusercontent.com/ACMagnus/StartPro-Launcher/main/update.json`（版本、大小、SHA-256、下载地址）：两个来源都成功时选择版本号较新的清单，第一个来源成功后最多等待 1.5 秒宽限即采用已成功结果；若上次缓存清单比线上返回的更新则保留较新缓存；全部失败时回退到上次成功缓存的清单 `last-manifest.json`，再失败回退到编译期内置版本。
 2. 目标版本未缓存时：加下载锁 → 探测服务器是否支持 Range → 默认 4 个并发分片下载（服务器不支持或分片失败自动回退单连接；失败自动重试，并回退到 GitHub Release 直链）→ 按顺序合并分片并校验文件大小与 SHA-256 → 解压并剥离顶层 `StartPro-Launcher-<版本>/` 目录（防路径穿越）→ 写入 `.startpro-ready` 标记 → 原子重命名到 `app-<版本>`。
 3. 准备完成（含直接命中缓存）后自动清理缓存目录：删除版本号低于当前目标的旧 `app-<旧版本>`、超过 1 小时的残留 `.tmp-*` 解压目录与超过 2 小时的残留 `payload-*` 压缩包/分片（被占用时只提示不失败）。
 4. 已缓存时直接启动 `StartPro Launcher.exe`，并把命令行参数透传给应用。

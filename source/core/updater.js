@@ -47,26 +47,57 @@ function manifestCandidates(target, fallbackUrls = []) {
   return list.filter((u, i, a) => u && a.indexOf(u) === i);
 }
 
+async function fetchManifestOnce(url, headers, timeout) {
+  try {
+    const res = await fetch(url, { headers, signal: AbortSignal.timeout(timeout) });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const body = await res.json();
+    if (!body || !body.version) throw new Error('更新清单格式不正确');
+    return { ok: true, body };
+  } catch (e) {
+    return { ok: false, error: e };
+  }
+}
+
 async function check(url, currentVersion, opts = {}) {
   const target = String(url || '').trim() || DEFAULT_MANIFEST_URL;
   const { retries = 3, timeout = 15000, fallbackUrls = [], retryDelay = 500 } = opts || {};
+  const graceMs = Number.isFinite(Number(opts.graceMs)) && Number(opts.graceMs) >= 0 ? Number(opts.graceMs) : Math.min(1500, timeout);
   const candidates = manifestCandidates(target, fallbackUrls);
   const headers = { 'User-Agent': `StartPro/${String(currentVersion || '').replace(/[^\w.-]/g, '')}`, Accept: 'application/json' };
   let data = null;
   let lastErr = null;
   for (let round = 0; round < Math.max(1, retries) && !data; round++) {
-    for (const cur of candidates) {
-      try {
-        const res = await fetch(cur, { headers, signal: AbortSignal.timeout(timeout) });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const body = await res.json();
-        if (!body || !body.version) throw new Error('更新清单格式不正确');
-        data = body;
-        break;
-      } catch (e) {
-        lastErr = e;
-      }
-    }
+    // 所有候选清单并行请求：GitHub Pages 503/卡住时不会被它拖住，
+    // 两个来源都成功时选择版本较新的清单，避免 Pages 旧缓存把启动器留在旧版本。
+    const roundData = await new Promise((resolve) => {
+      let best = null;
+      let lastRoundErr = null;
+      let done = 0;
+      let settled = false;
+      let graceTimer = null;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        if (graceTimer) clearTimeout(graceTimer);
+        resolve({ data: best, error: lastRoundErr });
+      };
+      candidates.forEach((cur) => {
+        fetchManifestOnce(cur, headers, timeout).then((r) => {
+          done++;
+          if (settled) return;
+          if (r.ok) {
+            if (!best || compareVersion(r.body.version, best.version) > 0) best = r.body;
+            if (!graceTimer) graceTimer = setTimeout(finish, graceMs);
+          } else {
+            lastRoundErr = r.error;
+          }
+          if (done >= candidates.length) finish();
+        });
+      });
+    });
+    data = roundData.data;
+    if (!data && roundData.error) lastErr = roundData.error;
     if (!data && round < Math.max(1, retries) - 1 && retryDelay > 0) {
       await new Promise((r) => setTimeout(r, retryDelay * (round + 1)));
     }

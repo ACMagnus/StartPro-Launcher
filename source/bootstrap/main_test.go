@@ -385,6 +385,119 @@ func TestManifestValidationAndFallbackURL(t *testing.T) {
 	}
 }
 
+func testManifest(version string) releaseManifest {
+	return releaseManifest{
+		Version: version,
+		URL:     "https://example.invalid/StartPro-Launcher-" + version + ".zip",
+		SHA256:  strings.Repeat("a", 64),
+		Size:    4096,
+	}
+}
+
+func TestResolveTargetUsesNewerRawManifestWhenPagesStale(t *testing.T) {
+	primarySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(manifestJSON(t, testManifest("1.5.106")))
+	}))
+	defer primarySrv.Close()
+	fallbackSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(manifestJSON(t, testManifest("1.5.108")))
+	}))
+	defer fallbackSrv.Close()
+	home := t.TempDir()
+	cfg := testConfig(home, nil, nil)
+	cfg.ManifestURL = primarySrv.URL
+	cfg.ManifestFallbackURL = fallbackSrv.URL
+	var out bytes.Buffer
+	target := resolveTarget(cfg, &out)
+	if target.Version != "1.5.108" {
+		t.Fatalf("expected newer fallback manifest 1.5.108, got %q (%s)", target.Version, out.String())
+	}
+	if target.URLs[0] != "https://example.invalid/StartPro-Launcher-1.5.108.zip" {
+		t.Fatalf("unexpected target urls: %v", target.URLs)
+	}
+	if !strings.Contains(out.String(), "备用 raw 清单") {
+		t.Fatalf("expected fallback source note: %s", out.String())
+	}
+	cached, err := readCachedManifest(home)
+	if err != nil || cached.Version != "1.5.108" {
+		t.Fatalf("cache should store newest manifest, got %+v err=%v", cached, err)
+	}
+}
+
+func TestResolveTargetFallsBackToRawWhenPagesUnavailable(t *testing.T) {
+	primarySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+	}))
+	defer primarySrv.Close()
+	fallbackSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(manifestJSON(t, testManifest("1.5.107")))
+	}))
+	defer fallbackSrv.Close()
+	cfg := testConfig(t.TempDir(), nil, nil)
+	cfg.ManifestURL = primarySrv.URL
+	cfg.ManifestFallbackURL = fallbackSrv.URL
+	var out bytes.Buffer
+	target := resolveTarget(cfg, &out)
+	if target.Version != "1.5.107" || target.TopDir != "StartPro-Launcher-1.5.107" {
+		t.Fatalf("expected raw fallback 1.5.107, got %+v (%s)", target, out.String())
+	}
+	if !strings.Contains(out.String(), "线上版本清单获取失败") || !strings.Contains(out.String(), "已使用备用 raw 清单") {
+		t.Fatalf("expected failure + fallback note: %s", out.String())
+	}
+}
+
+func TestResolveTargetDoesNotWaitLongForHangingPages(t *testing.T) {
+	hangSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-time.After(5 * time.Second):
+			http.Error(w, "late", http.StatusServiceUnavailable)
+		}
+	}))
+	defer hangSrv.Close()
+	fallbackSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(manifestJSON(t, testManifest("1.5.109")))
+	}))
+	defer fallbackSrv.Close()
+	cfg := testConfig(t.TempDir(), nil, nil)
+	cfg.ManifestURL = hangSrv.URL
+	cfg.ManifestFallbackURL = fallbackSrv.URL
+	var out bytes.Buffer
+	start := time.Now()
+	target := resolveTarget(cfg, &out)
+	elapsed := time.Since(start)
+	if target.Version != "1.5.109" {
+		t.Fatalf("expected fallback 1.5.109, got %q (%s)", target.Version, out.String())
+	}
+	if elapsed > 3*time.Second {
+		t.Fatalf("resolveTarget waited too long for hanging primary: %v", elapsed)
+	}
+}
+
+func TestResolveTargetKeepsNewerCachedManifestWhenOnlineRollsBack(t *testing.T) {
+	primarySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(manifestJSON(t, testManifest("1.5.106")))
+	}))
+	defer primarySrv.Close()
+	fallbackSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "down", http.StatusServiceUnavailable)
+	}))
+	defer fallbackSrv.Close()
+	home := t.TempDir()
+	writeCachedManifest(home, testManifest("1.5.110"))
+	cfg := testConfig(home, nil, nil)
+	cfg.ManifestURL = primarySrv.URL
+	cfg.ManifestFallbackURL = fallbackSrv.URL
+	var out bytes.Buffer
+	target := resolveTarget(cfg, &out)
+	if target.Version != "1.5.110" {
+		t.Fatalf("expected cached newer 1.5.110, got %q (%s)", target.Version, out.String())
+	}
+	if !strings.Contains(out.String(), "上次缓存的较新清单") {
+		t.Fatalf("expected cached newer note: %s", out.String())
+	}
+}
+
 func timeNowForTest() time.Time { return time.Now() }
 
 func makeBigPayload() []byte {

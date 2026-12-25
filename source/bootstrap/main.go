@@ -28,16 +28,16 @@ import (
 )
 
 const (
-	bootstrapVersion  = "0.2.2"
+	bootstrapVersion  = "0.2.3"
 	defaultParallel   = 4
 	segmentMinSize    = int64(8 * 1024 * 1024)
 	tempStaleAfter    = time.Hour
 	payloadStaleAfter = 2 * time.Hour
 	// 以下为内置回退版本：线上版本清单不可达时使用，保证离线缓存可启动、已知版本可下载。
-	launcherVersion = "1.5.106"
-	payloadSize     = int64(105221417)
-	payloadSHA256   = "22da7412ce6a4e475ce5a1c4f9d4b3cf318aaf7cb6151801dd2385386c184389"
-	payloadTopDir   = "StartPro-Launcher-1.5.106"
+	launcherVersion = "1.5.107"
+	payloadSize     = int64(105222682)
+	payloadSHA256   = "4e15a618e29cb4bfb19710cf678794fc41e7b67ca109c4d007b8dac8e07c3235"
+	payloadTopDir   = "StartPro-Launcher-1.5.107"
 	appExeName      = "StartPro Launcher.exe"
 	appAsarPath     = "resources/app.asar"
 	markerName      = ".startpro-ready"
@@ -46,15 +46,17 @@ const (
 	lockStaleAfter  = 30 * time.Minute
 	lockWaitLimit   = 15 * time.Minute
 	manifestTimeout = 10 * time.Second
+	manifestGrace   = 1500 * time.Millisecond
 	manifestMaxSize = 64 * 1024
 	versionPrefix   = "StartPro-Launcher-"
 )
 
 var (
-	manifestURL = "https://acmagnus.github.io/StartPro-Launcher/update.json"
-	payloadURLs = []string{
-		"https://aka.doubaocdn.com/s/12lAsthUFy",
-		"https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.106/StartPro-Launcher-1.5.106.zip",
+	manifestURL         = "https://acmagnus.github.io/StartPro-Launcher/update.json"
+	manifestFallbackURL = "https://raw.githubusercontent.com/ACMagnus/StartPro-Launcher/main/update.json"
+	payloadURLs         = []string{
+		"https://aka.doubaocdn.com/s/Y5F2QAl8UX",
+		"https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.107/StartPro-Launcher-1.5.107.zip",
 	}
 )
 
@@ -66,32 +68,34 @@ type releaseManifest struct {
 }
 
 type config struct {
-	Home        string
-	URLs        []string
-	Size        int64
-	SHA256      string
-	TopDir      string
-	Version     string
-	ExeName     string
-	AsarPath    string
-	ManifestURL string
-	Client      *http.Client
-	Parallel    int
-	NoExtract   bool
+	Home                string
+	URLs                []string
+	Size                int64
+	SHA256              string
+	TopDir              string
+	Version             string
+	ExeName             string
+	AsarPath            string
+	ManifestURL         string
+	ManifestFallbackURL string
+	Client              *http.Client
+	Parallel            int
+	NoExtract           bool
 }
 
 func defaultConfig() config {
 	dialer := &net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}
 	return config{
-		ManifestURL: manifestURL,
-		URLs:        append([]string(nil), payloadURLs...),
-		Size:        payloadSize,
-		SHA256:      payloadSHA256,
-		TopDir:      payloadTopDir,
-		Version:     launcherVersion,
-		ExeName:     appExeName,
-		AsarPath:    appAsarPath,
-		Parallel:    defaultParallel,
+		ManifestURL:         manifestURL,
+		ManifestFallbackURL: manifestFallbackURL,
+		URLs:                append([]string(nil), payloadURLs...),
+		Size:                payloadSize,
+		SHA256:              payloadSHA256,
+		TopDir:              payloadTopDir,
+		Version:             launcherVersion,
+		ExeName:             appExeName,
+		AsarPath:            appAsarPath,
+		Parallel:            defaultParallel,
 		Client: &http.Client{
 			Transport: &http.Transport{
 				Proxy:                 http.ProxyFromEnvironment,
@@ -221,10 +225,14 @@ func manifestToConfig(base config, m releaseManifest) config {
 }
 
 func fetchManifest(cfg config, url string) (releaseManifest, error) {
+	return fetchManifestContext(context.Background(), cfg, url)
+}
+
+func fetchManifestContext(parent context.Context, cfg config, url string) (releaseManifest, error) {
 	if cfg.Client == nil {
 		cfg.Client = &http.Client{}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), manifestTimeout)
+	ctx, cancel := context.WithTimeout(parent, manifestTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
@@ -383,28 +391,111 @@ func cleanupOldVersions(home, keepVersion string, out io.Writer) {
 	}
 }
 
-// resolveTarget 优先读取线上版本清单；失败时依次回退到上次成功缓存的清单与内置版本。
+// resolveTarget 并行读取线上版本清单与 raw 备用清单，优先采用版本较新的有效结果。
+// 两个来源都失败时依次回退到上次成功缓存的清单与内置版本。
 func resolveTarget(cfg config, out io.Writer) config {
 	if out == nil {
 		out = io.Discard
 	}
-	if cfg.ManifestURL == "" {
+	type source struct {
+		name string
+		url  string
+	}
+	var sources []source
+	if cfg.ManifestURL != "" {
+		sources = append(sources, source{"线上清单", cfg.ManifestURL})
+	}
+	if cfg.ManifestFallbackURL != "" && cfg.ManifestFallbackURL != cfg.ManifestURL {
+		sources = append(sources, source{"备用 raw 清单", cfg.ManifestFallbackURL})
+	}
+	if len(sources) == 0 {
 		return cfg
 	}
-	m, err := fetchManifest(cfg, cfg.ManifestURL)
-	if err == nil {
-		_ = os.MkdirAll(cfg.Home, 0o755)
-		writeCachedManifest(cfg.Home, m)
-		fmt.Fprintf(out, "目标版本：%s（线上清单）\n", m.Version)
-		return manifestToConfig(cfg, m)
+	if len(sources) == 1 {
+		m, err := fetchManifest(cfg, sources[0].url)
+		if err == nil {
+			return useManifest(cfg, m, sources[0].name, out)
+		}
+		fmt.Fprintf(out, "线上版本清单获取失败：%v\n", err)
+	} else {
+		resultCh := make(chan struct {
+			idx int
+			m   releaseManifest
+			err error
+		}, len(sources))
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		for i, src := range sources {
+			go func(i int, u string) {
+				m, err := fetchManifestContext(ctx, cfg, u)
+				resultCh <- struct {
+					idx int
+					m   releaseManifest
+					err error
+				}{i, m, err}
+			}(i, src.url)
+		}
+		var best releaseManifest
+		bestIdx := -1
+		errs := make([]error, len(sources))
+		done := 0
+		var graceTimer *time.Timer
+		var grace <-chan time.Time
+		for done < len(sources) {
+			select {
+			case r := <-resultCh:
+				done++
+				errs[r.idx] = r.err
+				if r.err == nil {
+					if bestIdx == -1 {
+						best, bestIdx = r.m, r.idx
+					} else if cmp, ok := compareVersions(r.m.Version, best.Version); ok && cmp > 0 {
+						best, bestIdx = r.m, r.idx
+					}
+					if done < len(sources) && graceTimer == nil {
+						graceTimer = time.NewTimer(manifestGrace)
+						grace = graceTimer.C
+					}
+				}
+			case <-grace:
+				done = len(sources)
+			}
+		}
+		if graceTimer != nil {
+			graceTimer.Stop()
+		}
+		if bestIdx >= 0 {
+			if errs[0] != nil {
+				fmt.Fprintf(out, "线上版本清单获取失败：%v，已使用%s\n", errs[0], sources[bestIdx].name)
+			}
+			return useManifest(cfg, best, sources[bestIdx].name, out)
+		}
+		fmt.Fprintf(out, "线上版本清单获取失败：%v；备用 raw 清单也失败：%v\n", errs[0], errs[1])
 	}
-	fmt.Fprintf(out, "线上版本清单获取失败：%v\n", err)
 	if cached, cacheErr := readCachedManifest(cfg.Home); cacheErr == nil {
 		fmt.Fprintf(out, "使用上次缓存的版本清单：%s\n", cached.Version)
 		return manifestToConfig(cfg, cached)
 	}
 	fmt.Fprintf(out, "使用内置回退版本：%s\n", cfg.Version)
 	return cfg
+}
+
+func useManifest(cfg config, m releaseManifest, sourceName string, out io.Writer) config {
+	// 若上次缓存了比线上更新的清单（典型场景：Pages 旧缓存回滚），不回退到旧版本。
+	if cached, err := readCachedManifest(cfg.Home); err == nil {
+		if cmp, ok := compareVersions(cached.Version, m.Version); ok && cmp > 0 {
+			fmt.Fprintf(out, "目标版本：%s（上次缓存的较新清单，线上为 %s）\n", cached.Version, m.Version)
+			return manifestToConfig(cfg, cached)
+		}
+	}
+	_ = os.MkdirAll(cfg.Home, 0o755)
+	writeCachedManifest(cfg.Home, m)
+	if sourceName == "线上清单" {
+		fmt.Fprintf(out, "目标版本：%s（线上清单）\n", m.Version)
+	} else {
+		fmt.Fprintf(out, "目标版本：%s（%s）\n", m.Version, sourceName)
+	}
+	return manifestToConfig(cfg, m)
 }
 
 // ensureInstalled 返回可运行的 app 目录；已缓存则直接返回，否则加锁下载、校验、解压并原子落盘。
