@@ -3495,3 +3495,26 @@
   - 用户关心的下载包体积与首次等待仍在：轻量引导器 5.63 MB（约 5.6 MB），首次运行仍需拉取约 100 MB Electron 运行时，不是 PCL 那种几百 KB 级单 EXE；要进一步逼近需换运行时或评估压缩引导器，但需 Windows 实机回归，本轮未冒险改动。
   - 控制台进度窗口、无代码签名、仅 Windows x64、豆包 CDN 短链会过期，以及应用本体历史边界（Windows NTFS junction、shell.trashItem、跨盘复制与更新替换脚本、Minecraft/Forge/NeoForge/OptiFine 实装、移动端 390px 布局、Pages 偶发 503 等）仍在。
 - 本轮结束：2026-12-26 02:44（自 2026-12-26 02:09:02 起实际迭代约 35 分钟）。
+
+### 1.5.106：启动前自动备份存档
+
+- 基线核对：开始时 `site-repo` 工作区干净，`HEAD=origin/main=6148878`（`Log 1.5.105 iteration`），应用基准版本 1.5.105、引导器 0.2.1，无错峰提交。
+- 新增版本级「存档保护 → 启动前自动备份存档」开关（默认关闭）：版本设置页「设置」标签新增卡片与说明，主进程 `VERSION_ENUM_SETTINGS` 新增 `autoBackupSaves: ['', 'on', 'off']` 校验，非法值拒绝落盘；开启后启动流程在整理版本文件之后、正式拉起游戏之前进入「备份存档」阶段。
+- 核心实现 `core/saves.js` 新增 `autoBackupBeforeLaunch({ gameDir, versionId, isolation, keep })`：版本隔离开启时只备份 `versions/<版本Id>/saves`，关闭时只备份根 `saves`；按「最近游玩时间 + 大小 + 目录修改时间」组成签名，未变化世界直接跳过；每个世界保留最近 N 份（启动固定传 3）由自动备份生成的压缩包，超过的旧自动备份自动删除，手动备份不进入状态也不被清理；状态保存在 `backups/.auto-backup.json`，损坏或缺失按首次备份处理；上次自动备份被手动删除后下次启动会重新生成；备份或记录写入失败抛出带存档名的中文错误。
+- 启动流程与错误处理：`effectiveLaunch` 返回 `autoBackupSaves`；备份成功时 `launch:log` 追加 `[自动备份] 已备份 N 个存档：…`，日志记录数量/跳过数/清理数；`backups` 不是文件夹或压缩失败时中止本次启动并提示「启动前自动备份存档失败：…」，不会拉起游戏进程；取消启动检查在备份前后都会执行。
+- 测试新增与结果：
+  - `scripts/saves-test.js` 35→41/41：隔离版本只备份当前版本、全局模式只备份根 `saves`、未变化跳过、上次自动备份被删除后重新生成、变化后重新备份并清理最旧自动备份且保留手动备份、状态文件损坏容错。
+  - `scripts/main-launch-test.js` 195→200/200：版本设置非法自动备份枚举拒绝、开启后启动先备份并回传进度与日志、未变化第二次启动跳过、关闭后不再备份、`backups` 被文件占用时中止启动且不拉起游戏。
+  - `scripts/ui-smoke.js` 183→184 步：版本页「存档保护」卡片与自动备份说明存在，开关切换开启/关闭均正确调用 `versions.setSettings` 保存。
+  - 最终源码离线 32 组回归 `spl15106-tests-src.log`：`GROUPS_PASS=32 GROUPS_FAIL=0`，`grep -E '^PASS '` 共 **981** 条（1.5.105 为 970）。
+  - 源码语法：91 个 JS `node --check` 全通过、JSON 解析通过、`git diff --check` 通过；源码与 app.asar 两环境界面冒烟均 `RC=0`、各 184 条步骤（`spl15106-ui-src.log`、`spl15106-ui-asar.log`）。
+  - 引导器单独 `gofmt`、`go vet ./...`、`go test -race -count=1 ./...` 通过（`ok startpro/bootstrap 3.251s`）；`verify-release`：asar 12/12、发行目录 14/14、完整包解压 14/14，解压目录与发行目录 `diff -qr` 0 字节。
+- 版本、构建与发布：
+  - 15 个应用版本文件由 `1.5.105→1.5.106`（accounts/curseforge/diagnostics/modrinth/net/main/package/package-lock/renderer index/api/诊断与日志测试/main-launch-test/运行说明）；`README.md` 更新当前版本与「存档保护」能力行并新增 v1.5.106 章节，根 README 与 `source/README.md` 逐字节一致（214,480 B，SHA-256 `8838c9f4…`）；重建 `source/StartPro-Web.html` 756,621 B，SHA-256 `09f62e5e16407aef8a01b687c575b4ca6ee750bf1d74ba4e195c6fbb65a5c9d1`。
+  - 重新打包 `.spl15106-app.asar`（1,882,694 B，SHA-256 `d7241b8cd541e1b51844a5b42a76d0aaefd3ec4a95b7af62eb8a09a3079ab86a`，95 条目/39 core），替换完整发行目录后压缩完整包。
+  - 引导器升级到 **0.2.2**，只刷新内置回退（`launcherVersion="1.5.106"`、`payloadSize=105221417`、`payloadSHA256="22da7412…"`、`payloadTopDir="StartPro-Launcher-1.5.106"`、CDN `12lAsthUFy` 与 GitHub Release 回退 URL），分片下载/清缓存逻辑不变；交叉编译 PE32+ x86-64 控制台 EXE 5,899,776 B，SHA-256 `50b09545…`。
+  - 功能提交 `2d9e834e69df22a412aa0e1cf23da293732562e4`（`Add pre-launch automatic save backup for 1.5.106`，24 files，326 insertions/52 deletions）；附注标签 `v1.5.106`（tag 对象 `1d96c3bc…`）；main 与 tag 均已推送。
+  - 产物：完整包 `StartPro-Launcher-1.5.106.zip` 105,221,417 B，SHA-256 `22da7412ce6a4e475ce5a1c4f9d4b3cf318aaf7cb6151801dd2385386c184389`，CDN `https://aka.doubaocdn.com/s/12lAsthUFy`；源码包 1,348,382 B（123 文件），SHA-256 `b59f543a…`，CDN `https://aka.doubaocdn.com/s/bG8lx88riU`；引导器 EXE SHA-256 `50b09545…`，CDN `https://aka.doubaocdn.com/s/tUgZF7xPw5`；三行 SHA256SUMS 296 B，SHA-256 `04766b1d…`，CDN `https://aka.doubaocdn.com/s/BhSeHBIAbm`。四文件上传后均回下载 `cmp` 一致。
+  - GitHub Release `v1.5.106` 创建成功（非 draft、非 prerelease，4 附件均 uploaded，`published_at=2026-12-25T20:39:35Z`，北京时间 2026-12-26 04:39:35），全部附件回下载 `cmp` 一致。
+  - 下载站同步提交 `26490240d4a405e851bd9d475b514e10905ac48c`（`Sync download site for 1.5.106`）已推送：`index.html` 462,742 B、`update.json` 1,022 B、`SHA256SUMS.txt` 296 B 更新，旧 CDN 短链与旧哈希清零，1.5.105 日志卡降级为「版本回顾」，页面唯一 current 卡为 1.5.106；GitHub Pages 第 6 次重试后三文件 HTTP 200 且与本地逐字节一致，线上 `update.json` 解析出 1.5.106 / 105221417 / `22da7412…` 与 bootstrap 0.2.2 / 5899776 / `50b09545…`。
+- 遗留问题：本环境为 Linux 云主机，没有 Windows 实机，自动备份的压缩步骤在 Linux 用系统 zip 实测（既有的 Windows Compress-Archive 分支沿用原备份模块，未在真实 Windows 复测），引导器 Windows 控制台代码同样未实机运行；开启自动备份后每次启动会扫描目标 `saves`，有变化的大世界在启动前会等待压缩完成，属于保护数据的预期行为，默认关闭；`backups/.auto-backup.json` 中已删除世界的旧记录不会主动清理（仅占用极小元数据，不影响备份与启动）；引导器体积仍约 5.6 MB，首次仍需下载约 100 MB Electron 运行时，尚未达到 PCL 单 EXE 体积。
