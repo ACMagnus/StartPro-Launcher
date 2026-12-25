@@ -22,16 +22,22 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 )
 
 const (
-	bootstrapVersion = "0.1.0"
+	bootstrapVersion  = "0.2.0"
+	defaultParallel   = 4
+	segmentMinSize    = int64(8 * 1024 * 1024)
+	tempStaleAfter    = time.Hour
+	payloadStaleAfter = 2 * time.Hour
 	// 以下为内置回退版本：线上版本清单不可达时使用，保证离线缓存可启动、已知版本可下载。
-	launcherVersion = "1.5.103"
-	payloadSize     = int64(105213925)
-	payloadSHA256   = "d82698f22d0920b6fbf57c343632252f7ddd936648622a6f0867ffbc93d34960"
-	payloadTopDir   = "StartPro-Launcher-1.5.103"
+	launcherVersion = "1.5.104"
+	payloadSize     = int64(105214624)
+	payloadSHA256   = "53e1115eb4e9fc65f41b4e41037da2e7a63df766a370a2847adc4fe63e34cbfc"
+	payloadTopDir   = "StartPro-Launcher-1.5.104"
 	appExeName      = "StartPro Launcher.exe"
 	appAsarPath     = "resources/app.asar"
 	markerName      = ".startpro-ready"
@@ -47,8 +53,8 @@ const (
 var (
 	manifestURL = "https://acmagnus.github.io/StartPro-Launcher/update.json"
 	payloadURLs = []string{
-		"https://aka.doubaocdn.com/s/9CM7V58OZU",
-		"https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.103/StartPro-Launcher-1.5.103.zip",
+		"https://aka.doubaocdn.com/s/rP8qnaLfrQ",
+		"https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.104/StartPro-Launcher-1.5.104.zip",
 	}
 )
 
@@ -70,6 +76,7 @@ type config struct {
 	AsarPath    string
 	ManifestURL string
 	Client      *http.Client
+	Parallel    int
 	NoExtract   bool
 }
 
@@ -84,10 +91,13 @@ func defaultConfig() config {
 		Version:     launcherVersion,
 		ExeName:     appExeName,
 		AsarPath:    appAsarPath,
+		Parallel:    defaultParallel,
 		Client: &http.Client{
 			Transport: &http.Transport{
 				Proxy:                 http.ProxyFromEnvironment,
 				DialContext:           dialer.DialContext,
+				MaxIdleConns:          16,
+				MaxIdleConnsPerHost:   8,
 				TLSHandshakeTimeout:   15 * time.Second,
 				ResponseHeaderTimeout: 30 * time.Second,
 				IdleConnTimeout:       30 * time.Second,
@@ -273,6 +283,106 @@ func writeCachedManifest(home string, m releaseManifest) {
 	}
 }
 
+func parseVersion(v string) ([3]int, bool) {
+	var out [3]int
+	if !isValidVersion(v) {
+		return out, false
+	}
+	for i, part := range strings.Split(v, ".") {
+		n, err := strconv.Atoi(part)
+		if err != nil {
+			return out, false
+		}
+		out[i] = n
+	}
+	return out, true
+}
+
+// compareVersions 返回 -1/0/1 表示 a 小于/等于/大于 b。
+func compareVersions(a, b string) (int, bool) {
+	av, ok := parseVersion(a)
+	if !ok {
+		return 0, false
+	}
+	bv, ok := parseVersion(b)
+	if !ok {
+		return 0, false
+	}
+	for i := 0; i < 3; i++ {
+		if av[i] < bv[i] {
+			return -1, true
+		}
+		if av[i] > bv[i] {
+			return 1, true
+		}
+	}
+	return 0, true
+}
+
+// cleanupOldVersions 在目标版本就绪后回收旧版本缓存、残留解压目录与残留压缩包。
+// 只删除版本号低于当前目标的 app-<版本>，不会碰比目标更新的缓存，也不会删除尚在有效期内的临时文件。
+func cleanupOldVersions(home, keepVersion string, out io.Writer) {
+	if out == nil {
+		out = io.Discard
+	}
+	if home == "" {
+		return
+	}
+	entries, err := os.ReadDir(home)
+	if err != nil {
+		return
+	}
+	now := time.Now()
+	var removed, failed []string
+	for _, e := range entries {
+		name := e.Name()
+		full := filepath.Join(home, name)
+		info, infoErr := e.Info()
+		if e.IsDir() {
+			if !strings.HasPrefix(name, "app-") {
+				continue
+			}
+			ver := strings.TrimPrefix(name, "app-")
+			if strings.Contains(ver, ".tmp-") {
+				if infoErr == nil && now.Sub(info.ModTime()) > tempStaleAfter {
+					if err := os.RemoveAll(full); err != nil {
+						failed = append(failed, name)
+					} else {
+						removed = append(removed, name)
+					}
+				}
+				continue
+			}
+			if ver == keepVersion {
+				continue
+			}
+			if cmp, ok := compareVersions(ver, keepVersion); ok && cmp < 0 {
+				if err := os.RemoveAll(full); err != nil {
+					failed = append(failed, name)
+				} else {
+					removed = append(removed, name)
+				}
+			}
+			continue
+		}
+		if strings.HasPrefix(name, "payload-") && (strings.HasSuffix(name, ".zip") || strings.Contains(name, ".zip.part")) {
+			if infoErr == nil && now.Sub(info.ModTime()) > payloadStaleAfter {
+				if err := os.Remove(full); err != nil {
+					failed = append(failed, name)
+				} else {
+					removed = append(removed, name)
+				}
+			}
+		}
+	}
+	if len(removed) > 0 {
+		fmt.Fprintf(out, "已清理旧缓存：%s\n", strings.Join(removed, "、"))
+	}
+	if len(failed) > 0 {
+		fmt.Fprintf(out, "部分旧缓存未能清理（可能正被占用）：%s\n", strings.Join(failed, "、"))
+	}
+}
+
 // resolveTarget 优先读取线上版本清单；失败时依次回退到上次成功缓存的清单与内置版本。
 func resolveTarget(cfg config, out io.Writer) config {
 	if out == nil {
@@ -307,6 +417,7 @@ func ensureInstalled(cfg config, out io.Writer) (string, error) {
 	}
 	cfg = resolveTarget(cfg, out)
 	if isInstalled(cfg) {
+		cleanupOldVersions(cfg.Home, cfg.Version, out)
 		return appDir(cfg), nil
 	}
 	release, err := acquireLock(cfg, out)
@@ -316,6 +427,7 @@ func ensureInstalled(cfg config, out io.Writer) (string, error) {
 	defer release()
 	// 等锁期间另一个进程可能已经装好。
 	if isInstalled(cfg) {
+		cleanupOldVersions(cfg.Home, cfg.Version, out)
 		return appDir(cfg), nil
 	}
 
@@ -358,6 +470,7 @@ func ensureInstalled(cfg config, out io.Writer) (string, error) {
 	if !isInstalled(cfg) {
 		return "", errors.New("运行时写入后自检失败，请删除缓存目录后重试")
 	}
+	cleanupOldVersions(cfg.Home, cfg.Version, out)
 	return finalDir, nil
 }
 
@@ -424,6 +537,282 @@ func downloadWithFallback(cfg config, zipPath string, out io.Writer) error {
 }
 
 func downloadOnce(cfg config, url, zipPath string, out io.Writer) error {
+	if out == nil {
+		out = io.Discard
+	}
+	if cfg.Parallel > 1 && cfg.Size >= segmentMinSize && supportsRange(cfg, url) {
+		err := downloadSegmented(cfg, url, zipPath, out)
+		if err == nil {
+			return nil
+		}
+		fmt.Fprintf(out, "\n分片下载失败（%v），改用单连接重试…\n", err)
+		_ = os.Remove(zipPath)
+	}
+	return downloadSingle(cfg, url, zipPath, out)
+}
+
+func parseContentRange(v string) (start, end, total int64, ok bool) {
+	v = strings.TrimSpace(v)
+	const prefix = "bytes "
+	if len(v) <= len(prefix) || !strings.EqualFold(v[:len(prefix)], prefix) {
+		return 0, 0, 0, false
+	}
+	rest := strings.TrimSpace(v[len(prefix):])
+	slash := strings.Index(rest, "/")
+	if slash <= 0 {
+		return 0, 0, 0, false
+	}
+	rng, totalStr := rest[:slash], rest[slash+1:]
+	dash := strings.Index(rng, "-")
+	if dash <= 0 {
+		return 0, 0, 0, false
+	}
+	start, err1 := strconv.ParseInt(rng[:dash], 10, 64)
+	end, err2 := strconv.ParseInt(rng[dash+1:], 10, 64)
+	total, err3 := strconv.ParseInt(totalStr, 10, 64)
+	if err1 != nil || err2 != nil || err3 != nil || start < 0 || end < start || total <= end {
+		return 0, 0, 0, false
+	}
+	return start, end, total, true
+}
+
+func contentRangeMatches(v string, start, end, total int64) bool {
+	s, e, t, ok := parseContentRange(v)
+	return ok && s == start && e == end && t == total
+}
+
+// supportsRange 通过 1 字节 Range 探测服务器是否支持分段下载。
+func supportsRange(cfg config, url string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return false
+	}
+	req.Header.Set("User-Agent", "StartPro-Bootstrap/"+bootstrapVersion)
+	req.Header.Set("Accept-Encoding", "identity")
+	req.Header.Set("Range", "bytes=0-0")
+	resp, err := cfg.Client.Do(req)
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusPartialContent {
+		return false
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 16))
+	return contentRangeMatches(resp.Header.Get("Content-Range"), 0, 0, cfg.Size)
+}
+
+func hashFile(path string) (int64, string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	n, err := io.Copy(h, f)
+	if err != nil {
+		return 0, "", err
+	}
+	return n, hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// downloadSegmented 用多个并发 Range 请求分别写入独立分片文件，再按顺序合并并校验大小与 SHA-256。
+// 避免多协程对同一文件并发随机写入，在部分文件系统与杀毒软件环境下更稳定。
+func downloadSegmented(cfg config, url, zipPath string, out io.Writer) error {
+	size := cfg.Size
+	if cfg.Parallel < 2 || size < segmentMinSize {
+		return errors.New("不满足分片下载条件")
+	}
+	parts := cfg.Parallel
+	if parts > 8 {
+		parts = 8
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var written atomic.Int64
+	var firstErr error
+	var errOnce sync.Once
+	setErr := func(err error) {
+		errOnce.Do(func() {
+			firstErr = err
+			cancel()
+		})
+	}
+	var wg sync.WaitGroup
+	var partPaths []string
+	defer func() {
+		for _, p := range partPaths {
+			_ = os.Remove(p)
+		}
+	}()
+	chunk := (size + int64(parts) - 1) / int64(parts)
+	for i := 0; i < parts; i++ {
+		start := int64(i) * chunk
+		if start >= size {
+			break
+		}
+		end := start + chunk - 1
+		if end >= size {
+			end = size - 1
+		}
+		partPath := fmt.Sprintf("%s.part%d", zipPath, i)
+		partPaths = append(partPaths, partPath)
+		wg.Add(1)
+		go func(start, end int64, partPath string) {
+			defer wg.Done()
+			if err := downloadSegment(ctx, cfg, partPath, url, start, end, size, &written); err != nil {
+				setErr(err)
+			}
+		}(start, end, partPath)
+	}
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	ticker := time.NewTicker(250 * time.Millisecond)
+	defer ticker.Stop()
+	lastReport := int64(-1)
+	for running := true; running; {
+		select {
+		case <-done:
+			running = false
+		case <-ticker.C:
+			cur := written.Load()
+			if cur != lastReport {
+				lastReport = cur
+				printProgress(out, cur, size)
+			}
+		}
+	}
+	if firstErr != nil {
+		return firstErr
+	}
+	if written.Load() != size {
+		return fmt.Errorf("分片下载不完整：得到 %d 字节，预期 %d 字节", written.Load(), size)
+	}
+	printProgress(out, size, size)
+	fmt.Fprintln(out)
+	f, err := os.OpenFile(zipPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	ok := false
+	defer func() {
+		_ = f.Close()
+		if !ok {
+			_ = os.Remove(zipPath)
+		}
+	}()
+	hasher := sha256.New()
+	var merged int64
+	for _, partPath := range partPaths {
+		pf, err := os.Open(partPath)
+		if err != nil {
+			return err
+		}
+		n, copyErr := io.Copy(io.MultiWriter(f, hasher), pf)
+		closeErr := pf.Close()
+		if copyErr != nil {
+			return copyErr
+		}
+		if closeErr != nil {
+			return closeErr
+		}
+		merged += n
+	}
+	if merged != size {
+		return fmt.Errorf("分片合并后大小不符：得到 %d 字节，预期 %d 字节", merged, size)
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	gotSHA := hex.EncodeToString(hasher.Sum(nil))
+	want := strings.ToLower(strings.TrimSpace(cfg.SHA256))
+	if want == "" {
+		return errors.New("引导器未配置 SHA-256 校验值")
+	}
+	if gotSHA != want {
+		return fmt.Errorf("SHA-256 校验失败：得到 %s，预期 %s", gotSHA, want)
+	}
+	fmt.Fprintf(out, "校验通过：%s（%.1f MB）\n", gotSHA[:12]+"…", float64(merged)/1048576)
+	ok = true
+	return nil
+}
+
+func downloadSegment(ctx context.Context, cfg config, partPath, url string, start, end, size int64, written *atomic.Int64) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("User-Agent", "StartPro-Bootstrap/"+bootstrapVersion)
+	req.Header.Set("Accept-Encoding", "identity")
+	req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", start, end))
+	resp, err := cfg.Client.Do(req)
+	if err != nil {
+		return fmt.Errorf("分片 %d-%d 请求失败：%w", start, end, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusPartialContent {
+		return fmt.Errorf("分片 %d-%d：HTTP %s", start, end, resp.Status)
+	}
+	cr := resp.Header.Get("Content-Range")
+	if !contentRangeMatches(cr, start, end, size) {
+		return fmt.Errorf("分片 %d-%d：Content-Range 不符（%q）", start, end, cr)
+	}
+	wantLen := end - start + 1
+	if resp.ContentLength >= 0 && resp.ContentLength != wantLen {
+		return fmt.Errorf("分片 %d-%d：响应长度 %d 与预期 %d 不符", start, end, resp.ContentLength, wantLen)
+	}
+	f, err := os.OpenFile(partPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	ok := false
+	defer func() {
+		_ = f.Close()
+		if !ok {
+			_ = os.Remove(partPath)
+		}
+	}()
+	buf := make([]byte, 128*1024)
+	var got int64
+	for got < wantLen {
+		maxRead := int64(len(buf))
+		if remain := wantLen - got; remain < maxRead {
+			maxRead = remain
+		}
+		n, readErr := resp.Body.Read(buf[:maxRead])
+		if n > 0 {
+			if _, werr := f.Write(buf[:n]); werr != nil {
+				return fmt.Errorf("分片 %d-%d 写入失败：%w", start, end, werr)
+			}
+			got += int64(n)
+			written.Add(int64(n))
+		}
+		if readErr == io.EOF {
+			break
+		}
+		if readErr != nil {
+			return fmt.Errorf("分片 %d-%d 读取失败：%w", start, end, readErr)
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
+	if got != wantLen {
+		return fmt.Errorf("分片 %d-%d 不完整：得到 %d 字节，预期 %d 字节", start, end, got, wantLen)
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	ok = true
+	return nil
+}
+
+func downloadSingle(cfg config, url, zipPath string, out io.Writer) error {
 	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
 		return err
@@ -615,10 +1004,11 @@ func launchApp(appPath string, args []string, exeName string) error {
 func main() {
 	initConsole()
 	var (
-		dir     = flag.String("dir", "", "缓存目录（默认 %LOCALAPPDATA%\\StartPro Bootstrap）")
-		prepare = flag.Bool("prepare", false, "只下载并解压运行时，不启动")
-		check   = flag.Bool("check", false, "检查目标版本本地缓存是否就绪，不下载也不启动")
-		showVer = flag.Bool("version", false, "显示引导器版本")
+		dir      = flag.String("dir", "", "缓存目录（默认 %LOCALAPPDATA%\\StartPro Bootstrap）")
+		prepare  = flag.Bool("prepare", false, "只下载并解压运行时，不启动")
+		check    = flag.Bool("check", false, "检查目标版本本地缓存是否就绪，不下载也不启动")
+		showVer  = flag.Bool("version", false, "显示引导器版本")
+		parallel = flag.Int("parallel", defaultParallel, "下载并发连接数（1 为关闭分片下载）")
 	)
 	flag.Parse()
 	if *showVer {
@@ -626,6 +1016,11 @@ func main() {
 		return
 	}
 	cfg := defaultConfig()
+	if *parallel < 1 {
+		cfg.Parallel = 1
+	} else {
+		cfg.Parallel = *parallel
+	}
 	home, err := resolveHome(*dir)
 	if err == nil {
 		cfg.Home = home

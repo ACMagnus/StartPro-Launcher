@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func buildZip(t *testing.T, files map[string]string) []byte {
@@ -381,5 +382,302 @@ func TestManifestValidationAndFallbackURL(t *testing.T) {
 		if _, err := validateManifest(bc); err == nil {
 			t.Fatalf("bad manifest case %d should fail: %+v", i, bc)
 		}
+	}
+}
+
+func timeNowForTest() time.Time { return time.Now() }
+
+func makeBigPayload() []byte {
+	size := int(segmentMinSize + 1<<20)
+	b := make([]byte, size)
+	for i := range b {
+		b[i] = byte((i*31 + i>>8) & 0xff)
+	}
+	return b
+}
+
+func parseByteRange(h string, total int64) (int64, int64, bool) {
+	if !strings.HasPrefix(h, "bytes=") {
+		return 0, 0, false
+	}
+	parts := strings.SplitN(strings.TrimPrefix(h, "bytes="), "-", 2)
+	if len(parts) != 2 {
+		return 0, 0, false
+	}
+	start, err1 := strconv.ParseInt(parts[0], 10, 64)
+	end, err2 := strconv.ParseInt(parts[1], 10, 64)
+	if err1 != nil || err2 != nil || start < 0 || end < start || end >= total {
+		return 0, 0, false
+	}
+	return start, end, true
+}
+
+func rangePayloadServer(payload []byte, hits *int32) *httptest.Server {
+	total := int64(len(payload))
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hits != nil {
+			atomic.AddInt32(hits, 1)
+		}
+		rh := r.Header.Get("Range")
+		if rh == "" {
+			w.Header().Set("Content-Length", strconv.FormatInt(total, 10))
+			_, _ = w.Write(payload)
+			return
+		}
+		start, end, ok := parseByteRange(rh, total)
+		if !ok {
+			http.Error(w, "bad range", http.StatusRequestedRangeNotSatisfiable)
+			return
+		}
+		w.Header().Set("Content-Range", "bytes "+strconv.FormatInt(start, 10)+"-"+strconv.FormatInt(end, 10)+"/"+strconv.FormatInt(total, 10))
+		w.Header().Set("Content-Length", strconv.FormatInt(end-start+1, 10))
+		w.WriteHeader(http.StatusPartialContent)
+		_, _ = w.Write(payload[start : end+1])
+	}))
+}
+
+func TestSegmentedDownloadAndChecksum(t *testing.T) {
+	payload := makeBigPayload()
+	var hits int32
+	srv := rangePayloadServer(payload, &hits)
+	defer srv.Close()
+	cfg := testConfig(t.TempDir(), []string{srv.URL}, payload)
+	cfg.Parallel = 4
+	zipPath := filepath.Join(cfg.Home, "payload-test.zip")
+	var out bytes.Buffer
+	if err := downloadOnce(cfg, srv.URL, zipPath, &out); err != nil {
+		t.Fatalf("segmented download failed: %v\n%s", err, out.String())
+	}
+	got, err := os.ReadFile(zipPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, payload) {
+		t.Fatal("segmented download content mismatch")
+	}
+	if !strings.Contains(out.String(), "校验通过") || !strings.Contains(out.String(), "进度 100.0%") {
+		t.Fatalf("expected checksum and 100%% progress in output: %s", out.String())
+	}
+	// 1 次探测 + 4 个分片，应为 5 个 Range 请求且没有整文件请求。
+	if gotHits := atomic.LoadInt32(&hits); gotHits != 5 {
+		t.Fatalf("range requests=%d, want 5", gotHits)
+	}
+	entries, _ := os.ReadDir(cfg.Home)
+	for _, e := range entries {
+		if strings.Contains(e.Name(), ".part") {
+			t.Fatalf("part file left behind: %s", e.Name())
+		}
+	}
+}
+
+func TestSegmentedChecksumMismatchCleansParts(t *testing.T) {
+	payload := makeBigPayload()
+	srv := rangePayloadServer(payload, nil)
+	defer srv.Close()
+	cfg := testConfig(t.TempDir(), []string{srv.URL}, payload)
+	cfg.Parallel = 4
+	cfg.SHA256 = strings.Repeat("0", 64)
+	zipPath := filepath.Join(cfg.Home, "payload-test.zip")
+	var out bytes.Buffer
+	err := downloadOnce(cfg, srv.URL, zipPath, &out)
+	if err == nil || !strings.Contains(err.Error(), "SHA-256") {
+		t.Fatalf("expected checksum error, got %v", err)
+	}
+	entries, _ := os.ReadDir(cfg.Home)
+	for _, e := range entries {
+		if strings.Contains(e.Name(), ".part") || strings.HasSuffix(e.Name(), ".zip") {
+			t.Fatalf("leftover after segmented checksum failure: %s", e.Name())
+		}
+	}
+}
+
+func TestSegmentedFallsBackWhenRangeUnsupported(t *testing.T) {
+	payload := makeBigPayload()
+	var hits int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&hits, 1)
+		// 故意忽略 Range，始终返回 200 整文件。
+		w.Header().Set("Content-Length", strconv.Itoa(len(payload)))
+		_, _ = w.Write(payload)
+	}))
+	defer srv.Close()
+	cfg := testConfig(t.TempDir(), []string{srv.URL}, payload)
+	cfg.Parallel = 4
+	zipPath := filepath.Join(cfg.Home, "payload-test.zip")
+	var out bytes.Buffer
+	if err := downloadOnce(cfg, srv.URL, zipPath, &out); err != nil {
+		t.Fatalf("fallback single download failed: %v\n%s", err, out.String())
+	}
+	got, err := os.ReadFile(zipPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, payload) {
+		t.Fatal("fallback content mismatch")
+	}
+	if atomic.LoadInt32(&hits) < 2 {
+		t.Fatalf("expected range probe + single GET, hits=%d", hits)
+	}
+}
+
+func TestSegmentedErrorFallsBackToSingle(t *testing.T) {
+	payload := makeBigPayload()
+	total := int64(len(payload))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rh := r.Header.Get("Range")
+		if rh == "" {
+			w.Header().Set("Content-Length", strconv.FormatInt(total, 10))
+			_, _ = w.Write(payload)
+			return
+		}
+		if rh == "bytes=0-0" {
+			w.Header().Set("Content-Range", "bytes 0-0/"+strconv.FormatInt(total, 10))
+			w.Header().Set("Content-Length", "1")
+			w.WriteHeader(http.StatusPartialContent)
+			_, _ = w.Write(payload[:1])
+			return
+		}
+		http.Error(w, "range blocked", http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	cfg := testConfig(t.TempDir(), []string{srv.URL}, payload)
+	cfg.Parallel = 4
+	zipPath := filepath.Join(cfg.Home, "payload-test.zip")
+	var out bytes.Buffer
+	if err := downloadOnce(cfg, srv.URL, zipPath, &out); err != nil {
+		t.Fatalf("fallback after segmented error failed: %v\n%s", err, out.String())
+	}
+	if !strings.Contains(out.String(), "分片下载失败") || !strings.Contains(out.String(), "改用单连接重试") {
+		t.Fatalf("expected segmented fallback diagnostics: %s", out.String())
+	}
+	got, err := os.ReadFile(zipPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, payload) {
+		t.Fatal("fallback content mismatch")
+	}
+	entries, _ := os.ReadDir(cfg.Home)
+	for _, e := range entries {
+		if strings.Contains(e.Name(), ".part") || e.Name() == lockName {
+			t.Fatalf("leftover after fallback: %s", e.Name())
+		}
+	}
+}
+
+func TestContentRangeParsing(t *testing.T) {
+	if !contentRangeMatches("bytes 100-199/105213925", 100, 199, 105213925) {
+		t.Fatal("valid range should match")
+	}
+	if contentRangeMatches("bytes 100-200/105213925", 100, 199, 105213925) {
+		t.Fatal("end mismatch should not match")
+	}
+	for _, bad := range []string{"", "bytes 100-199/*", "items 100-199/105213925", "bytes 0-0/0", "bytes x-y/10"} {
+		if _, _, _, ok := parseContentRange(bad); ok {
+			t.Fatalf("bad content-range should fail: %q", bad)
+		}
+	}
+}
+
+func TestCompareVersions(t *testing.T) {
+	cases := []struct {
+		a, b string
+		want int
+	}{
+		{"1.5.103", "1.5.104", -1},
+		{"1.5.104", "1.5.103", 1},
+		{"1.5.104", "1.5.104", 0},
+		{"1.5.9", "1.5.10", -1},
+		{"1.5", "1.5.0", 0},
+		{"1.5.104", "1.6", -1},
+	}
+	for _, c := range cases {
+		got, ok := compareVersions(c.a, c.b)
+		if !ok || got != c.want {
+			t.Fatalf("compareVersions(%q,%q)=%d,%v want %d", c.a, c.b, got, ok, c.want)
+		}
+	}
+	if _, ok := compareVersions("test", "1.5.104"); ok {
+		t.Fatal("non-numeric version should not compare")
+	}
+}
+
+func TestCleanupOldVersions(t *testing.T) {
+	home := t.TempDir()
+	oldTime := timeNowForTest().Add(-3 * time.Hour)
+	mkdir := func(name string) string {
+		p := filepath.Join(home, name)
+		if err := os.MkdirAll(p, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	mkdir("app-1.5.101")
+	mkdir("app-1.5.102")
+	mkdir("app-1.5.104") // 当前目标
+	mkdir("app-1.5.105") // 比目标更新，必须保留
+	staleTmp := mkdir("app-1.5.102.tmp-111")
+	mkdir("app-1.5.104.tmp-222")
+	mkdir("notes")
+	staleZip := filepath.Join(home, "payload-1.5.101-1.zip")
+	stalePart := filepath.Join(home, "payload-1.5.101-1.zip.part0")
+	freshZip := filepath.Join(home, "payload-1.5.105-2.zip")
+	for _, p := range []string{staleZip, stalePart, freshZip} {
+		if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = os.Chtimes(staleTmp, oldTime, oldTime)
+	_ = os.Chtimes(staleZip, oldTime, oldTime)
+	_ = os.Chtimes(stalePart, oldTime, oldTime)
+	var out bytes.Buffer
+	cleanupOldVersions(home, "1.5.104", &out)
+	for _, keep := range []string{"app-1.5.104", "app-1.5.105", "app-1.5.104.tmp-222", "notes", "payload-1.5.105-2.zip"} {
+		if _, err := os.Stat(filepath.Join(home, keep)); err != nil {
+			t.Fatalf("%s should be kept: %v", keep, err)
+		}
+	}
+	for _, gone := range []string{"app-1.5.101", "app-1.5.102", "app-1.5.102.tmp-111", "payload-1.5.101-1.zip", "payload-1.5.101-1.zip.part0"} {
+		if _, err := os.Stat(filepath.Join(home, gone)); !os.IsNotExist(err) {
+			t.Fatalf("%s should be removed, err=%v", gone, err)
+		}
+	}
+	if !strings.Contains(out.String(), "app-1.5.102") || !strings.Contains(out.String(), "已清理旧缓存") {
+		t.Fatalf("expected cleanup report: %s", out.String())
+	}
+}
+
+func TestEnsureInstalledCleansOldVersionAfterUpgrade(t *testing.T) {
+	payload := buildZip(t, map[string]string{
+		"StartPro-Launcher-1.5.104/StartPro Launcher.exe": "fake-exe",
+		"StartPro-Launcher-1.5.104/resources/app.asar":    "fake-asar",
+	})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", strconv.Itoa(len(payload)))
+		_, _ = w.Write(payload)
+	}))
+	defer srv.Close()
+	home := t.TempDir()
+	oldDir := filepath.Join(home, "app-1.5.103")
+	if err := os.MkdirAll(oldDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(oldDir, "StartPro Launcher.exe"), []byte("old"), 0o644)
+	cfg := testConfig(home, []string{srv.URL}, payload)
+	cfg.Version = "1.5.104"
+	cfg.TopDir = "StartPro-Launcher-1.5.104"
+	var out bytes.Buffer
+	dir, err := ensureInstalled(cfg, &out)
+	if err != nil {
+		t.Fatalf("upgrade install failed: %v\n%s", err, out.String())
+	}
+	if dir != filepath.Join(home, "app-1.5.104") {
+		t.Fatalf("unexpected dir %q", dir)
+	}
+	if _, err := os.Stat(oldDir); !os.IsNotExist(err) {
+		t.Fatalf("old version dir should be removed, err=%v", err)
+	}
+	if !strings.Contains(out.String(), "已清理旧缓存：app-1.5.103") {
+		t.Fatalf("expected cleanup note: %s", out.String())
 	}
 }

@@ -2,7 +2,7 @@
 
 StartPro Launcher（简称 SPL）是以 Plain Craft Launcher 2（PCL2）界面为蓝本的开源 Minecraft 启动器：**布局与配色按 PCL2 实机截图逐页对齐**，底层是真实的 Mojang 下载与启动流程，而不是只有外壳的演示页。
 
-Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.103**。
+Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.104**。
 
 作者：**竹下一刀魂**。
 
@@ -10,7 +10,7 @@ Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 
 
 **Windows 用户（不需要 Node.js）**：优先下载约 5.6 MB 的轻量引导器 `StartPro-Bootstrap.exe`，双击后自动下载并校验完整运行时（首次约 100 MB，之后直接启动本地缓存）；也可以下载完整 Windows 包，解压后双击 `start.bat` 或 `StartPro Launcher.exe` 使用，不安装 Node、不装 npm、不联网拉依赖。
 
-轻量引导器源码位于 `bootstrap/`（Go 标准库实现，无第三方依赖），支持 `-prepare`（只准备缓存）、`-check`（检查缓存是否就绪）、`-dir <目录>` 与 `-version`；它会读取下载站的 `update.json` 自动获取最新版本，并支持 CDN 失败回退 GitHub Release、上次清单缓存与内置版本回退。详见 `bootstrap/README.md`。
+轻量引导器源码位于 `bootstrap/`（Go 标准库实现，无第三方依赖），支持 `-prepare`（只准备缓存）、`-check`（检查缓存是否就绪）、`-dir <目录>`、`-parallel <N>`（分片并发数，`1` 为单连接）与 `-version`；它会读取下载站的 `update.json` 自动获取最新版本，支持分片下载与自动回退单连接、CDN 失败回退 GitHub Release、上次清单缓存与内置版本回退，升级就绪后自动清理旧版本缓存。详见 `bootstrap/README.md`。
 
 源码开发才需要 Node：解压源码后双击 `start.bat`，首次通过 npmmirror 安装 Electron。终端用户请用完整应用包里的 `start.bat`，源码目录的 `start.bat` 仅开发用。
 
@@ -191,6 +191,13 @@ npm run dist          # 当前系统出安装包；--win / --mac / --linux 可�
 ```
 
 `package.json` 里已写好 `build` 配置（Windows NSIS、macOS dmg、Linux AppImage）。
+
+## v1.5.104 优化：引导器分片下载与旧缓存自动清理
+
+- 引导器升级至 0.2.0（仍是约 5.6 MB 单 EXE）：运行时文件 ≥ 8 MB 且服务器支持 Range 时，默认使用 4 个并发分片下载到独立临时文件，完成后按顺序合并并整体校验 SHA-256；服务器不支持 Range、任一分片失败或分片校验失败时自动回退单连接重试。新增 `-parallel <N>`（1–8，默认 4，`1` 为关闭分片），可根据网络环境手动调整。
+- 修复 1.5.103 遗留的缓存累积问题：每次目标版本准备完成或直接命中缓存后，自动删除版本号低于当前目标的旧 `app-<旧版本>` 目录、超过 1 小时的残留 `app-*.tmp-*` 解压目录与超过 2 小时的残留 `payload-*` 压缩包/分片文件；不会删除比目标更新的缓存或仍在有效期内的并发临时文件，删除失败（例如旧版本仍被占用）只提示、不影响启动。
+- 回归：`go test ./...` 18 个用例全部通过（含 `-race`），覆盖分段下载合并与 5 次 Range 请求校验、Range 不支持回退、分片失败回退单连接、分片校验失败清理、旧版本/陈旧临时文件清理与升级后自动清理；应用本体 32 组离线回归、181 步界面冒烟与发行包完整性验证全部通过。
+- 升级链路验证：VM 先由 1.5.103 旧引导器读取 1.5.104 线上清单并完成下载、校验、解压、缓存（验证旧引导器无需更新即可跟随新版本），再由 0.2.0 引导器命中缓存并自动清理 `app-1.5.103`；缓存二次启动直接命中。
 
 ## v1.5.103 新增：轻量引导器 EXE
 
