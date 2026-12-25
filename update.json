@@ -1,14 +1,14 @@
 {
-  "version": "1.5.104",
-  "notes": "引导器升级到 0.2.0（约 5.6 MB 单 EXE）：新增 4 连接并发分片下载，服务器不支持 Range 或分片失败自动回退单连接，支持 -parallel 1–8 手动调整；准备完成或命中缓存后自动清理低于目标版本的旧 app-<版本> 缓存、超过 1 小时的残留解压临时目录与超过 2 小时的残留压缩包/分片，被占用时只提示不失败；测试：go test 18 项（含 -race）、32 组 957 项离线回归、181 步界面冒烟两环境、verify-release 12/12 与 14/14 全部通过。",
-  "url": "https://aka.doubaocdn.com/s/rP8qnaLfrQ",
-  "sha256": "53e1115eb4e9fc65f41b4e41037da2e7a63df766a370a2847adc4fe63e34cbfc",
-  "size": 105214624,
+  "version": "1.5.105",
+  "notes": "游戏异常退出后自动崩溃分析：非 0 退出且非主动结束时，自动读取本次启动后新生成的崩溃报告或最新日志并弹出分析窗口，无新日志只提示不弹旧报告；崩溃分析新增复制摘要；修复信号终止被误判为正常退出，退出码空值按 -1 处理并保留 SIGxxx。引导器升级到 0.2.1，仅刷新内置回退版本与校验信息；测试：崩溃分析 19/19、主进程启动 195/195、32 组 970 项离线回归、183 步界面冒烟两环境、verify-release 12/12 与 14/14 全部通过。",
+  "url": "https://aka.doubaocdn.com/s/sUgnsXxtTc",
+  "sha256": "594de216d037d6e186119bd0cd2c9d5d612192ab995e875552ec91085153e4ce",
+  "size": 105218996,
   "publishedAt": "2026-12-26",
   "bootstrap": {
-    "version": "0.2.0",
-    "url": "https://aka.doubaocdn.com/s/11MpdRg42N",
-    "sha256": "95d506b982fedca4ec177c8b20479cdf2c6bb94b948357843e5cb7d4a59dfd4b",
+    "version": "0.2.1",
+    "url": "https://aka.doubaocdn.com/s/mpos7BEZEi",
+    "sha256": "bd27c5d5cf3d4f07d8e73265c593d88ab93d9a87aab8b5417a6bf634f21bd7fa",
     "size": 5899776
   }
 }
