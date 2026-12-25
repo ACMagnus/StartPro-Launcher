@@ -542,6 +542,12 @@
         let fabricApiBox = null;
         let busy = false;
 
+        // 安装期间锁定游戏版本、加载器版本、名称和附加选项，失败时统一恢复
+        const setControlsDisabled = (on) => {
+          if (gameSel.isConnected) gameSel.disabled = on;
+          if (nameInput.isConnected) nameInput.disabled = on;
+          PCL.$$('select, input', box).forEach((el) => { el.disabled = on; });
+        };
         const setMsg = (text, cls = '') => {
           msg.className = 'lw-msg' + (cls ? ' ' + cls : '');
           msg.textContent = text || '';
@@ -578,7 +584,8 @@
           verSel.addEventListener('change', sync);
           sync();
           fabricApiBox = PCL.$('#lwFabApi', wrap);
-          installBtn.disabled = false;
+          if (verSel.isConnected) verSel.disabled = busy;
+          installBtn.disabled = busy;
         };
         const fail = (text) => {
           reqSeq++;
@@ -829,10 +836,11 @@
           box.innerHTML = '<div class="lw-loading" style="padding:6px 0 2px"><span>将安装纯净原版 Minecraft，不附带加载器。</span></div>';
           nameInput.value = gameSel.value;
           setMsg(`该版本需要 Java ${javaNeeded(pd, gameSel.value)}；缺少时会在启动前自动下载。`);
-          installBtn.disabled = false;
+          installBtn.disabled = busy;
         }
 
         gameSel.addEventListener('change', () => {
+          if (busy) return;
           const gv = gameSel.value;
           if (loader === 'fabric') loadFabricFor(gv);
           else if (loader === 'forge' || loader === 'neo') loadForgeLikeFor(gv);
@@ -858,6 +866,7 @@
           if (!gv) return;
           const name = nameInput.value.trim();
           busy = true;
+          setControlsDisabled(true);
           installBtn.disabled = true;
           installBtn.textContent = '安装中…';
           let r;
@@ -890,6 +899,7 @@
           } catch (e) {
             // 只有安装本身失败才恢复按钮并把错误留在弹窗里；安装后的保存当前版本/刷新列表失败另行提示
             busy = false;
+            setControlsDisabled(false);
             if (installBtn.isConnected) {
               installBtn.disabled = false;
               installBtn.textContent = '开始安装';
@@ -1299,6 +1309,8 @@
     const query = String(pd.packQuery || '').trim();
     const loading = !!pd.packLoading;
     const isHot = !query;
+    const packBusy = !!(pd.localPackBusy || pd.packInstallBusy);
+    const packInstallingId = String(pd.packInstallingId || '');
     const cards =
       res && res.hits
         ? res.hits
@@ -1310,7 +1322,7 @@
                   <div class="rc-desc">${PCL.esc(h.description || '')}</div>
                   <div class="rc-foot">
                     <span class="ellipsis">↓ ${PCL.fmtNum(h.downloads)}</span>
-                    <button class="btn small outline" data-install="${PCL.esc(h.id)}" data-file="${PCL.esc(h.fileId || '')}">安装</button>
+                    <button class="btn small outline" data-install="${PCL.esc(h.id)}" data-file="${PCL.esc(h.fileId || '')}" ${packBusy ? 'disabled' : ''}>${packBusy && packInstallingId === String(h.id || '') ? '安装中…' : '安装'}</button>
                   </div>
                 </div>
               </div>`
@@ -1334,7 +1346,7 @@
         <div class="title">整合包${isHot ? '<span class="hot-chip">热门</span>' : ''}</div>
         <div class="desc">默认按下载量展示热门整合包；支持 Modrinth (.mrpack) 与 CurseForge (.zip)，自动安装基础版本、下载全部 Mod 并写入覆盖配置。</div>
       </div>
-      <button class="btn" id="btnLocalPack" ${pd.localPackBusy ? 'disabled' : ''}>${pd.localPackBusy ? '安装中…' : `${Icons.folder}安装本地整合包`}</button>
+      <button class="btn" id="btnLocalPack" ${packBusy ? 'disabled' : ''}>${pd.localPackBusy ? '安装中…' : `${Icons.folder}安装本地整合包`}</button>
     </div>
     <div class="source-row">
       <span class="tiny muted">内容源</span>
@@ -1398,6 +1410,19 @@
     const pd = state.pageData;
     const source = () => (pd.packSource || 'modrinth');
     const input = PCL.$('#packInput', root);
+    // 本地与在线整合包共用写入版本目录的安装通道：同一时间只允许一个安装任务
+    const syncPackBusyUi = () => {
+      const busy = !!(pd.localPackBusy || pd.packInstallBusy);
+      PCL.$$('[data-install]', root).forEach((b) => {
+        b.disabled = busy;
+        b.textContent = pd.packInstallBusy && pd.packInstallingId === b.dataset.install ? '安装中…' : '安装';
+      });
+      const lb = PCL.$('#btnLocalPack', root);
+      if (lb) {
+        lb.disabled = busy;
+        if (!pd.localPackBusy) lb.innerHTML = `${Icons.folder}安装本地整合包`;
+      }
+    };
     const search = async () => {
       const q = input.value.trim();
       pd.packQuery = q;
@@ -1463,10 +1488,10 @@
     localPackBtn?.addEventListener('click', async () => {
       // 本地整合包安装会写入版本目录，重复触发会并发下载/解压同一个包；选择与安装期间保持互斥，
       // 并把状态记在页面数据上，切走再返回时按钮仍是禁用状态。
-      if (pd.localPackBusy) return;
+      if (pd.localPackBusy || pd.packInstallBusy) return;
       pd.localPackBusy = true;
       const originalHtml = localPackBtn.innerHTML;
-      localPackBtn.disabled = true;
+      syncPackBusyUi();
       localPackBtn.textContent = '选择整合包…';
       let finished = false;
       try {
@@ -1496,42 +1521,46 @@
           localPackBtn.disabled = false;
           localPackBtn.innerHTML = originalHtml;
         }
+        syncPackBusyUi();
       }
       if (finished) PCL.render();
     });
 
     PCL.$$('[data-install]', root).forEach((btn) =>
       btn.addEventListener('click', async () => {
+        if (pd.localPackBusy || pd.packInstallBusy) return;
         const card = btn.closest('.result-card');
-        btn.disabled = true;
-        btn.textContent = '安装中…';
-        let r;
+        pd.packInstallBusy = true;
+        pd.packInstallingId = String(btn.dataset.install || '');
+        syncPackBusyUi();
+        let r = null;
         try {
-          // 这里必须安装整个整合包，而不是把 .mrpack 当 Mod 丢进 mods 文件夹
-          r = source() === 'curseforge'
-            ? await API.curseforge.installPackProject({
-                projectId: btn.dataset.install,
-                fileId: btn.dataset.file,
-                title: card.dataset.title,
-                gameVersion: gameVersionOfCurrent(state),
-                loader: loaderOfCurrent(state),
-              })
-            : await API.modrinth.installPackProject({
-                idOrSlug: btn.dataset.install,
-                title: card.dataset.title,
-                gameVersion: gameVersionOfCurrent(state),
-                loader: loaderOfCurrent(state),
-              });
-          if (r && r.ok === false) throw new Error(r.error || '安装失败');
-        } catch (e) {
-          r = null;
-          PCL.toast('安装整合包失败：' + PCL.errorText(e), 'error', 5000);
+          try {
+            // 这里必须安装整个整合包，而不是把 .mrpack 当 Mod 丢进 mods 文件夹
+            r = source() === 'curseforge'
+              ? await API.curseforge.installPackProject({
+                  projectId: btn.dataset.install,
+                  fileId: btn.dataset.file,
+                  title: card.dataset.title,
+                  gameVersion: gameVersionOfCurrent(state),
+                  loader: loaderOfCurrent(state),
+                })
+              : await API.modrinth.installPackProject({
+                  idOrSlug: btn.dataset.install,
+                  title: card.dataset.title,
+                  gameVersion: gameVersionOfCurrent(state),
+                  loader: loaderOfCurrent(state),
+                });
+            if (r && r.ok === false) throw new Error(r.error || '安装失败');
+          } catch (e) {
+            r = null;
+            PCL.toast('安装整合包失败：' + PCL.errorText(e), 'error', 5000);
+          }
+          if (r && r.id) await finishPackInstalled(state, r.id, r.warning || '');
         } finally {
-          btn.disabled = false;
-          btn.textContent = '安装';
-        }
-        if (r && r.id) {
-          await finishPackInstalled(state, r.id, r.warning || '');
+          pd.packInstallBusy = false;
+          pd.packInstallingId = '';
+          syncPackBusyUi();
           PCL.render();
         }
       })

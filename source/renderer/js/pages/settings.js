@@ -257,7 +257,7 @@
               ${javaOptions || '<option value="">未检测到 Java</option>'}
               ${!javas.length && currentJava ? `<option value="${PCL.esc(currentJava)}" selected>手动指定</option>` : ''}
             </select>
-            <button class="btn small" id="btnDetectJava">${Icons.refresh}自动寻找 Java</button>
+            <button class="btn small" id="btnDetectJava" ${state.pageData.javaDetecting ? 'disabled' : ''}>${state.pageData.javaDetecting ? '扫描中…' : `${Icons.refresh}自动寻找 Java`}</button>
             <button class="btn small" id="btnJavaManage">${Icons.download}自动安装</button>
           </div>
         </div>
@@ -406,7 +406,23 @@
       PCL.toast('已切换 Java', 'success', 1600);
       PCL.render();
     });
-    PCL.$('#btnDetectJava', root)?.addEventListener('click', () => detectJava(state, true));
+    PCL.$('#btnDetectJava', root)?.addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      if (state.pageData.javaDetecting) return;
+      state.pageData.javaDetecting = true;
+      btn.disabled = true;
+      btn.textContent = '扫描中…';
+      try {
+        await detectJava(state, true);
+      } finally {
+        state.pageData.javaDetecting = false;
+        if (btn.isConnected) {
+          btn.disabled = false;
+          btn.innerHTML = `${Icons.refresh}自动寻找 Java`;
+        }
+        if (state.page === 'settings') await PCL.render();
+      }
+    });
     PCL.$('#btnJavaManage', root)?.addEventListener('click', () => javaManageModal(state));
   }
 
@@ -443,8 +459,11 @@
         <div class="tiny muted mt-8">下载后自动解压到启动器目录并设为默认，约 100–200 MB。</div>`,
       footer: '<button class="btn primary" data-close>完成</button>',
       onMount: (wrap, close) => {
+        let installing = false;
+        const pickRows = () => PCL.$$('[data-pick-java]', wrap);
         PCL.$$('[data-pick-java]', wrap).forEach((el) =>
           el.addEventListener('click', async () => {
+            if (installing) return;
             const saved = await saveSettingsSafely({ javaPath: el.dataset.pickJava });
             if (!saved) return;
             close();
@@ -454,9 +473,16 @@
         );
         PCL.$$('[data-install-java]', wrap).forEach((btn) =>
           btn.addEventListener('click', async () => {
+            if (installing) return;
             const major = Number(btn.dataset.installJava);
             const label = btn.textContent;
-            btn.disabled = true;
+            installing = true;
+            const allBtns = PCL.$$('[data-install-java]', wrap);
+            allBtns.forEach((b) => { b.disabled = true; });
+            pickRows().forEach((row) => {
+              row.setAttribute('aria-disabled', 'true');
+              row.style.opacity = '0.55';
+            });
             btn.textContent = `下载 Java ${major} 中…`;
             let r;
             try {
@@ -464,8 +490,13 @@
               if (r && r.ok === false) throw new Error(r.error || '下载失败');
             } catch (err) {
               PCL.toast('安装 Java 失败：' + PCL.errorText(err), 'error', 5000);
-              btn.disabled = false;
-              btn.textContent = label;
+              installing = false;
+              allBtns.forEach((b) => { b.disabled = false; });
+              pickRows().forEach((row) => {
+                row.removeAttribute('aria-disabled');
+                row.style.opacity = '';
+              });
+              if (btn.isConnected) btn.textContent = label;
               return;
             }
             const warnings = [];
@@ -480,6 +511,7 @@
             } catch (err) {
               warnings.push('设为默认失败：' + PCL.errorText(err));
             }
+            installing = false;
             close();
             if (warnings.length) PCL.toast(`Java ${major} 已安装，但${warnings.join('；')}`, 'error', 5200);
             else PCL.toast(`Java ${major} 安装完成，已设为默认`, 'success', 2600);

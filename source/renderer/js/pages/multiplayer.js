@@ -16,9 +16,15 @@
       const srv = state.lanServers || [];
       const enabled = state.settings.lanEnabled !== false;
       const scanning = enabled && !!state.pageData.lanScanning;
+      const lanBusy = enabled && !!state.pageData.lanBusy;
       const lanError = enabled && !scanning ? String(state.pageData.lanError || '') : '';
       const lanWarning = scanning ? String(state.pageData.lanWarning || '') : '';
-      const statusText = !enabled ? '已在设置中关闭' : scanning ? '监听中' : lanError ? '监听失败' : '未开启';
+      const statusText = !enabled
+        ? '已在设置中关闭'
+        : lanBusy
+          ? scanning ? '正在停止监听…' : '正在启动监听…'
+          : scanning ? '监听中' : lanError ? '监听失败' : '未开启';
+      const lanBtnText = lanBusy ? (scanning ? '停止中…' : '启动中…') : scanning ? '停止监听' : '开始扫描';
       const statusColor = !enabled ? '#c3cedb' : scanning ? 'var(--success)' : lanError ? 'var(--danger)' : '#c3cedb';
       const statusGlow = scanning ? '0 0 0 3px rgba(47,160,96,.15)' : lanError ? '0 0 0 3px rgba(217,83,79,.15)' : 'none';
       const portRaw = Number(state.settings.lanPort);
@@ -58,7 +64,7 @@
         </div>
         <div class="flex gap-8 center">
           <span class="lan-status"><span class="dot" style="background:${statusColor};box-shadow:${statusGlow}"></span>${statusText}</span>
-          <button class="btn ${scanning || !enabled ? '' : 'primary'}" id="btnLan" ${enabled ? '' : 'disabled title="可在 设置 → 联机 中重新开启"'}>${scanning ? '停止监听' : '开始扫描'}</button>
+          <button class="btn ${scanning || !enabled || lanBusy ? '' : 'primary'}" id="btnLan" ${enabled && !lanBusy ? '' : enabled ? 'disabled' : 'disabled title="可在 设置 → 联机 中重新开启"'}>${lanBtnText}</button>
         </div>
       </div>
 
@@ -99,38 +105,45 @@
             PCL.toast('局域网发现已在设置中关闭', 'error', 2400);
             return;
           }
-          if (!state.pageData.lanScanning) {
-            state.pageData.lanError = '';
-            state.pageData.lanWarning = '';
-            let r = { ok: true };
-            try {
-              r = await API.lan.start();
-            } catch (e) {
-              r = { ok: false, error: String((e && e.message) || e) };
-            }
-            if (!r || r.ok === false) {
-              state.pageData.lanScanning = false;
+          if (state.pageData.lanBusy) return;
+          state.pageData.lanBusy = true;
+          btn.disabled = true;
+          btn.textContent = state.pageData.lanScanning ? '停止中…' : '启动中…';
+          try {
+            if (!state.pageData.lanScanning) {
+              state.pageData.lanError = '';
               state.pageData.lanWarning = '';
-              state.pageData.lanError = (r && r.error) || '无法开始监听局域网广播';
-              PCL.toast(state.pageData.lanError, 'error', 3600);
-              PCL.render();
-              return;
+              let r = { ok: true };
+              try {
+                r = await API.lan.start();
+              } catch (e) {
+                r = { ok: false, error: String((e && e.message) || e) };
+              }
+              if (!r || r.ok === false) {
+                state.pageData.lanScanning = false;
+                state.pageData.lanWarning = '';
+                state.pageData.lanError = (r && r.error) || '无法开始监听局域网广播';
+                PCL.toast(state.pageData.lanError, 'error', 3600);
+                return;
+              }
+              state.pageData.lanScanning = true;
+              const notes = [...(Array.isArray(r.errors) ? r.errors : []), ...(Array.isArray(r.warnings) ? r.warnings : [])].filter(Boolean);
+              state.pageData.lanWarning = notes.join('；');
+              if (typeof PCL.startLanPrune === 'function') PCL.startLanPrune();
+              if (state.pageData.lanWarning) PCL.toast('已开始监听，但存在网络提示', 'info', 3200);
+              else PCL.toast('已开始监听局域网广播', 'success', 1800);
+            } else {
+              await API.lan.stop().catch(() => {});
+              if (typeof PCL.stopLanPrune === 'function') PCL.stopLanPrune();
+              state.pageData.lanScanning = false;
+              state.pageData.lanError = '';
+              state.pageData.lanWarning = '';
+              state.lanServers = [];
             }
-            state.pageData.lanScanning = true;
-            const notes = [...(Array.isArray(r.errors) ? r.errors : []), ...(Array.isArray(r.warnings) ? r.warnings : [])].filter(Boolean);
-            state.pageData.lanWarning = notes.join('；');
-            if (typeof PCL.startLanPrune === 'function') PCL.startLanPrune();
-            if (state.pageData.lanWarning) PCL.toast('已开始监听，但存在网络提示', 'info', 3200);
-            else PCL.toast('已开始监听局域网广播', 'success', 1800);
-          } else {
-            await API.lan.stop().catch(() => {});
-            if (typeof PCL.stopLanPrune === 'function') PCL.stopLanPrune();
-            state.pageData.lanScanning = false;
-            state.pageData.lanError = '';
-            state.pageData.lanWarning = '';
-            state.lanServers = [];
+          } finally {
+            state.pageData.lanBusy = false;
+            if (state.page === 'multiplayer') PCL.render();
           }
-          PCL.render();
         });
 
       PCL.$$('[data-copy]', root).forEach((b) =>
