@@ -1,14 +1,14 @@
 {
-  "version": "1.5.103",
-  "notes": "新增轻量引导器 StartPro-Bootstrap.exe（约 5.6 MB 单 EXE）：首次运行从豆包 CDN 下载完整运行时并校验 SHA-256 后缓存，之后直接启动本地缓存；引导器读取 update.json 自动跟随最新版本，支持 CDN 失败回退 GitHub Release、上次清单缓存与内置版本回退；下载锁防重复下载，解压剥离固定顶层目录并拦截路径穿越，Windows 控制台 UTF-8 中文进度。测试：go test 10 项通过、32 组 957 项离线回归、181 步界面冒烟、verify-release 12/12 与 14/14 通过。",
-  "url": "https://aka.doubaocdn.com/s/9CM7V58OZU",
-  "sha256": "d82698f22d0920b6fbf57c343632252f7ddd936648622a6f0867ffbc93d34960",
-  "size": 105213925,
-  "publishedAt": "2026-12-25",
+  "version": "1.5.104",
+  "notes": "引导器升级到 0.2.0（约 5.6 MB 单 EXE）：新增 4 连接并发分片下载，服务器不支持 Range 或分片失败自动回退单连接，支持 -parallel 1–8 手动调整；准备完成或命中缓存后自动清理低于目标版本的旧 app-<版本> 缓存、超过 1 小时的残留解压临时目录与超过 2 小时的残留压缩包/分片，被占用时只提示不失败；测试：go test 18 项（含 -race）、32 组 957 项离线回归、181 步界面冒烟两环境、verify-release 12/12 与 14/14 全部通过。",
+  "url": "https://aka.doubaocdn.com/s/rP8qnaLfrQ",
+  "sha256": "53e1115eb4e9fc65f41b4e41037da2e7a63df766a370a2847adc4fe63e34cbfc",
+  "size": 105214624,
+  "publishedAt": "2026-12-26",
   "bootstrap": {
-    "version": "0.1.0",
-    "url": "https://aka.doubaocdn.com/s/RMNR9XGtqj",
-    "sha256": "a14837c6f839b1a7082a4c733a98592edb9b7cfbec4966248c6c82eb9cd922b6",
-    "size": 5850624
+    "version": "0.2.0",
+    "url": "https://aka.doubaocdn.com/s/11MpdRg42N",
+    "sha256": "95d506b982fedca4ec177c8b20479cdf2c6bb94b948357843e5cb7d4a59dfd4b",
+    "size": 5899776
   }
 }
