@@ -638,6 +638,76 @@ const quiltProfile = {
         /安装器生成的版本 JSON 格式不正确（1\.21\.1-NeoForge 21\.1\.209\.json 根节点必须是对象）/.test(err) && versionNames(g).length === 0);
     }
 
+    // ================= NeoForge 26.x 版本列表 =================
+    {
+      const mirrorData = [
+        { version: '26.1.0.1-beta', installerPath: '/maven/net/neoforged/neoforge/26.1.0.1-beta/neoforge-26.1.0.1-beta-installer.jar' },
+        { version: '26.1.0.19-beta', installerPath: '/maven/net/neoforged/neoforge/26.1.0.19-beta/neoforge-26.1.0.19-beta-installer.jar' },
+        { version: '26.1.0.19-beta', installerPath: '/maven/duplicate-should-be-ignored.jar' },
+        { version: '26.1.0.20-beta', installerPath: 'https://evil.example/x.jar' },
+        { version: '26.1.0.21-beta', installerPath: '/not-maven/x.jar' },
+        { version: '26.1.0.22', installerPath: '/maven/net/neoforged/neoforge/26.1.0.22/neoforge-26.1.0.22-installer.jar' },
+      ];
+      let requestUrl = '';
+      const m = loadLoaders({
+        fetchJson: async (url) => { requestUrl = String(url); return mirrorData; },
+      });
+      const list = await m.forge.listNeoForgeVersions('26.1');
+      ok('NeoForge 镜像列表保留 26.x 的 -beta 预发布版本、按版本倒序并过滤非镜像安装器路径',
+        /\/neoforge\/list\/26\.1$/.test(requestUrl)
+          && JSON.stringify(list.map((x) => x.version)) === JSON.stringify(['26.1.0.22', '26.1.0.19-beta', '26.1.0.1-beta'])
+          && list[1].installerPath === '/maven/net/neoforged/neoforge/26.1.0.19-beta/neoforge-26.1.0.19-beta-installer.jar');
+    }
+    {
+      const xml = '<?xml version="1.0"?><metadata><versioning><versions>'
+        + '<version>21.1.268</version><version>21.11.48</version>'
+        + '<version>26.1.0.1-beta</version><version>26.1.0.19-beta</version>'
+        + '<version>26.1.2.130</version><version>26.1.2.9</version><version>26.1.2.9-beta</version><version>26.1.2.0-beta</version>'
+        + '<version>26.4.1.5-beta</version>'
+        + '</versions></versioning></metadata>';
+      const m = loadLoaders({
+        fetchJson: async () => { throw new Error('mock mirror down'); },
+        fetchText: async () => xml,
+      });
+      const list261 = await m.forge.listNeoForgeVersions('26.1');
+      const list2612 = await m.forge.listNeoForgeVersions('26.1.2');
+      let snapErr = '';
+      try { await m.forge.listNeoForgeVersions('26.1-snapshot-1'); } catch (e) { snapErr = e.message; }
+      ok('NeoForge 官方兜底按 MC 版本精确匹配 26.1 / 26.1.2 且正式版排在 -beta 前',
+        JSON.stringify(list261.map((x) => x.version)) === JSON.stringify(['26.1.0.19-beta', '26.1.0.1-beta'])
+          && JSON.stringify(list2612.map((x) => x.version)) === JSON.stringify(['26.1.2.130', '26.1.2.9', '26.1.2.9-beta', '26.1.2.0-beta']));
+      ok('NeoForge 官方兜底遇到快照等无法映射的 MC 版本时明确报错，不再返回全部版本',
+        /无法匹配游戏版本 26\.1-snapshot-1/.test(snapErr) && !list261.some((x) => x.version.includes('26.4')));
+    }
+    {
+      const g = tmp('neo-beta-ok');
+      const genId = 'neoforge-26.1.0.19-beta';
+      const targetId = '26.1-NeoForge 26.1.0.19-beta';
+      let downloadUrl = '';
+      const m = loadLoaders({
+        installVersion: async (id, ctx) => writeVersion(ctx.gameDir, id, { type: 'release', mainClass: 'net.minecraft.client.main.Main' }),
+        fetchJson: async () => [{ version: '26.1.0.19-beta', installerPath: '/maven/net/neoforged/neoforge/26.1.0.19-beta/neoforge-26.1.0.19-beta-installer.jar' }],
+        downloadFile: async (url, dest) => {
+          downloadUrl = url;
+          fs.mkdirSync(path.dirname(dest), { recursive: true });
+          fs.writeFileSync(dest, 'fake-neoforge-beta-installer');
+          return { bytes: 27 };
+        },
+        spawn: makeFakeSpawn(({ args, proc }) => {
+          writeVersion(args[3], genId, { type: 'release', mainClass: 'cpw.mods.bootstraplauncher.BootstrapLauncher' }, 'jar');
+          proc.stdout.write('Installed ' + genId + '\n');
+          return 0;
+        }),
+      });
+      const r = await m.forge.installNeoForge({ mcVersion: '26.1', neoVersion: '26.1.0.19-beta', gameDir: g, javaPath: 'java' });
+      const dir = version.versionDir(g, targetId);
+      const j = JSON.parse(fs.readFileSync(path.join(dir, `${targetId}.json`), 'utf8'));
+      ok('NeoForge 26.1 -beta 使用镜像安装器直链并重命名为 PCL2 风格版本',
+        r.id === targetId && /^https:\/\/bmclapi2\.bangbang93\.com\/maven\/net\/neoforged\/neoforge\/26\.1\.0\.19-beta\/neoforge-26\.1\.0\.19-beta-installer\.jar$/.test(downloadUrl)
+          && j.id === targetId && j.type === 'neoforge'
+          && !fs.existsSync(path.join(g, 'versions', genId)));
+    }
+
     console.log(`\n加载器安装事务回归：${passed}/${passed} 通过`);
   } finally {
     for (const d of dirs) fs.rmSync(d, { recursive: true, force: true });

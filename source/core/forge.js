@@ -37,15 +37,39 @@ function parseMavenVersions(xml) {
   return out;
 }
 
-/** 按数字段比较版本号，避免 21.2.1 排在 21.1.267 前面 */
+/** 预发布后缀排序权重：正式版最高，其次 rc / pre / beta / alpha */
+function prereleaseRank(segment) {
+  const t = String(segment || '').toLowerCase();
+  if (!t) return 9;
+  if (/^(rc|cr)/.test(t)) return 4;
+  if (/^(pre|preview|milestone|m\d)/.test(t)) return 3;
+  if (/^beta/.test(t)) return 2;
+  if (/^alpha/.test(t)) return 1;
+  return 2;
+}
+
+/** 按数字段比较版本号，避免 21.2.1 排在 21.1.267 前面；同时正确处理 -beta / -rc 等预发布后缀 */
 function compareVersion(a, b) {
-  const pa = String(a || '').split(/[.-]/);
-  const pb = String(b || '').split(/[.-]/);
+  const pa = String(a || '').split(/[.\-+]/);
+  const pb = String(b || '').split(/[.\-+]/);
   const n = Math.max(pa.length, pb.length);
   for (let i = 0; i < n; i++) {
-    const x = Number(pa[i] || 0);
-    const y = Number(pb[i] || 0);
-    if (x !== y) return x - y;
+    const sa = pa[i] || '';
+    const sb = pb[i] || '';
+    const na = /^\d+$/.test(sa);
+    const nb = /^\d+$/.test(sb);
+    if (na && nb) {
+      const d = Number(sa) - Number(sb);
+      if (d) return d;
+    } else if (na !== nb) {
+      return na ? 1 : -1;
+    } else if (sa !== sb) {
+      const ra = prereleaseRank(sa);
+      const rb = prereleaseRank(sb);
+      if (ra !== rb) return ra - rb;
+      const c = sa.localeCompare(sb);
+      if (c) return c;
+    }
   }
   return 0;
 }
@@ -119,14 +143,25 @@ async function listForgeVersions(mcVersion) {
   return list;
 }
 
-/** NeoForge 版本号与 MC 版本对应关系（官方兜底用） */
+/**
+ * NeoForge 版本号与 MC 版本对应关系（官方兜底用）
+ * - 1.x：1.21.11 → 21.11.*，1.21 → 21.0.*（1.20.1 过渡期沿用 Forge 47.1.*）
+ * - 26.x 新年份版本：26.1 → 26.1.0.*，26.1.2 → 26.1.2.*，避免 26.1 误匹配 26.1.2
+ * 无法解析的版本（如快照）返回空字符串，由调用方明确报“无匹配版本”，不能返回全部版本。
+ */
 function neoPrefixForMc(mcVersion) {
-  const [a, b, c] = String(mcVersion).split('.');
-  if (Number(a) !== 1) return '';
-  const minor = Number(b);
-  const patch = Number(c || 0);
-  if (minor === 20 && patch === 1) return '47.1.'; // NeoForge 1.20.1 沿用 Forge 47.1.x 编号
-  return `${minor}.${patch}.`;
+  const parts = String(mcVersion || '').trim().split('.');
+  if (parts.length < 2 || parts.length > 3 || parts.some((x) => !/^\d+$/.test(x))) return '';
+  const nums = parts.map(Number);
+  const major = nums[0];
+  if (major === 1) {
+    const minor = nums[1];
+    const patch = nums[2] || 0;
+    if (minor === 20 && patch === 1) return '47.1.'; // NeoForge 1.20.1 沿用 Forge 47.1.x 编号
+    return `${minor}.${patch}.`;
+  }
+  if (major >= 2) return `${major}.${nums[1]}.${nums[2] || 0}.`;
+  return '';
 }
 
 async function neoListFromMirror(mcVersion) {
@@ -138,8 +173,11 @@ async function neoListFromMirror(mcVersion) {
     // 1.20.1 的过渡版本在镜像里叫 1.20.1-47.1.105，界面统一显示 47.1.105
     let version = String(x.version);
     if (version.startsWith(`${mcVersion}-`)) version = version.slice(mcVersion.length + 1);
-    if (!/^\d+(\.\d+)+$/.test(version) || byVersion.has(version)) continue;
-    byVersion.set(version, { version, installerPath: x.installerPath });
+    // 26.x 的 NeoForge 早期版本只有 26.1.0.19-beta 这类带预发布后缀的版本，不能只认纯数字版本号
+    if (!/^\d+(?:\.\d+)+(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?$/.test(version) || byVersion.has(version)) continue;
+    const installerPath = String(x.installerPath);
+    if (!installerPath.startsWith('/maven/')) continue;
+    byVersion.set(version, { version, installerPath });
   }
   const list = [...byVersion.values()];
   if (!list.length) throw new Error(`BMCLAPI 没有 ${mcVersion} 的 NeoForge 版本`);
@@ -147,10 +185,11 @@ async function neoListFromMirror(mcVersion) {
 }
 
 async function neoListFromOfficial(mcVersion) {
-  const xml = await fetchText(NEO_META, { timeout: 20000, retries: 2 });
   const prefix = neoPrefixForMc(mcVersion);
+  if (!prefix) throw new Error(`官方源无法匹配游戏版本 ${mcVersion} 的 NeoForge 版本`);
+  const xml = await fetchText(NEO_META, { timeout: 20000, retries: 2 });
   const list = parseMavenVersions(xml)
-    .filter((v) => (prefix ? v.startsWith(prefix) : true))
+    .filter((v) => v.startsWith(prefix) && !/\s/.test(v))
     .map((v) => ({ version: v }));
   if (!list.length) throw new Error(`官方源没有 ${mcVersion} 的 NeoForge 版本`);
   return sortDesc(list, 'version');

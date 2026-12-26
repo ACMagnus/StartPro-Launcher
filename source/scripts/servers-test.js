@@ -8,6 +8,7 @@ const fsp = fs.promises;
 const os = require('os');
 const path = require('path');
 const net = require('net');
+const dns = require('dns');
 const zlib = require('zlib');
 const assert = require('assert');
 const servers = require('../core/servers');
@@ -43,6 +44,8 @@ function statusFrame(obj) {
   const base = path.join(root, 'game');
   const vid = '1.21.4-Fabric 0.16.10';
   let mockServer = null;
+  let silentServer = null;
+  const origResolveSrv = dns.promises.resolveSrv;
   try {
     // 1. 版本隔离路径选择
     ok('未选择版本时使用全局游戏目录', servers.serversGameDir(base, '', true) === base);
@@ -239,8 +242,40 @@ function statusFrame(obj) {
     const pingInvalid = await servers.pingServer('host:99999');
     ok('测速非法地址返回 ok=false 而不抛异常', pingInvalid.ok === false && /端口号|格式不正确/.test(pingInvalid.error));
 
+    // 4.1 SRV 查询无响应必须按预算回退原地址，不能无限卡住测速
+    try {
+      dns.promises.resolveSrv = () => new Promise(() => {});
+      const started = Date.now();
+      const hung = await servers.pingServer('localhost', { timeout: 700 });
+      const elapsed = Date.now() - started;
+      ok('SRV 查询无响应时测速在超时预算内回退原地址并正常返回',
+        hung.ok === false && elapsed < 1200 && /连接|超时/.test(hung.error));
+    } finally {
+      dns.promises.resolveSrv = origResolveSrv;
+    }
+
+    // 4.2 SRV 目标无响应时，整体测速共享 timeout 预算，不被单个目标吃满
+    silentServer = net.createServer((sock) => {
+      sock.on('data', () => {});
+      sock.on('error', () => {});
+    });
+    await new Promise((res, rej) => { silentServer.once('error', rej); silentServer.listen(0, '127.0.0.1', res); });
+    const silentPort = silentServer.address().port;
+    try {
+      dns.promises.resolveSrv = async () => [{ name: '127.0.0.1', port: silentPort, priority: 0, weight: 0 }];
+      const started = Date.now();
+      const slow = await servers.pingServer('localhost', { timeout: 1500 });
+      const elapsed = Date.now() - started;
+      ok('SRV 目标与回退目标共享总超时预算，无响应目标不会拖满 1.5 秒',
+        slow.ok === false && elapsed >= 500 && elapsed < 1250 && /超时|拒绝|连接/.test(slow.error));
+    } finally {
+      dns.promises.resolveSrv = origResolveSrv;
+    }
+
     console.log(`\n服务器列表回归：${passed}/${passed} 通过`);
   } finally {
+    dns.promises.resolveSrv = origResolveSrv;
+    if (silentServer) await new Promise((res) => silentServer.close(res));
     if (mockServer) await new Promise((res) => mockServer.close(res));
     await fsp.rm(root, { recursive: true, force: true }).catch(() => {});
   }

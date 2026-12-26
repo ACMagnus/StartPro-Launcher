@@ -1160,7 +1160,7 @@ func TestDesktopShortcutScriptQuotesApostrophes(t *testing.T) {
 func TestPowerShellScriptHasUTF8BOM(t *testing.T) {
 	script := desktopShortcutScript(
 		`C:\Users\城城\AppData\Local\StartPro Bootstrap\StartProBootstrap.exe`,
-		`C:\Users\城城\AppData\Local\StartPro Bootstrap\app-1.5.114\StartPro Launcher.exe`,
+		`C:\Users\城城\AppData\Local\StartPro Bootstrap\app-1.5.115\StartPro Launcher.exe`,
 		`C:\Users\城城\AppData\Local\StartPro Bootstrap`,
 		`C:\Users\城城\AppData\Local\StartPro Bootstrap\shortcut.txt`,
 	)
@@ -1216,7 +1216,7 @@ func TestShortcutAlreadyValid(t *testing.T) {
 	dir := t.TempDir()
 	lnk := filepath.Join(dir, "StartPro Launcher.lnk")
 	target := filepath.Join(dir, "StartProBootstrap.exe")
-	iconDir := filepath.Join(dir, "app-1.5.114")
+	iconDir := filepath.Join(dir, "app-1.5.115")
 	if err := os.MkdirAll(iconDir, 0o755); err != nil {
 		t.Fatal(err)
 	}

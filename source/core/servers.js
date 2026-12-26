@@ -325,16 +325,40 @@ function parseStatusBuffer(buf) {
   return JSON.parse(jsonText);
 }
 
-async function resolveTargets(host, port, explicitPort) {
+/** 给不可取消的异步操作加超时保护，避免 DNS 无响应时拖住整次测速 */
+function withTimeout(promise, ms, fallback) {
+  if (!(ms > 0)) return Promise.resolve(fallback);
+  let timer;
+  return Promise.race([
+    promise,
+    new Promise((resolve) => {
+      timer = setTimeout(() => resolve(fallback), ms);
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
+
+function normalizeSrvRecords(list) {
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter((r) => r && typeof r.name === 'string' && r.name.trim() && Number.isInteger(r.port) && r.port >= 1 && r.port <= 65535)
+    .map((r) => ({ host: r.name.replace(/\.$/, ''), port: r.port, priority: Number(r.priority) || 0, weight: Number(r.weight) || 0 }))
+    .sort((a, b) => a.priority - b.priority || b.weight - a.weight)
+    .slice(0, 3);
+}
+
+async function resolveTargets(host, port, explicitPort, srvTimeout = 1500) {
   const targets = [];
   const isIp = net.isIP(host) > 0;
-  if (!explicitPort && !isIp) {
+  if (!explicitPort && !isIp && srvTimeout > 0) {
+    // SRV 查询在部分网络环境下会被静默丢弃并卡住几十秒；超时或失败时直接按原地址连接，
+    // 整体测速时间必须受调用方 timeout 约束。
     try {
-      const srv = await dns.promises.resolveSrv(`_minecraft._tcp.${host}`);
-      srv
-        .sort((a, b) => a.priority - b.priority || b.weight - a.weight)
-        .slice(0, 3)
-        .forEach((r) => targets.push({ host: r.name, port: r.port }));
+      const srv = await withTimeout(
+        dns.promises.resolveSrv(`_minecraft._tcp.${host}`).then(normalizeSrvRecords),
+        srvTimeout,
+        []
+      );
+      srv.forEach((r) => targets.push({ host: r.host, port: r.port }));
     } catch {}
   }
   if (!targets.some((t) => t.host === host && t.port === port)) targets.push({ host, port });
@@ -414,11 +438,23 @@ async function pingServer(address, { timeout = 4500 } = {}) {
   } catch (e) {
     return { ok: false, error: e.message };
   }
-  const targets = await resolveTargets(parsed.host, parsed.port, parsed.explicitPort);
+  const totalMs = Number(timeout) > 0 ? Number(timeout) : 4500;
+  const deadline = Date.now() + totalMs;
+  const srvBudget = Math.max(0, Math.min(1500, Math.floor(totalMs * 0.35)));
+  const targets = await resolveTargets(parsed.host, parsed.port, parsed.explicitPort, srvBudget);
   let lastErr = null;
-  for (const t of targets) {
+  for (let i = 0; i < targets.length; i++) {
+    const t = targets[i];
+    const remaining = deadline - Date.now();
+    const left = targets.length - i;
+    if (remaining <= 0) {
+      if (!lastErr) lastErr = new Error('连接超时');
+      break;
+    }
+    // 多个 SRV/回退目标共享同一个总超时预算，不能每个目标都重新等满 timeout
+    const slice = Math.max(1, Math.floor(remaining / left));
     try {
-      const info = await pingOne(t.host, t.port, timeout);
+      const info = await pingOne(t.host, t.port, slice);
       return { ok: true, host: parsed.host, port: parsed.port, target: `${t.host}:${t.port}`, ...info };
     } catch (e) {
       lastErr = e;

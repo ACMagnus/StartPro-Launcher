@@ -1,6 +1,6 @@
 # StartPro 轻量引导器（Bootstrap）
 
-面向 Windows 10/11 x64 的小体积入口 EXE：用户只需下载约 5.7 MB 的 `StartPro-Bootstrap-0.2.11.exe`（单 EXE），首次运行自动从豆包 CDN 拉取完整运行时，校验 SHA-256 后解压到本地缓存，自动创建桌面快捷方式并启动；之后直接启动缓存，不再重复下载。
+面向 Windows 10/11 x64 的小体积入口 EXE：用户只需下载约 5.7 MB 的 `StartPro-Bootstrap-0.2.12.exe`（单 EXE），首次运行自动从豆包 CDN 拉取完整运行时，校验 SHA-256 后解压到本地缓存，自动创建桌面快捷方式并启动；之后直接启动缓存，不再重复下载。
 
 > 说明：轻量引导器只是把“下载 + 解压 + 启动”自动化。SPL 目前仍基于 Electron，首次运行仍需下载约 100 MB 运行时；真正把应用本体降到几 MB 需要更换运行时（如 Tauri/WebView2 或 .NET 重写）。
 
@@ -39,4 +39,4 @@ go vet ./...
 - 每次 SPL 发版后，`update.json` 更新为最新版本，引导器无需重新分发即可自动拉取新版本，缓存目录按版本隔离（`app-<版本>`）；升级成功后自动删除旧版本缓存。
 - 若豆包 CDN 短链过期，引导器会回退到 GitHub Release 直链；同步更新 `update.json` 后恢复 CDN 优先。
 - 修改发布目标时需同步更新 `main.go` 中的 `launcherVersion` / `payloadSize` / `payloadSHA256` / `payloadTopDir` / `payloadURLs`，并重新构建 EXE。
-- 当前 0.2.11 内置回退为 `1.5.114`（完整包 105,593,314 B，SHA-256 `05f5af87af386f8a254621bf115dea8f8c1cf2fbccdf5aec73b63e90fc7e3556`，CDN `https://aka.doubaocdn.com/s/MvrIeSZ65z`）。
+- 当前 0.2.12 内置回退为 `1.5.115`（完整包 105,238,246 B，SHA-256 `b9905330d01d0a85ac3b01f4dd1a44c11b7e89ad1cf1137a083f09c2b473c1bb`，CDN `https://aka.doubaocdn.com/s/XT8WXefgZW`）。
