@@ -141,9 +141,11 @@ function startLanScan(onServer, opts = {}) {
       const wasReady = readySettled;
       entry.phase = 'failed';
       entry.error = err || new Error('未知 UDP 错误');
+      // 运行中或等待其他端口就绪期间触发的 error 不会自动关闭已绑定的 UDP socket；
+      // 必须在这里主动释放，否则端口会一直占用，且 close() 因 phase=failed 也不会再关闭它。
+      try { socket.close(); } catch {}
       if (!entry.settled) {
         entry.settled = true;
-        try { socket.close(); } catch {}
         settleReady();
       } else if (wasReady) {
         publish();

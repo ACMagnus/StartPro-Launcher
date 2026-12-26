@@ -108,7 +108,31 @@ async function main() {
       },
     ],
   };
+  let flakyJson = null;
+  let failJson = null;
+  let flakyClientHits = 0;
   const server = http.createServer((req, res) => {
+    if (req.url === '/fail.json') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(failJson));
+      return;
+    }
+    if (req.url === '/flaky.json') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(flakyJson));
+      return;
+    }
+    if (req.url === '/flaky-client.jar') {
+      flakyClientHits++;
+      if (flakyClientHits <= 3) {
+        res.writeHead(503);
+        res.end('busy');
+        return;
+      }
+      res.writeHead(200, { 'Content-Length': clientBody.length });
+      res.end(clientBody);
+      return;
+    }
     if (req.url === '/native.jar') {
       res.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Length': nativeZip.length });
       res.end(nativeZip);
@@ -137,6 +161,18 @@ async function main() {
   versionJson.assetIndex.url = `${base}/index.json`;
   versionJson.downloads.client.url = `${base}/client.jar`;
   versionJson.libraries[0].downloads.classifiers[clsKey].url = `${base}/native.jar`;
+  flakyJson = {
+    ...versionJson,
+    id: 'flaky-base',
+    downloads: { client: { url: `${base}/flaky-client.jar`, sha1: sha1(clientBody), size: clientBody.length } },
+  };
+  failJson = {
+    ...versionJson,
+    id: '1.21.4-fail',
+    downloads: { client: { url: `${base}/fail-client.jar`, sha1: sha1(clientBody), size: clientBody.length } },
+  };
+  const flakyManifest = { versions: [{ id: 'flaky-base', url: `${base}/flaky.json` }] };
+  const failManifest = { versions: [{ id: '1.21.4-fail', url: `${base}/fail.json` }] };
 
   const originalFetch = global.fetch;
   global.fetch = async (url, init) => {
@@ -191,6 +227,87 @@ async function main() {
     ok('安装完成后的启动前准备命中标记直接复用，不重复解压',
       prepAfterInstall.ok && prepAfterInstall.cached === true && prepAfterInstall.extracted === false
         && prepAfterInstall.files === 1 && prepAfterInstall.restored === 0);
+
+    // 自定义版本名安装失败后不能留下同名残留目录，否则再次安装会被误报“版本已存在”
+    const retryDir = path.join(gameDir, 'versions', 'RetryPack');
+    let firstErr = null;
+    try {
+      await installVersion('flaky-base', {
+        gameDir,
+        mirror: 'official',
+        manifest: flakyManifest,
+        targetName: 'RetryPack',
+        skipAssets: true,
+      });
+    } catch (e) {
+      firstErr = e;
+    }
+    ok('自定义版本名安装失败后清理本轮新建目录并移除安装中标记',
+      !!firstErr && /下载失败/.test(firstErr.message) && !fs.existsSync(retryDir));
+    const retryRes = await installVersion('flaky-base', {
+      gameDir,
+      mirror: 'official',
+      manifest: flakyManifest,
+      targetName: 'RetryPack',
+      skipAssets: true,
+    });
+    ok('同一自定义版本名可立即重试成功且完成标记已清除',
+      retryRes.id === 'RetryPack'
+        && fs.existsSync(path.join(retryDir, 'RetryPack.json'))
+        && fs.existsSync(path.join(retryDir, 'RetryPack.jar'))
+        && !fs.existsSync(path.join(retryDir, '.spl-installing.json')));
+
+    const manualDir = path.join(gameDir, 'versions', 'ManualPack');
+    fs.mkdirSync(manualDir, { recursive: true });
+    fs.writeFileSync(path.join(manualDir, 'notes.txt'), 'keep-me');
+    let manualErr = null;
+    try {
+      await installVersion('1.21.4', {
+        gameDir,
+        mirror: 'official',
+        manifest,
+        targetName: 'ManualPack',
+        skipAssets: true,
+      });
+    } catch (e) {
+      manualErr = e;
+    }
+    ok('同名目录存在但无版本文件/安装标记时提示不完整且不删除用户文件',
+      !!manualErr && /已存在但不是完整版本/.test(manualErr.message)
+        && fs.readFileSync(path.join(manualDir, 'notes.txt'), 'utf8') === 'keep-me');
+
+    const crashDir = path.join(gameDir, 'versions', 'CrashPack');
+    fs.mkdirSync(crashDir, { recursive: true });
+    fs.writeFileSync(path.join(crashDir, '.spl-installing.json'), JSON.stringify({ v: 1, versionId: '1.21.4', targetId: 'CrashPack' }));
+    fs.writeFileSync(path.join(crashDir, 'old.log'), 'partial');
+    const crashRes = await installVersion('1.21.4', {
+      gameDir,
+      mirror: 'official',
+      manifest,
+      targetName: 'CrashPack',
+      skipAssets: true,
+    });
+    ok('上次异常中断留下安装标记的目录允许直接续装并清除标记',
+      crashRes.id === 'CrashPack'
+        && fs.existsSync(path.join(crashDir, 'CrashPack.json'))
+        && fs.existsSync(path.join(crashDir, 'CrashPack.jar'))
+        && !fs.existsSync(path.join(crashDir, '.spl-installing.json')));
+
+    const failDir = path.join(gameDir, 'versions', '1.21.4-fail');
+    fs.mkdirSync(failDir, { recursive: true });
+    fs.writeFileSync(path.join(failDir, '1.21.4-fail.json'), JSON.stringify({ id: '1.21.4-fail' }));
+    fs.writeFileSync(path.join(failDir, 'user-note.txt'), 'keep-me');
+    const failErr = await installVersion('1.21.4-fail', {
+      gameDir,
+      mirror: 'official',
+      manifest: failManifest,
+      skipAssets: true,
+    }).catch((e) => e);
+    ok('重装已有原版版本失败时保留原目录文件并清除本次安装中标记',
+      failErr instanceof Error
+        && fs.readFileSync(path.join(failDir, 'user-note.txt'), 'utf8') === 'keep-me'
+        && fs.existsSync(path.join(failDir, '1.21.4-fail.json'))
+        && !fs.existsSync(path.join(failDir, '.spl-installing.json')));
   } finally {
     global.fetch = originalFetch;
     server.close();

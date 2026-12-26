@@ -12,6 +12,7 @@ const { versionDir, mergeVersionJson, sanitizeVersionName } = require('./version
 // 资源文件都是几百 KB 级别的小文件，并发越高越能掩盖网络往返延迟；可用环境变量覆盖便于压测
 const ASSET_CONCURRENCY = Number(process.env.SPL_ASSET_CONCURRENCY) || 96;
 const LIB_CONCURRENCY = Number(process.env.SPL_LIB_CONCURRENCY) || 32;
+const IN_PROGRESS_MARKER = '.spl-installing.json';
 
 function osName() {
   if (process.platform === 'win32') return 'windows';
@@ -127,219 +128,253 @@ async function installVersion(versionId, ctx) {
 
   const versionJson = await fetchJson(applyMirror(meta.url, mirror), { timeout: 30000, fallbackUrls: mirror === 'bmclapi' ? [meta.url] : [] });
   const vdir = versionDir(gameDir, targetId);
-  if (targetId !== versionId && fs.existsSync(vdir)) throw new Error(`版本「${targetId}」已存在，请换一个名称`);
-  await fsp.mkdir(vdir, { recursive: true });
-
-  // 1) 客户端 jar：与依赖库并行下载，避免 20–30 MB 的 jar 串行拖住整体进度
-  report({ phase: 'client', title: '下载客户端', detail: `${targetId}.jar`, current: 0, total: 1 });
-  const client = versionJson.downloads && versionJson.downloads.client;
-  let clientErr = null;
-  const clientTask = client
-    ? downloadFile(applyMirror(client.url, mirror), path.join(vdir, `${targetId}.jar`), {
-        sha1: client.sha1,
-        size: client.size,
-        fallbackUrls: mirror === 'bmclapi' ? [client.url] : [],
-      }).catch((e) => {
-        clientErr = e;
-      })
-    : Promise.resolve();
-
-  // 2) 依赖库 + 资源文件 + 客户端 jar 全部并行：
-  //    资源索引很小，先拉索引，再把资源下载与依赖库下载同时跑，
-  //    整体耗时从“三段相加”变成“取最长一段”，大版本安装快 30%–50%。
-  const libs = uniqLibraries((versionJson.libraries || []).filter((l) => rulesAllow(l)));
-  const nativesDir = path.join(vdir, 'natives');
-  await fsp.mkdir(nativesDir, { recursive: true });
-
-  const assetIndex = versionJson.assetIndex;
-  const wantAssets = !!(assetIndex && assetIndex.url && !ctx.skipAssets);
-  const assetIndexFile = wantAssets ? path.join(gameDir, 'assets', 'indexes', `${assetIndex.id}.json`) : '';
-  const assetBase = mirror === 'bmclapi' ? 'https://bmclapi2.bangbang93.com/assets' : 'https://resources.download.minecraft.net';
-  const altBase = mirror === 'bmclapi' ? 'https://resources.download.minecraft.net' : 'https://bmclapi2.bangbang93.com/assets';
-
-  let libDone = 0;
-  let assetDone = 0;
-  let assetTotal = 0;
-  let assetsStarted = false;
-  let lastReportAt = 0;
-  const reportDownload = (force = false) => {
-    const now = Date.now();
-    if (!force && now - lastReportAt < 150) return;
-    lastReportAt = now;
-    if (assetsStarted && assetTotal > 0) {
-      const total = libs.length + assetTotal;
-      const current = libDone + assetDone;
-      const libsLeft = libDone < libs.length;
-      report({
-        phase: 'assets',
-        title: libsLeft ? '下载依赖库与资源' : '下载资源文件',
-        detail: libsLeft ? `${libDone}/${libs.length} 依赖库 · ${assetDone}/${assetTotal} 资源` : `${assetDone}/${assetTotal}`,
-        current,
-        total,
-      });
-    } else if (!assetsStarted && libs.length) {
-      report({ phase: 'libraries', title: '下载依赖库', detail: `${libDone}/${libs.length}`, current: libDone, total: libs.length });
-    }
-  };
-
-  report({ phase: 'libraries', title: '下载依赖库', detail: `0/${libs.length}`, current: 0, total: libs.length });
-  let assetErrors = [];
-  let assetIndexJson = null;
-
-  const libPromise = pool(
-    libs,
-    LIB_CONCURRENCY,
-    async (lib) => {
-      const art = libraryArtifact(lib);
-      if (art && art.url) {
-        const dest = path.join(gameDir, 'libraries', art.path);
-        await downloadFile(applyMirror(art.url, mirror), dest, { sha1: art.sha1 || null, size: art.size || 0, fallbackUrls: mirror === 'bmclapi' ? [art.url] : [] });
+  const versionJsonPath = path.join(vdir, `${targetId}.json`);
+  const existedBefore = fs.existsSync(vdir);
+  let completeBefore = false;
+  if (existedBefore) {
+    completeBefore = fs.existsSync(versionJsonPath);
+    if (targetId !== versionId) {
+      if (completeBefore) throw new Error(`版本「${targetId}」已存在，请换一个名称`);
+      // 上次安装被强杀/断电时只可能留下安装中标记；没有标记的同名目录不是本启动器创建的，
+      // 不自动覆盖，给出与界面一致的明确提示。
+      if (!fs.existsSync(path.join(vdir, IN_PROGRESS_MARKER))) {
+        throw new Error(`版本目录「${targetId}」已存在但不是完整版本，请先删除该文件夹或换一个名称`);
       }
-      // 老版本 natives（分类器 jar 解压）
-      const nativeArt = nativeArtifact(lib);
-      if (nativeArt) {
-        const dest = path.join(gameDir, 'libraries', nativeArt.path);
-        await downloadFile(applyMirror(nativeArt.url, mirror), dest, {
-          sha1: nativeArt.sha1,
-          size: nativeArt.size,
-          fallbackUrls: mirror === 'bmclapi' ? [nativeArt.url] : [],
+    }
+  }
+  let createdDir = false;
+  try {
+    if (!existedBefore) {
+      await fsp.mkdir(vdir, { recursive: true });
+      createdDir = true;
+    }
+    await fsp.writeFile(
+      path.join(vdir, IN_PROGRESS_MARKER),
+      JSON.stringify({ v: 1, versionId, targetId, startedAt: new Date().toISOString() }),
+      'utf8'
+    );
+
+    // 1) 客户端 jar：与依赖库并行下载，避免 20–30 MB 的 jar 串行拖住整体进度
+    report({ phase: 'client', title: '下载客户端', detail: `${targetId}.jar`, current: 0, total: 1 });
+    const client = versionJson.downloads && versionJson.downloads.client;
+    let clientErr = null;
+    const clientTask = client
+      ? downloadFile(applyMirror(client.url, mirror), path.join(vdir, `${targetId}.jar`), {
+          sha1: client.sha1,
+          size: client.size,
+          fallbackUrls: mirror === 'bmclapi' ? [client.url] : [],
+        }).catch((e) => {
+          clientErr = e;
+        })
+      : Promise.resolve();
+
+    // 2) 依赖库 + 资源文件 + 客户端 jar 全部并行：
+    //    资源索引很小，先拉索引，再把资源下载与依赖库下载同时跑，
+    //    整体耗时从“三段相加”变成“取最长一段”，大版本安装快 30%–50%。
+    const libs = uniqLibraries((versionJson.libraries || []).filter((l) => rulesAllow(l)));
+    const nativesDir = path.join(vdir, 'natives');
+    await fsp.mkdir(nativesDir, { recursive: true });
+
+    const assetIndex = versionJson.assetIndex;
+    const wantAssets = !!(assetIndex && assetIndex.url && !ctx.skipAssets);
+    const assetIndexFile = wantAssets ? path.join(gameDir, 'assets', 'indexes', `${assetIndex.id}.json`) : '';
+    const assetBase = mirror === 'bmclapi' ? 'https://bmclapi2.bangbang93.com/assets' : 'https://resources.download.minecraft.net';
+    const altBase = mirror === 'bmclapi' ? 'https://resources.download.minecraft.net' : 'https://bmclapi2.bangbang93.com/assets';
+
+    let libDone = 0;
+    let assetDone = 0;
+    let assetTotal = 0;
+    let assetsStarted = false;
+    let lastReportAt = 0;
+    const reportDownload = (force = false) => {
+      const now = Date.now();
+      if (!force && now - lastReportAt < 150) return;
+      lastReportAt = now;
+      if (assetsStarted && assetTotal > 0) {
+        const total = libs.length + assetTotal;
+        const current = libDone + assetDone;
+        const libsLeft = libDone < libs.length;
+        report({
+          phase: 'assets',
+          title: libsLeft ? '下载依赖库与资源' : '下载资源文件',
+          detail: libsLeft ? `${libDone}/${libs.length} 依赖库 · ${assetDone}/${assetTotal} 资源` : `${assetDone}/${assetTotal}`,
+          current,
+          total,
         });
+      } else if (!assetsStarted && libs.length) {
+        report({ phase: 'libraries', title: '下载依赖库', detail: `${libDone}/${libs.length}`, current: libDone, total: libs.length });
       }
-    },
-    (done) => {
-      libDone = done;
-      reportDownload();
-    }
-  );
+    };
 
-  const assetPromise = (async () => {
-    if (!wantAssets) return;
-    await downloadFile(applyMirror(assetIndex.url, mirror), assetIndexFile, {
-      sha1: assetIndex.sha1,
-      size: assetIndex.size,
-      fallbackUrls: mirror === 'bmclapi' ? [assetIndex.url] : [],
-    });
-    assetIndexJson = JSON.parse(await fsp.readFile(assetIndexFile, 'utf8'));
-    const objects = Object.values(assetIndexJson.objects || {});
-    assetTotal = objects.length;
-    assetsStarted = true;
-    reportDownload(true);
-    await pool(
-      objects,
-      ASSET_CONCURRENCY,
-      async (obj) => {
-        const hash = obj.hash;
-        const sub = hash.slice(0, 2);
-        const dest = path.join(gameDir, 'assets', 'objects', sub, hash);
-        try {
-          await downloadFile(`${assetBase}/${sub}/${hash}`, dest, {
-            sha1: hash,
-            size: obj.size,
-            retries: 2,
-            fallbackUrls: [`${altBase}/${sub}/${hash}`],
+    report({ phase: 'libraries', title: '下载依赖库', detail: `0/${libs.length}`, current: 0, total: libs.length });
+    let assetErrors = [];
+    let assetIndexJson = null;
+
+    const libPromise = pool(
+      libs,
+      LIB_CONCURRENCY,
+      async (lib) => {
+        const art = libraryArtifact(lib);
+        if (art && art.url) {
+          const dest = path.join(gameDir, 'libraries', art.path);
+          await downloadFile(applyMirror(art.url, mirror), dest, { sha1: art.sha1 || null, size: art.size || 0, fallbackUrls: mirror === 'bmclapi' ? [art.url] : [] });
+        }
+        // 老版本 natives（分类器 jar 解压）
+        const nativeArt = nativeArtifact(lib);
+        if (nativeArt) {
+          const dest = path.join(gameDir, 'libraries', nativeArt.path);
+          await downloadFile(applyMirror(nativeArt.url, mirror), dest, {
+            sha1: nativeArt.sha1,
+            size: nativeArt.size,
+            fallbackUrls: mirror === 'bmclapi' ? [nativeArt.url] : [],
           });
-        } catch (e) {
-          // 主源与备用源都失败时记录，不阻断整体安装
-          assetErrors.push(hash);
         }
       },
-      (done, total) => {
-        assetDone = done;
-        if (done % 10 === 0 || done === total) reportDownload(true);
+      (done) => {
+        libDone = done;
+        reportDownload();
       }
     );
-  })();
 
-  const settled = await Promise.allSettled([libPromise, assetPromise, clientTask]);
-  if (settled[0].status === 'rejected') throw settled[0].reason;
-  if (settled[1].status === 'rejected') throw settled[1].reason;
-  if (clientErr) throw clientErr;
-  // 依赖库全部就绪后统一解压 natives 并写入标记：全部成功才替换旧文件，
-  // 同时让首次启动直接复用标记，不再重复解压；准备失败不阻断安装（启动前还会再检查）。
-  try {
-    prepareNativesFromLibraries(libs, vdir, gameDir);
-  } catch {}
-  report({ phase: 'client', title: '下载客户端', detail: `${targetId}.jar`, current: 1, total: 1 });
-
-  // 3) 资源索引的收尾：旧版本需要 virtual / resources 目录，否则 1.6~1.7 会丢失材质与音效
-  if (wantAssets && assetIndexJson) {
-    const indexJson = assetIndexJson;
-    const assetIndex = versionJson.assetIndex;
-    if (indexJson.virtual) {
-      const virtualDir = path.join(gameDir, 'assets', 'virtual', assetIndex.id);
-      const entries = Object.entries(indexJson.objects || {});
-      report({ phase: 'virtual', title: '建立旧版资源目录', detail: `virtual/${assetIndex.id}`, current: 0, total: entries.length });
+    const assetPromise = (async () => {
+      if (!wantAssets) return;
+      await downloadFile(applyMirror(assetIndex.url, mirror), assetIndexFile, {
+        sha1: assetIndex.sha1,
+        size: assetIndex.size,
+        fallbackUrls: mirror === 'bmclapi' ? [assetIndex.url] : [],
+      });
+      assetIndexJson = JSON.parse(await fsp.readFile(assetIndexFile, 'utf8'));
+      const objects = Object.values(assetIndexJson.objects || {});
+      assetTotal = objects.length;
+      assetsStarted = true;
+      reportDownload(true);
       await pool(
-        entries,
-        24,
-        async ([name, obj]) => {
+        objects,
+        ASSET_CONCURRENCY,
+        async (obj) => {
+          const hash = obj.hash;
+          const sub = hash.slice(0, 2);
+          const dest = path.join(gameDir, 'assets', 'objects', sub, hash);
+          try {
+            await downloadFile(`${assetBase}/${sub}/${hash}`, dest, {
+              sha1: hash,
+              size: obj.size,
+              retries: 2,
+              fallbackUrls: [`${altBase}/${sub}/${hash}`],
+            });
+          } catch (e) {
+            // 主源与备用源都失败时记录，不阻断整体安装
+            assetErrors.push(hash);
+          }
+        },
+        (done, total) => {
+          assetDone = done;
+          if (done % 10 === 0 || done === total) reportDownload(true);
+        }
+      );
+    })();
+
+    const settled = await Promise.allSettled([libPromise, assetPromise, clientTask]);
+    if (settled[0].status === 'rejected') throw settled[0].reason;
+    if (settled[1].status === 'rejected') throw settled[1].reason;
+    if (clientErr) throw clientErr;
+    // 依赖库全部就绪后统一解压 natives 并写入标记：全部成功才替换旧文件，
+    // 同时让首次启动直接复用标记，不再重复解压；准备失败不阻断安装（启动前还会再检查）。
+    try {
+      prepareNativesFromLibraries(libs, vdir, gameDir);
+    } catch {}
+    report({ phase: 'client', title: '下载客户端', detail: `${targetId}.jar`, current: 1, total: 1 });
+
+    // 3) 资源索引的收尾：旧版本需要 virtual / resources 目录，否则 1.6~1.7 会丢失材质与音效
+    if (wantAssets && assetIndexJson) {
+      const indexJson = assetIndexJson;
+      const assetIndex = versionJson.assetIndex;
+      if (indexJson.virtual) {
+        const virtualDir = path.join(gameDir, 'assets', 'virtual', assetIndex.id);
+        const entries = Object.entries(indexJson.objects || {});
+        report({ phase: 'virtual', title: '建立旧版资源目录', detail: `virtual/${assetIndex.id}`, current: 0, total: entries.length });
+        await pool(
+          entries,
+          24,
+          async ([name, obj]) => {
+            const sub = obj.hash.slice(0, 2);
+            const src = path.join(gameDir, 'assets', 'objects', sub, obj.hash);
+            const dst = path.join(virtualDir, name);
+            if (!fs.existsSync(src)) return;
+            await fsp.mkdir(path.dirname(dst), { recursive: true });
+            if (fs.existsSync(dst)) return;
+            try {
+              await fsp.link(src, dst); // 同一磁盘用硬链接，省空间
+            } catch {
+              await fsp.copyFile(src, dst);
+            }
+          },
+          (done, total) => {
+            if (done % 200 === 0 || done === total)
+              report({ phase: 'virtual', title: '建立旧版资源目录', detail: `${done}/${total}`, current: done, total });
+          }
+        );
+      }
+      if (indexJson.map_to_resources) {
+        const resDir = path.join(gameDir, 'resources');
+        const entries = Object.entries(indexJson.objects || {});
+        report({ phase: 'virtual', title: '建立 resources 目录', detail: `resources`, current: 0, total: entries.length });
+        await pool(entries, 24, async ([name, obj]) => {
           const sub = obj.hash.slice(0, 2);
           const src = path.join(gameDir, 'assets', 'objects', sub, obj.hash);
-          const dst = path.join(virtualDir, name);
+          const dst = path.join(resDir, name);
           if (!fs.existsSync(src)) return;
           await fsp.mkdir(path.dirname(dst), { recursive: true });
           if (fs.existsSync(dst)) return;
           try {
-            await fsp.link(src, dst); // 同一磁盘用硬链接，省空间
+            await fsp.link(src, dst);
           } catch {
             await fsp.copyFile(src, dst);
           }
-        },
-        (done, total) => {
-          if (done % 200 === 0 || done === total)
-            report({ phase: 'virtual', title: '建立旧版资源目录', detail: `${done}/${total}`, current: done, total });
-        }
-      );
-    }
-    if (indexJson.map_to_resources) {
-      const resDir = path.join(gameDir, 'resources');
-      const entries = Object.entries(indexJson.objects || {});
-      report({ phase: 'virtual', title: '建立 resources 目录', detail: `resources`, current: 0, total: entries.length });
-      await pool(entries, 24, async ([name, obj]) => {
-        const sub = obj.hash.slice(0, 2);
-        const src = path.join(gameDir, 'assets', 'objects', sub, obj.hash);
-        const dst = path.join(resDir, name);
-        if (!fs.existsSync(src)) return;
-        await fsp.mkdir(path.dirname(dst), { recursive: true });
-        if (fs.existsSync(dst)) return;
-        try {
-          await fsp.link(src, dst);
-        } catch {
-          await fsp.copyFile(src, dst);
-        }
-      });
+        });
+      }
+
+      if (assetErrors.length) {
+        const totalObjects = Object.keys(indexJson.objects || {}).length;
+        report({
+          phase: 'assets',
+          title: '资源文件部分失败',
+          detail: `${assetErrors.length}/${totalObjects} 个文件未下载成功（缺少音效不影响启动）`,
+          current: totalObjects,
+          total: totalObjects,
+        });
+      }
     }
 
-    if (assetErrors.length) {
-      const totalObjects = Object.keys(indexJson.objects || {}).length;
-      report({
-        phase: 'assets',
-        title: '资源文件部分失败',
-        detail: `${assetErrors.length}/${totalObjects} 个文件未下载成功（缺少音效不影响启动）`,
-        current: totalObjects,
-        total: totalObjects,
-      });
+    // 4) 写版本 JSON
+    report({ phase: 'finish', title: '写入版本信息', detail: targetId, current: 0, total: 1 });
+    const written = targetId === versionId ? versionJson : { ...versionJson, id: targetId };
+    await fsp.writeFile(path.join(vdir, `${targetId}.json`), JSON.stringify(written, null, 4), 'utf8');
+
+    // 记录安装清单，避免重复校验
+    await fsp.writeFile(
+      path.join(vdir, '.pcl2_install.json'),
+      JSON.stringify({ installedAt: new Date().toISOString(), source: 'mojang', mirror }, null, 2)
+    );
+    await fsp.unlink(path.join(vdir, IN_PROGRESS_MARKER)).catch(() => {});
+
+    report({ phase: 'finish', title: '安装完成', detail: targetId, current: 1, total: 1 });
+    return {
+      id: targetId,
+      dir: vdir,
+      assetFailures: assetErrors.length,
+      assetTotal: assetIndexJson ? Object.keys(assetIndexJson.objects || {}).length : 0,
+    };
+  } catch (err) {
+    // 失败时清掉本轮新建的版本目录，避免留下同名空壳导致再次安装被误报“版本已存在”；
+    // 已存在的原版目录保留原文件，已有完整版本时清除本次中断标记。
+    if (createdDir) {
+      await fsp.rm(vdir, { recursive: true, force: true }).catch(() => {});
+    } else if (completeBefore) {
+      await fsp.unlink(path.join(vdir, IN_PROGRESS_MARKER)).catch(() => {});
     }
+    throw err;
   }
-
-  // 4) 写版本 JSON
-  report({ phase: 'finish', title: '写入版本信息', detail: targetId, current: 0, total: 1 });
-  const written = targetId === versionId ? versionJson : { ...versionJson, id: targetId };
-  await fsp.writeFile(path.join(vdir, `${targetId}.json`), JSON.stringify(written, null, 4), 'utf8');
-
-  // 记录安装清单，避免重复校验
-  await fsp.writeFile(
-    path.join(vdir, '.pcl2_install.json'),
-    JSON.stringify({ installedAt: new Date().toISOString(), source: 'mojang', mirror }, null, 2)
-  );
-
-  report({ phase: 'finish', title: '安装完成', detail: targetId, current: 1, total: 1 });
-  return {
-    id: targetId,
-    dir: vdir,
-    assetFailures: assetErrors.length,
-    assetTotal: assetIndexJson ? Object.keys(assetIndexJson.objects || {}).length : 0,
-  };
 }
 
 /** 解压 natives jar 中的本地库文件 */

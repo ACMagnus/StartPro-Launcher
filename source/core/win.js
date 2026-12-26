@@ -12,21 +12,20 @@ function systemRoot(env = process.env) {
   return (v || 'C:\\Windows').replace(/[\\/]+$/, '');
 }
 
+/** 各系统工具在 System32 / Sysnative 下的相对路径；Sysnative 供 32 位进程在 64 位系统上访问原生目录 */
+function systemExeRelative(name) {
+  if (name === 'powershell') return 'WindowsPowerShell\\v1.0\\powershell.exe';
+  if (name === 'robocopy') return 'robocopy.exe';
+  if (name === 'reg') return 'reg.exe';
+  if (name === 'where') return 'where.exe';
+  return '';
+}
+
 function systemExeCandidates(name, env = process.env) {
+  const rel = systemExeRelative(name);
+  if (!rel) return [];
   const root = systemRoot(env);
-  if (name === 'powershell') {
-    return [
-      `${root}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`,
-      `${root}\\Sysnative\\WindowsPowerShell\\v1.0\\powershell.exe`,
-    ];
-  }
-  if (name === 'robocopy') {
-    return [
-      `${root}\\System32\\robocopy.exe`,
-      `${root}\\Sysnative\\robocopy.exe`,
-    ];
-  }
-  return [];
+  return [`${root}\\System32\\${rel}`, `${root}\\Sysnative\\${rel}`];
 }
 
 function resolveSystemExe(name, opts = {}) {
@@ -40,4 +39,4 @@ function resolveSystemExe(name, opts = {}) {
   return name || '';
 }
 
-module.exports = { systemRoot, systemExeCandidates, resolveSystemExe };
+module.exports = { systemRoot, systemExeRelative, systemExeCandidates, resolveSystemExe };

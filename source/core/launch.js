@@ -14,6 +14,7 @@ const { rulesAllow, libraryArtifact, nativeArtifact, osName, prepareNatives } = 
 const { inspectClientJar } = require('./clientjar');
 const { normalizeMemoryLimit } = require('./config');
 const { parseServerAddress } = require('./server-address');
+const { resolveSystemExe } = require('./win');
 const LAUNCHER_VERSION = require('../package.json').version;
 
 /** 离线账号 UUID：与官方一致（MD5("OfflinePlayer:"+name) 带连字符） */
@@ -407,10 +408,13 @@ async function scanJavaRoot(root, maxDepth, source, found, stats) {
   await mapLimit(children, 6, (child) => scanJavaRoot(child, maxDepth - 1, source, found, stats));
 }
 
-function registryQuery(key) {
+function registryQuery(key, opts = {}) {
   return new Promise((resolve) => {
-    if (osName() !== 'windows') return resolve('');
-    execFile('reg.exe', ['query', key, '/s'], { timeout: 7000, windowsHide: true }, (err, stdout) => {
+    const platform = opts.platform || osName();
+    if (platform !== 'windows') return resolve('');
+    const exe = resolveSystemExe('reg', { env: opts.env, existsSync: opts.existsSync });
+    const run = typeof opts.execFile === 'function' ? opts.execFile : execFile;
+    run(exe, ['query', key, '/s'], { timeout: 7000, windowsHide: true }, (err, stdout) => {
       resolve(err ? '' : String(stdout || ''));
     });
   });
@@ -620,7 +624,7 @@ async function detectJavaListUncached(extraPaths = []) {
   // PATH 里可能还有 java 的软链（Windows 上是 where.exe 返回的多个位置）
   if (win) {
     await new Promise((resolve) => {
-      execFile('where.exe', ['java'], { timeout: 4000, windowsHide: true }, (err, stdout) => {
+      execFile(resolveSystemExe('where'), ['java'], { timeout: 4000, windowsHide: true }, (err, stdout) => {
         if (!err && stdout) {
           for (const line of stdout.split(/\r?\n/)) {
             const p = line.trim();
@@ -778,4 +782,4 @@ function checkLaunchFiles(versionId, gameDir) {
   };
 }
 
-module.exports = { buildLaunch, launchGame, prepareNatives, detectJavaList, invalidateJavaCache, probeJava, offlineUuid, normalizeUuid, accountUuid, defaultMemory, resolveClientJar, checkLaunchFiles, javaFits, parseServerAddress, serverLaunchArgs, splitArgLine };
+module.exports = { buildLaunch, launchGame, prepareNatives, detectJavaList, invalidateJavaCache, registryQuery, probeJava, offlineUuid, normalizeUuid, accountUuid, defaultMemory, resolveClientJar, checkLaunchFiles, javaFits, parseServerAddress, serverLaunchArgs, splitArgLine };

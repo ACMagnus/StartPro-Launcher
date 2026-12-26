@@ -7,7 +7,8 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const assert = require('assert');
-const { buildLaunch, launchGame, prepareNatives, checkLaunchFiles, javaFits, serverLaunchArgs, parseServerAddress, offlineUuid, splitArgLine, defaultMemory } = require('../core/launch');
+const { buildLaunch, launchGame, prepareNatives, checkLaunchFiles, javaFits, serverLaunchArgs, parseServerAddress, offlineUuid, splitArgLine, defaultMemory, registryQuery } = require('../core/launch');
+const { resolveSystemExe } = require('../core/win');
 const { repairVersion } = require('../core/repair');
 
 /** 生成最小标准 ZIP（单个 store 条目），避免测试依赖 adm-zip 是否安装 */
@@ -338,6 +339,37 @@ fs.writeFileSync(path.join(gameDir, 'libraries', 'com', 'example', 'a', '1.0', '
   check('启动旧版时自动补齐缺失 natives 并写入日志，进程正常退出',
     nativeExit === 0 && fs.existsSync(nativeFile) && fs.readFileSync(nativeFile).equals(nativePayload)
       && nativeLines.some((l) => l.includes('已准备 1 个本地库（natives）')));
+
+  // Windows 注册表/where Java 探测也走 %SystemRoot% 绝对路径，精简 PATH 下仍可用
+  let regCall = null;
+  const regOut = await registryQuery('HKLM\\SOFTWARE\\JavaSoft', {
+    platform: 'windows',
+    env: { SystemRoot: 'D:\\Win' },
+    existsSync: (p) => p === 'D:\\Win\\System32\\reg.exe',
+    execFile: (exe, args, opts, cb) => {
+      regCall = { exe, args, opts };
+      cb(null, 'JavaHome    REG_SZ    D:\\Java\\jdk17');
+    },
+  });
+  check('注册表 Java 探测使用 SystemRoot 下的绝对路径 reg.exe，不依赖 PATH',
+    !!regCall && regCall.exe === 'D:\\Win\\System32\\reg.exe'
+      && regCall.args[0] === 'query' && regCall.args[1] === 'HKLM\\SOFTWARE\\JavaSoft' && regCall.args[2] === '/s'
+      && regOut.includes('JavaHome'));
+  const regErrCall = [];
+  const regErrOut = await registryQuery('HKLM\\SOFTWARE\\JavaSoft', {
+    platform: 'windows',
+    env: { SystemRoot: 'D:\\Win' },
+    existsSync: () => false,
+    execFile: (exe, args, opts, cb) => {
+      regErrCall.push(exe);
+      cb(new Error('missing'));
+    },
+  });
+  check('reg.exe 未能按绝对路径定位时回退命令名，查询失败返回空串不抛错',
+    regErrCall.length === 1 && regErrCall[0] === 'reg' && regErrOut === '');
+  check('where 绝对路径解析与 reg 一致使用 SystemRoot 候选',
+    resolveSystemExe('where', { env: { SystemRoot: 'E:\\NT' }, existsSync: (p) => p === 'E:\\NT\\Sysnative\\where.exe' }) === 'E:\\NT\\Sysnative\\where.exe'
+      && resolveSystemExe('where', { env: { SystemRoot: 'E:\\NT' }, existsSync: (p) => p === 'E:\\NT\\System32\\where.exe' }) === 'E:\\NT\\System32\\where.exe');
 
   fs.rmSync(root, { recursive: true, force: true });
   if (failed) {

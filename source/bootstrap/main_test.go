@@ -1200,7 +1200,7 @@ func TestShortcutAlreadyValid(t *testing.T) {
 	dir := t.TempDir()
 	lnk := filepath.Join(dir, "StartPro Launcher.lnk")
 	target := filepath.Join(dir, "StartProBootstrap.exe")
-	iconDir := filepath.Join(dir, "app-1.5.112")
+	iconDir := filepath.Join(dir, "app-1.5.113")
 	if err := os.MkdirAll(iconDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -1223,7 +1223,7 @@ func TestShortcutAlreadyValid(t *testing.T) {
 	if shortcutAlreadyValid(marker, filepath.Join(dir, "Other.exe"), icon) {
 		t.Fatal("different target must be invalid")
 	}
-	oldIconDir := filepath.Join(dir, "app-1.5.111")
+	oldIconDir := filepath.Join(dir, "app-1.5.112")
 	if err := os.MkdirAll(oldIconDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -1232,7 +1232,7 @@ func TestShortcutAlreadyValid(t *testing.T) {
 	if shortcutAlreadyValid(marker, target, oldIcon) {
 		t.Fatal("icon from previous app version must invalidate the cached shortcut")
 	}
-	// 升级流程：旧快捷方式 marker 指向 app-1.5.111，清理旧缓存并写入新 marker 后应判定有效。
+	// 升级流程：旧快捷方式 marker 指向 app-1.5.112，清理旧缓存并写入新 marker 后应判定有效。
 	_ = os.WriteFile(marker, []byte(target+"\r\n"+lnk+"\r\n"+oldIcon+"\r\n"), 0o644)
 	if shortcutAlreadyValid(marker, target, icon) {
 		t.Fatal("marker recorded with old version icon must trigger shortcut rebuild")
@@ -1252,7 +1252,7 @@ func TestShortcutAlreadyValid(t *testing.T) {
 		t.Fatal("missing icon file must be invalid")
 	}
 	_ = os.WriteFile(icon, []byte("exe"), 0o644)
-	// 0.2.8 及更早版本只写目标与 lnk 两行，升级到 0.2.9 后必须重写一次以补上图标路径。
+	// 0.2.9 及更早版本只写目标与 lnk 两行，升级到 0.2.10 后必须重写一次以补上图标路径。
 	_ = os.WriteFile(marker, []byte(target+"\r\n"+lnk+"\r\n"), 0o644)
 	if shortcutAlreadyValid(marker, target, icon) {
 		t.Fatal("legacy two-line marker without icon must be invalid")

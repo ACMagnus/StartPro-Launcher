@@ -2,15 +2,15 @@
 
 StartPro Launcher（简称 SPL）是以 Plain Craft Launcher 2（PCL2）界面为蓝本的开源 Minecraft 启动器：**布局与配色按 PCL2 实机截图逐页对齐**，底层是真实的 Mojang 下载与启动流程，而不是只有外壳的演示页。
 
-Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.112**。
+Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.113**。
 
 作者：**竹下一刀魂**。
 
 ## 快速开始
 
-**Windows 用户（不需要 Node.js）**：优先下载约 5.7 MB 的轻量引导器 `StartPro-Bootstrap-0.2.9.exe`，双击后自动下载并校验完整运行时，Windows 默认优先解压到 `D:\StartPro Bootstrap`（D 盘不可写时回退 `%LOCALAPPDATA%`），自动创建桌面快捷方式并启动（首次约 100 MB，之后直接启动本地缓存）；也可以下载完整 Windows 包，解压后双击 `start.bat` 或 `StartPro Launcher.exe` 使用，不安装 Node、不装 npm、不联网拉依赖。
+**Windows 用户（不需要 Node.js）**：优先下载约 5.7 MB 的轻量引导器 `StartPro-Bootstrap-0.2.10.exe`，双击后自动下载并校验完整运行时，Windows 默认优先解压到 `D:\StartPro Bootstrap`（D 盘不可写时回退 `%LOCALAPPDATA%`），自动创建桌面快捷方式并启动（首次约 100 MB，之后直接启动本地缓存）；也可以下载完整 Windows 包，解压后双击 `start.bat` 或 `StartPro Launcher.exe` 使用，不安装 Node、不装 npm、不联网拉依赖。
 
-轻量引导器（当前 0.2.9）源码位于 `bootstrap/`（Go 标准库实现，无第三方依赖），支持 `-prepare`（只准备缓存）、`-check`（检查缓存是否就绪）、`-dir <目录>`、`-parallel <N>`（分片并发数，`1` 为单连接）与 `-version`；Windows 默认优先使用 `D:\StartPro Bootstrap`（不存在/不可写回退 `%LOCALAPPDATA%\StartPro Bootstrap`），启动前把自身复制为缓存根目录的稳定入口 `StartProBootstrap.exe` 并自动创建/修复桌面 `StartPro Launcher.lnk`。它并行读取下载站 `update.json` 与仓库 raw 备用清单并采用较新版本，默认 8 路分片并发，单个分片失败只重试该分片并保留已写入前缀，进程中断后下次从断点续传；服务器不支持 Range 时自动回退单连接，并支持 CDN 回退 GitHub Release、上次清单缓存与内置版本回退，升级就绪后自动清理旧版本缓存。详见 `bootstrap/README.md`。
+轻量引导器（当前 0.2.10）源码位于 `bootstrap/`（Go 标准库实现，无第三方依赖），支持 `-prepare`（只准备缓存）、`-check`（检查缓存是否就绪）、`-dir <目录>`、`-parallel <N>`（分片并发数，`1` 为单连接）与 `-version`；Windows 默认优先使用 `D:\StartPro Bootstrap`（不存在/不可写回退 `%LOCALAPPDATA%\StartPro Bootstrap`），启动前把自身复制为缓存根目录的稳定入口 `StartProBootstrap.exe` 并自动创建/修复桌面 `StartPro Launcher.lnk`。它并行读取下载站 `update.json` 与仓库 raw 备用清单并采用较新版本，默认 8 路分片并发，单个分片失败只重试该分片并保留已写入前缀，进程中断后下次从断点续传；服务器不支持 Range 时自动回退单连接，并支持 CDN 回退 GitHub Release、上次清单缓存与内置版本回退，升级就绪后自动清理旧版本缓存。详见 `bootstrap/README.md`。
 
 源码开发才需要 Node：解压源码后双击 `start.bat`，首次通过 npmmirror 安装 Electron。终端用户请用完整应用包里的 `start.bat`，源码目录的 `start.bat` 仅开发用。
 
@@ -192,6 +192,19 @@ npm run dist          # 当前系统出安装包；--win / --mac / --linux 可�
 ```
 
 `package.json` 里已写好 `build` 配置（Windows NSIS、macOS dmg、Linux AppImage）。
+
+## v1.5.113 优化：基础版本安装失败可重试，局域网监听与 Java 探测更稳定
+
+- 修复自定义版本名安装基础版本失败后无法重试的问题：`core/install.js` 的 `installVersion` 在下载客户端/依赖库/资源中途失败时会留下只含半成品的 `versions/<名称>` 目录，列表不显示该版本，但再次用同一名称安装会被 `existsSync` 拦下并提示“版本已存在”。现在安装开始时写入 `.spl-installing.json` 标记，失败时清理本轮新建目录；上次被强杀/断电留下标记的目录可直接续装并复用已下载文件，完成或失败收尾时清除标记；已有的原版版本目录在重装失败时保留原文件，而来源不明的同名目录会提示“已存在但不是完整版本”，不再误报或覆盖用户文件。
+- 修复 Windows 精简 PATH 下 Java 探测缺少系统工具绝对路径的问题：`core/win.js` 的候选路径新增 `reg.exe` 与 `where.exe`（System32 / Sysnative）；`core/launch.js` 的注册表 Java 探测改用 `resolveSystemExe('reg')`，`where java` 回退改用 `resolveSystemExe('where')`，与 1.5.111 的 PowerShell / robocopy 绝对路径机制保持一致。
+- 修复局域网联机监听在 socket 运行中出错后泄漏 UDP 端口的问题：`core/lanscan.js` 的 `error` 处理器在已绑定状态只标记失败并推送状态，没有关闭 socket，且 `close()` 因 `phase=failed` 也不会再关闭它；现在任何运行中/等待其他端口就绪期间的 socket 错误都会立即关闭并释放端口，同时保留可用端口与错误提示。
+- 测试：`scripts/install-test.js` 7→12 项（失败清理与同名重试、来源不明目录保护、中断标记续装、原版重装失败保留文件）12/12 通过；`scripts/launch-test.js` 53→56 项（注册表绝对路径、回退命令名、where 绝对路径）通过；`scripts/updater-test.js` 32→33 项（reg/where 候选路径）通过；`scripts/lan-test.js` 20→24 项（运行中出错关闭 socket、等待就绪期间出错关闭、close 释放剩余端口）24/24 通过。32 组离线回归 985 条 PASS、92 个 JS 文件 `node --check` 与 185 步界面冒烟全部通过。
+
+## 引导器 0.2.10：内置回退刷新到 1.5.113
+
+- 内置回退版本刷新为 1.5.113，下载地址为豆包 CDN 与 GitHub Release `v1.5.113` 双源；线上清单不可达时仍可下载并启动 1.5.113。
+- 保留 0.2.9 的 Windows 默认 `D:\StartPro Bootstrap`（不可写回退 `%LOCALAPPDATA%`）、稳定入口 `StartProBootstrap.exe`、绝对 PowerShell 路径、升级后自动刷新桌面快捷方式图标、8 路分片并发、分片重试、断点续传、失效锁回收与双源清单。
+- 产物：`StartPro-Bootstrap-0.2.10.exe` 5,961,728 B，SHA-256 `cdf30bc8527f08445b7963b017584570b610cd833da95c5a65b57a2197e41bcb`，CDN `https://aka.doubaocdn.com/s/u9ZF2XmQmS`；完整包 `StartPro-Launcher-1.5.113.zip` 105,591,829 B，SHA-256 `dcaf1c83d32d74e63690c9fad80dd289760ea94174eba49f5401fd90a20aeb5f`，CDN `https://aka.doubaocdn.com/s/886hvJLgpf`；源码包 `StartPro-Launcher-1.5.113-source.zip` 1,390,499 B，SHA-256 `d5d6a4d8d6b3c2d3e20163d1a651d531e6d0d24084e468d880923c92dc297616`，CDN `https://aka.doubaocdn.com/s/kWlZlWLybV`；Go bootstrap 33 个用例通过 `go test -race -count=1 ./...` 与 `go vet`，Linux 构建 `-version` 输出 `StartPro Bootstrap 0.2.10 (fallback payload 1.5.113)`。
 
 ## v1.5.110 优化：设置页 Java 扫描不再打断输入，自动备份兼容软链接版本目录
 

@@ -324,6 +324,10 @@ async function main() {
         && winPath.resolveSystemExe('powershell', { env: {}, existsSync: () => false }) === 'powershell');
     ok('robocopy 候选路径指向 System32 / Sysnative',
       winPath.resolveSystemExe('robocopy', { env: { SystemRoot: 'C:\\Windows' }, existsSync: (p) => p === 'C:\\Windows\\Sysnative\\robocopy.exe' }) === 'C:\\Windows\\Sysnative\\robocopy.exe');
+    ok('reg / where 候选路径同样指向 SystemRoot 下的 System32 与 Sysnative',
+      winPath.resolveSystemExe('reg', { env: { SystemRoot: 'C:\\Win' }, existsSync: (p) => p === 'C:\\Win\\System32\\reg.exe' }) === 'C:\\Win\\System32\\reg.exe'
+        && winPath.resolveSystemExe('where', { env: { SystemRoot: 'C:\\Win' }, existsSync: (p) => p === 'C:\\Win\\Sysnative\\where.exe' }) === 'C:\\Win\\Sysnative\\where.exe'
+        && winPath.resolveSystemExe('reg', { env: {}, existsSync: () => false }) === 'reg');
     const apply = updater.applyScript('C:\\Windows\\System32\\robocopy.exe');
     ok('更新替换脚本通过绝对路径调用 robocopy，不依赖 PATH',
       apply.includes("& 'C:\\Windows\\System32\\robocopy.exe' $Source $Dest") && !/& robocopy /.test(apply));

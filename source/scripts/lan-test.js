@@ -117,11 +117,40 @@ function freeUdpPort() {
   ok('绑定成功但组播加入失败时返回告警，不再静默吞掉错误',
     partialReady.warnings.length === 1 && /UDP 4446/.test(partialReady.warnings[0])
       && /无法加入组播 224\.0\.2\.60/.test(partialReady.warnings[0]) && /ENODEV/.test(partialReady.warnings[0]));
-  partialSockets.find((s) => s.boundPort === 4446).emit('error', udpError('ENETDOWN', 'network down'));
+  const failedBoundSocket = partialSockets.find((s) => s.boundPort === 4446);
+  failedBoundSocket.emit('error', udpError('ENETDOWN', 'network down'));
   ok('运行中 socket 出错会通过 onStatus 推送监听中断状态',
     partialUpdates.length === 1 && partialUpdates[0].active === false
       && partialUpdates[0].boundPorts.length === 0 && /UDP 4446/.test(partialUpdates[0].error));
+  ok('运行中 socket 出错后会主动关闭已绑定 socket，避免端口泄漏',
+    failedBoundSocket.closed === true);
   partial.close();
+
+  // 一个端口已绑定、另一个端口仍在 bind 时出错：ready 尚未完成，也要关闭出错 socket
+  const raceBinds = [];
+  const raceSockets = [];
+  const raceScanner = startLanScan(() => {}, {
+    port: 4445,
+    createSocket: (port) => {
+      const s = fakeSocket(port === 4446 ? { deferBind: raceBinds } : {});
+      raceSockets.push(s);
+      return s;
+    },
+  });
+  const raceReady = raceScanner.ready.then((s) => ({ ok: true, s }), (e) => ({ ok: false, e }));
+  await new Promise((r) => setImmediate(r));
+  const raceBound = raceSockets.find((s) => s.boundPort === 4445);
+  const racePending = raceSockets.find((s) => s.boundPort === 4446);
+  raceBound.emit('error', udpError('ENETDOWN', 'network down'));
+  ok('另一端口尚未就绪时出错也会立即关闭出错 socket',
+    raceBound.closed === true);
+  raceBinds.forEach((cb) => cb());
+  const raceOutcome = await raceReady;
+  ok('另一端口就绪后仍按可用端口返回状态',
+    raceOutcome.ok === true && raceOutcome.s.boundPorts.join(',') === '4446'
+      && racePending.closed === false);
+  raceScanner.close();
+  ok('关闭监听后释放剩余已绑定 socket', racePending.closed === true);
 
   const pendingBinds = [];
   const pendingSocket = fakeSocket({ deferBind: pendingBinds });
