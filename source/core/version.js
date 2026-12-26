@@ -212,16 +212,38 @@ function resolveLoader(json, id, gameDir) {
   return resolveLoaderDetail(json, id, gameDir).loader;
 }
 
+function readInstallMeta(dir) {
+  try {
+    const meta = JSON.parse(fs.readFileSync(path.join(dir, '.pcl2_install.json'), 'utf8'));
+    return meta && typeof meta === 'object' && !Array.isArray(meta) ? meta : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 记录版本实际对应的 Minecraft 原版版本号：重命名/复制原版后文件夹名不再是 1.21.4，
+ * 若不保存到安装元数据，后续安装加载器、搜索 Mod/整合包都会拿自定义名称去查询而失败。
+ * 只接受普通版本名，非法值直接忽略，避免外部文件写入路径字符或空串。
+ */
+function installMetaGameVersion(dir, id) {
+  const meta = readInstallMeta(dir);
+  const gv = meta && typeof meta.gameVersion === 'string' ? meta.gameVersion.trim() : '';
+  if (!gv || gv === id || validateVersionName(gv)) return '';
+  return gv;
+}
+
 /** 沿 inheritsFrom 追到真正的 Minecraft 原版版本（整合包 / 加载器 / 自定义名称都能正确归位） */
 function baseVersionId(id, gameDir, depth = 0) {
   if (!id || depth > 8) return id;
+  let json;
   try {
-    const json = readVersionJson(id, gameDir);
-    if (!json.inheritsFrom) return id;
-    return baseVersionId(json.inheritsFrom, gameDir, depth + 1);
+    json = readVersionJson(id, gameDir);
   } catch {
     return id;
   }
+  if (json.inheritsFrom) return baseVersionId(json.inheritsFrom, gameDir, depth + 1);
+  return installMetaGameVersion(versionDir(gameDir, id), id) || id;
 }
 
 function readVersionJson(id, gameDir) {
@@ -380,6 +402,10 @@ async function renameVersionOnDisk(gameDir, id, newName, opts = {}) {
   }
   if (!oldJson || typeof oldJson !== 'object' || Array.isArray(oldJson)) throw new Error('版本 JSON 格式不正确，无法重命名');
 
+  const originalBase = baseVersionId(id, gameDir);
+  let ownMetaRaw = null;
+  try { ownMetaRaw = await fsp.readFile(path.join(src, '.pcl2_install.json'), 'utf8'); } catch {}
+
   const dependents = await findDependentVersions(gameDir, id);
   const depSnapshots = [];
   for (const depId of dependents) {
@@ -409,6 +435,28 @@ async function renameVersionOnDisk(gameDir, id, newName, opts = {}) {
     const nextJson = { ...oldJson, id: name };
     await fsp.writeFile(newJsonFile, JSON.stringify(nextJson, null, 4) + '\n', 'utf8');
     rollbacks.push(async () => { try { await fsp.writeFile(newJsonFile, oldJsonRaw, 'utf8'); } catch {} });
+    const ownMetaFile = path.join(dst, '.pcl2_install.json');
+    let nextOwnMetaRaw = null;
+    if (ownMetaRaw === null) {
+      nextOwnMetaRaw = JSON.stringify({ gameVersion: originalBase }, null, 2) + '\n';
+    } else {
+      try {
+        const ownMeta = JSON.parse(ownMetaRaw);
+        if (ownMeta && typeof ownMeta === 'object' && !Array.isArray(ownMeta)) {
+          nextOwnMetaRaw = JSON.stringify({ ...ownMeta, gameVersion: originalBase }, null, 2) + '\n';
+        }
+      } catch {}
+    }
+    if (nextOwnMetaRaw !== null) {
+      rollbacks.push(async () => {
+        if (ownMetaRaw === null) {
+          try { await fsp.unlink(ownMetaFile); } catch {}
+        } else {
+          try { await fsp.writeFile(ownMetaFile, ownMetaRaw, 'utf8'); } catch {}
+        }
+      });
+      await fsp.writeFile(ownMetaFile, nextOwnMetaRaw, 'utf8');
+    }
     for (const snap of depSnapshots) {
       const j = JSON.parse(snap.mainRaw);
       j.inheritsFrom = name;
@@ -466,6 +514,7 @@ async function copyVersionOnDisk(gameDir, id, newName, opts = {}) {
   if (!srcJsonEntry.isFile()) throw new Error('版本 JSON 不是普通文件，无法复制');
   const dstEntry = await fsp.lstat(dst).catch(() => null);
   if (dstEntry) throw new Error('同名版本已存在');
+  const originalBase = baseVersionId(id, gameDir);
   // 版本目录本身可能是软链接：必须复制真实目录内容，否则会复制出指向原版本的链接并改坏原版本
   const srcReal = await fsp.realpath(src);
   const root = versionsDir(gameDir);
@@ -508,6 +557,20 @@ async function copyVersionOnDisk(gameDir, id, newName, opts = {}) {
     if (!j || typeof j !== 'object' || Array.isArray(j)) throw new Error('版本 JSON 格式不正确，无法复制');
     j.id = name;
     await fsp.writeFile(jsonPath, JSON.stringify(j, null, 4) + '\n', 'utf8');
+    // 原版/自定义名称版本被复制后，同样保存其真实 Minecraft 版本，避免副本丢失版本归属
+    const stagedMetaPath = path.join(staging, '.pcl2_install.json');
+    let stagedMetaRaw = null;
+    try { stagedMetaRaw = await fsp.readFile(stagedMetaPath, 'utf8'); } catch {}
+    if (stagedMetaRaw === null) {
+      await fsp.writeFile(stagedMetaPath, JSON.stringify({ gameVersion: originalBase }, null, 2) + '\n', 'utf8');
+    } else {
+      try {
+        const stagedMeta = JSON.parse(stagedMetaRaw);
+        if (stagedMeta && typeof stagedMeta === 'object' && !Array.isArray(stagedMeta)) {
+          await fsp.writeFile(stagedMetaPath, JSON.stringify({ ...stagedMeta, gameVersion: originalBase }, null, 2) + '\n', 'utf8');
+        }
+      } catch {}
+    }
     // 提交前再次检查目标，挡住预检之后并发出现的同名版本或失效软链接
     const dstNow = await fsp.lstat(dst).catch(() => null);
     if (dstNow) throw new Error('同名版本已存在');

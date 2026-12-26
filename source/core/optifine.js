@@ -118,6 +118,10 @@ async function installOptiFine(opts) {
   if (!mcVersion || !edition) throw new Error('缺少 OptiFine 版本信息');
   const explicitTarget = sanitizeVersionName(name, '');
   if (explicitTarget && explicitTarget === mcVersion) throw new Error('安装后名称不能与原版版本相同');
+  // 自定义名称冲突在安装原版和下载安装器之前拒绝，避免白下载底座与 OptiFine 安装器
+  if (explicitTarget && await pathExistsLstat(versionDir(gameDir, explicitTarget))) {
+    throw new Error(`版本「${explicitTarget}」已存在，请先删除或换一个名称`);
+  }
 
   const baseDir = versionDir(gameDir, mcVersion);
   const baseJar = path.join(baseDir, `${mcVersion}.jar`);

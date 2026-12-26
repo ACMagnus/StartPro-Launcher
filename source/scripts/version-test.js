@@ -10,7 +10,7 @@ const path = require('path');
 const assert = require('assert');
 const { spawn } = require('child_process');
 const versionMod = require('../core/version');
-const { validateVersionName, findDependentVersions, renameVersionOnDisk, copyVersionOnDisk, mergeVersionJson, readVersionJson, listLocalVersions, listLocalVersionsAsync, resolveLoader, cleanupStaleDeleteDirs } = versionMod;
+const { validateVersionName, findDependentVersions, renameVersionOnDisk, copyVersionOnDisk, mergeVersionJson, readVersionJson, listLocalVersions, listLocalVersionsAsync, resolveLoader, cleanupStaleDeleteDirs, baseVersionId } = versionMod;
 
 let passed = 0;
 function ok(name, cond) {
@@ -89,6 +89,39 @@ function makeVersion(gameDir, id, json, jar = 'jar') {
     ok('被重命名版本自己的 parentId 仍指向 base-new',
       fabricMetaAfter.parentId === 'base-new');
     ok('重命名后整条继承链可正常合并', mergeVersionJson('pack-1', gameDir).mainClass === 'net.fabricmc.loader.impl.launch.knot.KnotClient');
+
+    // 4.1 重命名/复制原版保留真实 Minecraft 版本，避免自定义名称后安装加载器与搜索 Mod 失效
+    const gMeta = path.join(root, 'game-version-meta');
+    const vanillaDir = makeVersion(gMeta, '1.21.4', { type: 'release', mainClass: 'net.minecraft.client.main.Main' });
+    writeJson(path.join(vanillaDir, '.pcl2_install.json'), { installedAt: '2026-01-01T00:00:00.000Z', source: 'mojang', mirror: 'bmclapi' });
+    await renameVersionOnDisk(gMeta, '1.21.4', '我的原版');
+    const renamedMetaDir = path.join(gMeta, 'versions', '我的原版');
+    const renamedMeta = JSON.parse(fs.readFileSync(path.join(renamedMetaDir, '.pcl2_install.json'), 'utf8'));
+    ok('重命名原版后安装元数据保留原字段并记录真实游戏版本',
+      renamedMeta.gameVersion === '1.21.4' && renamedMeta.source === 'mojang' && renamedMeta.mirror === 'bmclapi'
+        && baseVersionId('我的原版', gMeta) === '1.21.4');
+    await renameVersionOnDisk(gMeta, '我的原版', '我的原版2');
+    const renamedMeta2 = JSON.parse(fs.readFileSync(path.join(gMeta, 'versions', '我的原版2', '.pcl2_install.json'), 'utf8'));
+    ok('自定义名称版本再次重命名时不会把当前名称覆盖成游戏版本',
+      renamedMeta2.gameVersion === '1.21.4' && baseVersionId('我的原版2', gMeta) === '1.21.4');
+    makeVersion(gMeta, 'Fabric 继承测试', { type: 'fabric', inheritsFrom: '我的原版2', mainClass: 'net.fabricmc.loader.impl.launch.knot.KnotClient' });
+    ok('继承自定义名称原版的加载器版本仍解析到真实游戏版本',
+      baseVersionId('Fabric 继承测试', gMeta) === '1.21.4');
+    await copyVersionOnDisk(gMeta, '我的原版2', '原版副本');
+    const copyMeta = JSON.parse(fs.readFileSync(path.join(gMeta, 'versions', '原版副本', '.pcl2_install.json'), 'utf8'));
+    ok('复制自定义名称原版时把真实游戏版本写入副本元数据',
+      copyMeta.gameVersion === '1.21.4' && copyMeta.source === 'mojang' && baseVersionId('原版副本', gMeta) === '1.21.4');
+    makeVersion(gMeta, '26.1', { type: 'release', mainClass: 'net.minecraft.client.main.Main' });
+    await renameVersionOnDisk(gMeta, '26.1', '新年版本');
+    const newYearMeta = JSON.parse(fs.readFileSync(path.join(gMeta, 'versions', '新年版本', '.pcl2_install.json'), 'utf8'));
+    ok('没有安装元数据的原版重命名时会补写游戏版本元数据', newYearMeta.gameVersion === '26.1' && baseVersionId('新年版本', gMeta) === '26.1');
+    makeVersion(gMeta, '26.2', { type: 'release', mainClass: 'net.minecraft.client.main.Main' });
+    await copyVersionOnDisk(gMeta, '26.2', '新年副本');
+    const newYearCopyMeta = JSON.parse(fs.readFileSync(path.join(gMeta, 'versions', '新年副本', '.pcl2_install.json'), 'utf8'));
+    ok('没有安装元数据的原版复制时会创建带游戏版本的元数据', newYearCopyMeta.gameVersion === '26.2' && baseVersionId('新年副本', gMeta) === '26.2');
+    makeVersion(gMeta, 'bad-meta', { type: 'release' });
+    writeJson(path.join(gMeta, 'versions', 'bad-meta', '.pcl2_install.json'), { gameVersion: '../evil' });
+    ok('元数据中的非法 gameVersion 被忽略，不用于查询或拼接路径', baseVersionId('bad-meta', gMeta) === 'bad-meta');
 
     // 5. 重名、同名、非法名称均拒绝且不改动现有目录
     makeVersion(gameDir, 'occupied', { type: 'release' });
@@ -197,7 +230,8 @@ function makeVersion(gameDir, id, json, jar = 'jar') {
         && !fs.existsSync(path.join(gCommit, 'versions', 'commit-a2'))
         && fs.existsSync(path.join(commitADir, 'commit-a.json')) && fs.existsSync(path.join(commitADir, 'commit-a.jar'))
         && JSON.parse(fs.readFileSync(path.join(commitADir, 'commit-a.json'), 'utf8')).id === 'commit-a'
-        && commitChildJson.inheritsFrom === 'commit-a' && commitChildMeta.parentId === 'commit-a');
+        && commitChildJson.inheritsFrom === 'commit-a' && commitChildMeta.parentId === 'commit-a'
+        && !fs.existsSync(path.join(commitADir, '.pcl2_install.json')));
 
     // 7. 加载器识别沿 inheritsFrom 链解析：自定义名称父版本可识别、modpack 展示名不误判、循环/缺失安全
     const g3 = path.join(root, 'game-chain');

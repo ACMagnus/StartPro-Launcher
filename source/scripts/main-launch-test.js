@@ -815,6 +815,13 @@ async function main() {
       && !fs.existsSync(path.join(copyRoot, 'copy-bad-json-dst'))
       && fs.existsSync(path.join(badJsonDir, 'marker.txt')));
 
+  const metaRootDir = path.join(copyRoot, '我的原版');
+  fs.mkdirSync(metaRootDir, { recursive: true });
+  fs.writeFileSync(path.join(metaRootDir, '我的原版.json'),
+    JSON.stringify({ id: '我的原版', type: 'release', mainClass: 'net.minecraft.client.main.Main' }), 'utf8');
+  fs.writeFileSync(path.join(metaRootDir, '.pcl2_install.json'),
+    JSON.stringify({ source: 'mojang', gameVersion: '1.21.4' }), 'utf8');
+
   const nullRootDir = path.join(copyRoot, 'copy-null-root');
   fs.mkdirSync(nullRootDir, { recursive: true });
   fs.writeFileSync(path.join(nullRootDir, 'copy-null-root.json'), 'null', 'utf8');
@@ -823,6 +830,9 @@ async function main() {
     !nullRootList.error && Array.isArray(nullRootList.value)
       && !nullRootList.value.some((v) => v.id === 'copy-null-root' || v.id === 'copy-bad-json')
       && nullRootList.value.some((v) => v.id === '1.0'));
+  const renamedRow = Array.isArray(nullRootList.value) ? nullRootList.value.find((v) => v.id === '我的原版') : null;
+  ok('版本列表从安装元数据恢复重命名/复制原版的真实游戏版本',
+    !!renamedRow && renamedRow.gameVersion === '1.21.4');
   let nullRootDetailError = '';
   try { await call('versions:detail', 'copy-null-root'); } catch (e) { nullRootDetailError = e.message; }
   ok('版本详情接口遇到根节点为 null 的版本 JSON 返回明确格式错误',
@@ -1634,7 +1644,7 @@ async function main() {
     checks: [
       {
         group: 'runtime', id: 'runtime', title: '运行环境', status: 'pass',
-        detail: `StartPro 1.5.115 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
+        detail: `StartPro 1.5.116 · 配置目录 ${paths.userData} · 游戏目录 ${gameDir} · 用户目录 ${os.homedir()}/spl-diag · accessToken=SECRET_DIAG_COPY_1526`,
       },
       {
         group: 'java', id: 'match', title: 'Java 版本匹配', status: 'warn', detail: '当前版本需要 Java 21',
@@ -1649,7 +1659,7 @@ async function main() {
     'diagnostics:copyReport 重算评分并把脱敏诊断与全部启动器日志写入剪贴板',
     diagCopy && diagCopy.ok === true && diagCopy.score === 92 && diagCopy.lines >= 3 && diagCopy.selectedFile === 'all'
       && diagCopy.scopeLabel === '全部日志（含轮转历史）' && diagCopy.bytes === Buffer.byteLength(diagClip, 'utf8')
-      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.115')
+      && diagClip.startsWith('StartPro Launcher 诊断与日志报告\n') && diagClip.includes('启动器版本: 1.5.116')
       && diagClip.includes('综合评分: 92 / 100（通过 1 · 警告 1 · 失败 0 · 提示 0）')
       && diagClip.includes('检查结论: 发现 1 个建议优化项')
       && diagClip.includes('日志范围: 全部日志（含轮转历史）') && diagClip.includes('附带日志行数: ')

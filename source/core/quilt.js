@@ -30,7 +30,14 @@ async function installQuilt(opts) {
   const vdir = versionDir(gameDir, versionName);
   const jsonPath = path.join(vdir, `${versionName}.json`);
   const metaPath = path.join(vdir, '.pcl2_install.json');
-  const existing = fs.existsSync(jsonPath);
+  let existing = false;
+  if (fs.existsSync(vdir)) {
+    try {
+      const oldJson = JSON.parse(await fsp.readFile(jsonPath, 'utf8'));
+      existing = !!oldJson && typeof oldJson === 'object' && !Array.isArray(oldJson);
+    } catch {}
+    if (!existing) throw new Error(`版本「${versionName}」已存在但不完整（缺少有效版本 JSON），请先删除或换一个名称`);
+  }
   if (existing && versionName !== autoName) throw new Error(`版本「${versionName}」已存在，请先删除或换一个名称`);
 
   let profile = null;

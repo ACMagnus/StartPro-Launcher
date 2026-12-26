@@ -2,15 +2,15 @@
 
 StartPro Launcher（简称 SPL）是以 Plain Craft Launcher 2（PCL2）界面为蓝本的开源 Minecraft 启动器：**布局与配色按 PCL2 实机截图逐页对齐**，底层是真实的 Mojang 下载与启动流程，而不是只有外壳的演示页。
 
-Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.115**。
+Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.116**。
 
 作者：**竹下一刀魂**。
 
 ## 快速开始
 
-**Windows 用户（不需要 Node.js）**：优先下载约 5.7 MB 的轻量引导器 `StartPro-Bootstrap-0.2.12.exe`，双击后自动下载并校验完整运行时，Windows 默认优先解压到 `D:\StartPro Bootstrap`（D 盘不可写时回退 `%LOCALAPPDATA%`），自动创建桌面快捷方式并启动（首次约 100 MB，之后直接启动本地缓存）；也可以下载完整 Windows 包，解压后双击 `start.bat` 或 `StartPro Launcher.exe` 使用，不安装 Node、不装 npm、不联网拉依赖。
+**Windows 用户（不需要 Node.js）**：优先下载约 5.7 MB 的轻量引导器 `StartPro-Bootstrap-0.2.13.exe`，双击后自动下载并校验完整运行时，Windows 默认优先解压到 `D:\StartPro Bootstrap`（D 盘不可写时回退 `%LOCALAPPDATA%`），自动创建桌面快捷方式并启动（首次约 100 MB，之后直接启动本地缓存）；也可以下载完整 Windows 包，解压后双击 `start.bat` 或 `StartPro Launcher.exe` 使用，不安装 Node、不装 npm、不联网拉依赖。
 
-轻量引导器（当前 0.2.12）源码位于 `bootstrap/`（Go 标准库实现，无第三方依赖），支持 `-prepare`（只准备缓存）、`-check`（检查缓存是否就绪）、`-dir <目录>`、`-parallel <N>`（分片并发数，`1` 为单连接）与 `-version`；Windows 默认优先使用 `D:\StartPro Bootstrap`（不存在/不可写回退 `%LOCALAPPDATA%\StartPro Bootstrap`），启动前把自身复制为缓存根目录的稳定入口 `StartProBootstrap.exe` 并自动创建/修复桌面 `StartPro Launcher.lnk`。它并行读取下载站 `update.json` 与仓库 raw 备用清单并采用较新版本，默认 8 路分片并发，单个分片失败只重试该分片并保留已写入前缀，进程中断后下次从断点续传；服务器不支持 Range 时自动回退单连接，并支持 CDN 回退 GitHub Release、上次清单缓存与内置版本回退，升级就绪后自动清理旧版本缓存。详见 `bootstrap/README.md`。
+轻量引导器（当前 0.2.13）源码位于 `bootstrap/`（Go 标准库实现，无第三方依赖），支持 `-prepare`（只准备缓存）、`-check`（检查缓存是否就绪）、`-dir <目录>`、`-parallel <N>`（分片并发数，`1` 为单连接）与 `-version`；Windows 默认优先使用 `D:\StartPro Bootstrap`（不存在/不可写回退 `%LOCALAPPDATA%\StartPro Bootstrap`），启动前把自身复制为缓存根目录的稳定入口 `StartProBootstrap.exe` 并自动创建/修复桌面 `StartPro Launcher.lnk`。它并行读取下载站 `update.json` 与仓库 raw 备用清单并采用较新版本，默认 8 路分片并发，单个分片失败只重试该分片并保留已写入前缀，进程中断后下次从断点续传；服务器不支持 Range 时自动回退单连接，并支持 CDN 回退 GitHub Release、上次清单缓存与内置版本回退，升级就绪后自动清理旧版本缓存。详见 `bootstrap/README.md`。
 
 源码开发才需要 Node：解压源码后双击 `start.bat`，首次通过 npmmirror 安装 Electron。终端用户请用完整应用包里的 `start.bat`，源码目录的 `start.bat` 仅开发用。
 
@@ -192,6 +192,13 @@ npm run dist          # 当前系统出安装包；--win / --mac / --linux 可�
 ```
 
 `package.json` 里已写好 `build` 配置（Windows NSIS、macOS dmg、Linux AppImage）。
+
+## v1.5.116 优化：重命名/复制原版保留真实游戏版本，加载器安装不再复用残缺目录
+
+- 修复重命名或复制原版后丢失真实 Minecraft 版本的问题：此前 `baseVersionId` 对没有 `inheritsFrom` 的版本直接返回目录名，把 `1.21.4` 改名为 `我的原版` 或复制为 `原版副本` 后，加载器安装弹窗、Modrinth/CurseForge 搜索会用自定义名称查询而失败。现在 `core/version.js` 的重命名与复制会保留版本元数据并写入 `gameVersion`（保留原字段、写前登记回滚），`baseVersionId` 对根版本回退读取 `.pcl2_install.json` 中经过校验的 `gameVersion`；`main.js` 的 `versions:list` 统一调用该方法返回真实游戏版本。
+- 修复加载器安装复用损坏/残缺目录以及误认领已有版本的问题：`core/forge.js` 新增版本目录完整性校验，Fabric/Quilt 安装仅在已有版本 JSON 为合法对象时判定已安装，自定义名称对应已有目录（即使无 JSON）直接拒绝且保留用户文件；Forge/NeoForge 安装器退出 0 但未生成本轮新版本目录时不再扫描并重命名用户已有 Forge/NeoForge 目录，而是明确报错。
+- 修复 OptiFine 自定义名称冲突时仍先安装原版、下载并运行安装器的无效开销：现在在安装前直接提示版本已存在并保留原目录。
+- 测试：`scripts/version-test.js` 71→78 项、`scripts/loader-test.js` 32→43 项、`scripts/optifine-test.js` 10→11 项、`scripts/main-launch-test.js` 200→201 项，全部通过。
 
 ## v1.5.115 优化：NeoForge 26.x 预发布版本识别，服务器测速 SRV 超时保护
 

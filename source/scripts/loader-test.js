@@ -258,6 +258,56 @@ const quiltProfile = {
         r.id === '1.21.4-Fabric 0.16.10' && r.reused === true && fetchCalls === 0 && libsCalls === 0 && installCalls === 0);
     }
     {
+      const g = tmp('fabric-incomplete');
+      writeVersion(g, '1.21.4', { type: 'release', mainClass: 'net.minecraft.client.main.Main' });
+      const badDir = version.versionDir(g, '1.21.4-Fabric 0.16.10');
+      fs.mkdirSync(badDir, { recursive: true });
+      fs.writeFileSync(path.join(badDir, 'user-keep.txt'), 'KEEP', 'utf8');
+      let fetchCalls = 0;
+      let installCalls = 0;
+      const m = loadLoaders({ fetchJson: async () => { fetchCalls++; return fabricProfile; }, installVersion: async () => { installCalls++; } });
+      let err = '';
+      try {
+        await m.fabric.installFabric({ gameVersion: '1.21.4', loaderVersion: '0.16.10', gameDir: g });
+      } catch (e) { err = e.message; }
+      ok('Fabric 自动命名目录残缺时不误判为已安装复用，明确报错并保留原目录',
+        /已存在但不完整/.test(err) && fetchCalls === 0 && installCalls === 0
+          && fs.readFileSync(path.join(badDir, 'user-keep.txt'), 'utf8') === 'KEEP');
+    }
+    {
+      const g = tmp('fabric-broken-json');
+      writeVersion(g, '1.21.4', { type: 'release', mainClass: 'net.minecraft.client.main.Main' });
+      const badDir = version.versionDir(g, '1.21.4-Fabric 0.16.10');
+      fs.mkdirSync(badDir, { recursive: true });
+      fs.writeFileSync(path.join(badDir, '1.21.4-Fabric 0.16.10.json'), '{broken', 'utf8');
+      let fetchCalls = 0;
+      const m = loadLoaders({ fetchJson: async () => { fetchCalls++; return fabricProfile; } });
+      let err = '';
+      try {
+        await m.fabric.installFabric({ gameVersion: '1.21.4', loaderVersion: '0.16.10', gameDir: g });
+      } catch (e) { err = e.message; }
+      ok('Fabric 已有版本 JSON 损坏时不再当成完整版本直接复用',
+        /已存在但不完整/.test(err) && fetchCalls === 0
+          && fs.readFileSync(path.join(badDir, '1.21.4-Fabric 0.16.10.json'), 'utf8') === '{broken');
+    }
+    {
+      const g = tmp('fabric-custom-dir');
+      writeVersion(g, '1.21.4', { type: 'release', mainClass: 'net.minecraft.client.main.Main' });
+      const badDir = version.versionDir(g, '我的 Fabric');
+      fs.mkdirSync(badDir, { recursive: true });
+      fs.writeFileSync(path.join(badDir, 'notes.txt'), 'USER', 'utf8');
+      let fetchCalls = 0;
+      const m = loadLoaders({ fetchJson: async () => { fetchCalls++; return fabricProfile; } });
+      let err = '';
+      try {
+        await m.fabric.installFabric({ gameVersion: '1.21.4', loaderVersion: '0.16.10', gameDir: g, name: '我的 Fabric' });
+      } catch (e) { err = e.message; }
+      ok('Fabric 自定义名称对应目录已存在但无版本 JSON 时拒绝写入，保护已有文件',
+        /已存在但不完整/.test(err) && fetchCalls === 0
+          && fs.readFileSync(path.join(badDir, 'notes.txt'), 'utf8') === 'USER'
+          && !fs.existsSync(path.join(badDir, '我的 Fabric.json')));
+    }
+    {
       const g = tmp('fabric-no-base');
       let fetchCalls = 0;
       const m = loadLoaders({ fetchJson: async () => { fetchCalls++; return fabricProfile; } });
@@ -373,6 +423,23 @@ const quiltProfile = {
       const byId = Object.fromEntries(version.listLocalVersions(g).map((x) => [x.id, x.loader]));
       ok('自定义名称 Fabric/NeoForge/Forge 与普通原版识别互不误判',
         byId['Pack A'] === 'Fabric' && byId['Pack B'] === 'NeoForge' && byId['Pack C'] === 'Forge' && byId['Pack D'] === '');
+    }
+
+    {
+      const g = tmp('quilt-incomplete');
+      writeVersion(g, '1.21.4', { type: 'release', mainClass: 'net.minecraft.client.main.Main' });
+      const badDir = version.versionDir(g, '1.21.4-Quilt 0.30.0');
+      fs.mkdirSync(badDir, { recursive: true });
+      fs.writeFileSync(path.join(badDir, '1.21.4-Quilt 0.30.0.json'), 'null', 'utf8');
+      let fetchCalls = 0;
+      const m = loadLoaders({ fetchJson: async () => { fetchCalls++; return quiltProfile; } });
+      let err = '';
+      try {
+        await m.quilt.installQuilt({ gameVersion: '1.21.4', loaderVersion: '0.30.0', gameDir: g });
+      } catch (e) { err = e.message; }
+      ok('Quilt 自动命名版本 JSON 根节点无效时拒绝复用并保留原文件',
+        /已存在但不完整/.test(err) && fetchCalls === 0
+          && fs.readFileSync(path.join(badDir, '1.21.4-Quilt 0.30.0.json'), 'utf8') === 'null');
     }
 
     // ================= Forge =================
@@ -525,6 +592,94 @@ const quiltProfile = {
         r.id === '1.20.1-Forge 47.4.29' && r.reused === true && downloadCalls === 0 && installCalls === 0);
     }
 
+    {
+      const g = tmp('forge-incomplete');
+      writeVersion(g, '1.20.1', { type: 'release', mainClass: 'net.minecraft.client.main.Main' });
+      const badDir = version.versionDir(g, '1.20.1-Forge 47.4.29');
+      fs.mkdirSync(badDir, { recursive: true });
+      fs.writeFileSync(path.join(badDir, 'partial.txt'), 'PARTIAL', 'utf8');
+      let downloadCalls = 0;
+      let installCalls = 0;
+      const m = loadLoaders({ downloadFile: async () => { downloadCalls++; }, installVersion: async () => { installCalls++; } });
+      let err = '';
+      try {
+        await m.forge.installForge({ mcVersion: '1.20.1', forgeVersion: '47.4.29', gameDir: g, javaPath: 'java' });
+      } catch (e) { err = e.message; }
+      ok('Forge 自动命名目录残缺时不误判为已安装复用，不下载安装器并保留原目录',
+        /已存在但不完整/.test(err) && downloadCalls === 0 && installCalls === 0
+          && fs.readFileSync(path.join(badDir, 'partial.txt'), 'utf8') === 'PARTIAL');
+    }
+    {
+      const g = tmp('forge-broken-target-json');
+      writeVersion(g, '1.20.1', { type: 'release', mainClass: 'net.minecraft.client.main.Main' });
+      const badDir = version.versionDir(g, '1.20.1-Forge 47.4.29');
+      fs.mkdirSync(badDir, { recursive: true });
+      fs.writeFileSync(path.join(badDir, '1.20.1-Forge 47.4.29.json'), '{broken', 'utf8');
+      let downloadCalls = 0;
+      const m = loadLoaders({ downloadFile: async () => { downloadCalls++; } });
+      let err = '';
+      try {
+        await m.forge.installForge({ mcVersion: '1.20.1', forgeVersion: '47.4.29', gameDir: g, javaPath: 'java' });
+      } catch (e) { err = e.message; }
+      ok('Forge 已有目标版本 JSON 损坏时拒绝复用并保留文件',
+        /已存在但不完整/.test(err) && downloadCalls === 0
+          && fs.readFileSync(path.join(badDir, '1.20.1-Forge 47.4.29.json'), 'utf8') === '{broken');
+    }
+
+    {
+      const g = tmp('forge-no-output-keep-existing');
+      writeVersion(g, '1.20.1', { type: 'release', mainClass: 'net.minecraft.client.main.Main' });
+      const oldId = '1.20.1-forge-47.4.29';
+      const oldDir = writeVersion(g, oldId, { type: 'forge', inheritsFrom: '1.20.1', mainClass: 'x' }, 'jar');
+      fs.writeFileSync(path.join(oldDir, 'old-forge-marker.txt'), 'OLD', 'utf8');
+      const m = loadLoaders({
+        downloadFile: async (url, dest) => {
+          fs.mkdirSync(path.dirname(dest), { recursive: true });
+          fs.writeFileSync(dest, 'fake-forge-installer');
+          return { bytes: 20 };
+        },
+        spawn: makeFakeSpawn(({ proc }) => { proc.stdout.write('Installed nothing new\n'); return 0; }),
+      });
+      let err = '';
+      try {
+        await m.forge.installForge({ mcVersion: '1.20.1', forgeVersion: '47.4.29', gameDir: g, javaPath: 'java' });
+      } catch (e) { err = e.message; }
+      ok('Forge 安装器退出成功但未生成新目录时不会认领已有 Forge 目录',
+        /没有生成本轮新的 Forge 版本目录/.test(err)
+          && fs.readFileSync(path.join(oldDir, 'old-forge-marker.txt'), 'utf8') === 'OLD'
+          && !fs.existsSync(version.versionDir(g, '1.20.1-Forge 47.4.29'))
+          && isBaseInstalled(g, '1.20.1'));
+    }
+    {
+      const g = tmp('forge-fallback-new-only');
+      writeVersion(g, '1.20.1', { type: 'release', mainClass: 'net.minecraft.client.main.Main' });
+      const oldId = '1.20.1-forge-47.4.29';
+      const oldDir = writeVersion(g, oldId, { type: 'forge', inheritsFrom: '1.20.1', mainClass: 'x' }, 'jar');
+      fs.writeFileSync(path.join(oldDir, 'old-forge-marker.txt'), 'OLD', 'utf8');
+      const newId = '1.20.1-forge-47.4.29-new';
+      const m = loadLoaders({
+        downloadFile: async (url, dest) => {
+          fs.mkdirSync(path.dirname(dest), { recursive: true });
+          fs.writeFileSync(dest, 'fake-forge-installer');
+          return { bytes: 20 };
+        },
+        spawn: makeFakeSpawn(({ args, proc }) => {
+          const dir = writeVersion(args[3], newId, { type: 'forge', inheritsFrom: '1.20.1', mainClass: 'net.minecraft.launchwrapper.Launch' }, 'jar');
+          fs.writeFileSync(path.join(dir, 'new-forge-marker.txt'), 'NEW', 'utf8');
+          proc.stdout.write('Installed ' + newId + '\n');
+          return 0;
+        }),
+      });
+      const r = await m.forge.installForge({ mcVersion: '1.20.1', forgeVersion: '47.4.29', gameDir: g, javaPath: 'java' });
+      const targetId = '1.20.1-Forge 47.4.29';
+      const targetDir = version.versionDir(g, targetId);
+      ok('Forge 兜底探测只重命名本轮新生成的目录，不碰已有 Forge 目录',
+        r.id === targetId && fs.existsSync(path.join(targetDir, 'new-forge-marker.txt'))
+          && !fs.existsSync(path.join(targetDir, 'old-forge-marker.txt'))
+          && fs.readFileSync(path.join(oldDir, 'old-forge-marker.txt'), 'utf8') === 'OLD'
+          && !fs.existsSync(version.versionDir(g, newId)));
+    }
+
     // ================= NeoForge =================
     {
       const g = tmp('neo-conflict');
@@ -636,6 +791,82 @@ const quiltProfile = {
       } catch (e) { err = e.message; }
       ok('NeoForge 安装器生成的版本 JSON 根节点非对象时给出明确错误并清理半成品',
         /安装器生成的版本 JSON 格式不正确（1\.21\.1-NeoForge 21\.1\.209\.json 根节点必须是对象）/.test(err) && versionNames(g).length === 0);
+    }
+
+    {
+      const g = tmp('neo-incomplete');
+      writeVersion(g, '1.21.1', { type: 'release', mainClass: 'net.minecraft.client.main.Main' });
+      const badDir = version.versionDir(g, '1.21.1-NeoForge 21.1.209');
+      fs.mkdirSync(badDir, { recursive: true });
+      fs.writeFileSync(path.join(badDir, 'partial.txt'), 'PARTIAL', 'utf8');
+      let fetchCalls = 0;
+      let downloadCalls = 0;
+      const m = loadLoaders({ fetchJson: async () => { fetchCalls++; return []; }, downloadFile: async () => { downloadCalls++; } });
+      let err = '';
+      try {
+        await m.forge.installNeoForge({ mcVersion: '1.21.1', neoVersion: '21.1.209', gameDir: g, javaPath: 'java' });
+      } catch (e) { err = e.message; }
+      ok('NeoForge 自动命名目录残缺时不误判为已安装复用，不请求列表也不下载安装器',
+        /已存在但不完整/.test(err) && fetchCalls === 0 && downloadCalls === 0
+          && fs.readFileSync(path.join(badDir, 'partial.txt'), 'utf8') === 'PARTIAL');
+    }
+
+    {
+      const g = tmp('neo-no-output-keep-existing-forge');
+      writeVersion(g, '1.20.1', { type: 'release', mainClass: 'net.minecraft.client.main.Main' });
+      const oldId = '1.20.1-forge-47.1.105';
+      const oldDir = writeVersion(g, oldId, { type: 'forge', inheritsFrom: '1.20.1', mainClass: 'x' }, 'jar');
+      fs.writeFileSync(path.join(oldDir, 'old-forge-marker.txt'), 'OLD', 'utf8');
+      const m = loadLoaders({
+        fetchJson: async () => { throw new Error('mirror down'); },
+        fetchText: async () => { throw new Error('official down'); },
+        downloadFile: async (url, dest) => {
+          fs.mkdirSync(path.dirname(dest), { recursive: true });
+          fs.writeFileSync(dest, 'fake-neoforge-installer');
+          return { bytes: 22 };
+        },
+        spawn: makeFakeSpawn(({ proc }) => { proc.stdout.write('Installed nothing new\n'); return 0; }),
+      });
+      let err = '';
+      try {
+        await m.forge.installNeoForge({ mcVersion: '1.20.1', neoVersion: '47.1.105', gameDir: g, javaPath: 'java' });
+      } catch (e) { err = e.message; }
+      ok('NeoForge 安装器退出成功但未生成新目录时不会把已有 Forge 目录改名为 NeoForge',
+        /没有生成本轮新的 NeoForge 版本目录/.test(err)
+          && fs.readFileSync(path.join(oldDir, 'old-forge-marker.txt'), 'utf8') === 'OLD'
+          && !fs.existsSync(version.versionDir(g, '1.20.1-NeoForge 47.1.105'))
+          && isBaseInstalled(g, '1.20.1'));
+    }
+    {
+      const g = tmp('neo-fallback-new-only');
+      writeVersion(g, '1.20.1', { type: 'release', mainClass: 'net.minecraft.client.main.Main' });
+      const oldId = '1.20.1-forge-47.1.105';
+      const oldDir = writeVersion(g, oldId, { type: 'forge', inheritsFrom: '1.20.1', mainClass: 'x' }, 'jar');
+      fs.writeFileSync(path.join(oldDir, 'old-forge-marker.txt'), 'OLD', 'utf8');
+      const newId = '1.20.1-forge-47.1.105-new';
+      const m = loadLoaders({
+        fetchJson: async () => { throw new Error('mirror down'); },
+        fetchText: async () => { throw new Error('official down'); },
+        downloadFile: async (url, dest) => {
+          fs.mkdirSync(path.dirname(dest), { recursive: true });
+          fs.writeFileSync(dest, 'fake-neoforge-installer');
+          return { bytes: 22 };
+        },
+        spawn: makeFakeSpawn(({ args, proc }) => {
+          const dir = writeVersion(args[3], newId, { type: 'forge', inheritsFrom: '1.20.1', mainClass: 'x' }, 'jar');
+          fs.writeFileSync(path.join(dir, 'new-neo-marker.txt'), 'NEW', 'utf8');
+          proc.stdout.write('Installed ' + newId + '\n');
+          return 0;
+        }),
+      });
+      const r = await m.forge.installNeoForge({ mcVersion: '1.20.1', neoVersion: '47.1.105', gameDir: g, javaPath: 'java' });
+      const targetId = '1.20.1-NeoForge 47.1.105';
+      const targetDir = version.versionDir(g, targetId);
+      ok('NeoForge 1.20.1 兜底探测只重命名本轮新生成的 Forge 命名目录，保留用户原有 Forge 版本',
+        r.id === targetId && fs.existsSync(path.join(targetDir, 'new-neo-marker.txt'))
+          && !fs.existsSync(path.join(targetDir, 'old-forge-marker.txt'))
+          && fs.readFileSync(path.join(oldDir, 'old-forge-marker.txt'), 'utf8') === 'OLD'
+          && !fs.existsSync(version.versionDir(g, newId)));
     }
 
     // ================= NeoForge 26.x 版本列表 =================

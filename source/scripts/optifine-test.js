@@ -229,6 +229,19 @@ async function runCase(opts = {}) {
           && !fs.existsSync(path.join(c.gameDir, 'libraries', 'optifine')));
     }
 
+    // 3.1) 自定义名称目标已存在：不先安装原版、不下载安装器、不启动安装器
+    {
+      const c = await runCase({ baseExists: false, name: 'My OptiFine', existingTarget: 'My OptiFine' });
+      const dir = version.versionDir(c.gameDir, 'My OptiFine');
+      ok('OptiFine 自定义名称冲突在安装原版与下载安装器前拒绝',
+        c.error && /版本「My OptiFine」已存在/.test(c.error.message)
+          && c.installCalls === 0 && c.urls.length === 0 && c.spawnCalls === 0
+          && !fs.existsSync(version.versionDir(c.gameDir, MC))
+          && fs.readFileSync(path.join(dir, 'user-marker.txt'), 'utf8') === 'keep'
+          && fs.readFileSync(path.join(dir, 'My OptiFine.jar'), 'utf8') === 'old-jar'
+          && !fs.existsSync(path.join(dir, '.pcl2_install.json')));
+    }
+
     // 4) 安装器生成的 JSON 语法损坏
     {
       const c = await runCase({ fixture: { jsonText: '{bad json' } });

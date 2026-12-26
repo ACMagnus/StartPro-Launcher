@@ -306,6 +306,39 @@ function runInstaller(java, installerJar, gameDir, onLog, onProgress) {
   });
 }
 
+/** 只列出本轮安装新出现的版本目录，安装器退出码 0 但未产出时不能误认领用户已有的 Forge 目录 */
+function listNewVersionDirs(gameDir, before) {
+  const dir = path.join(gameDir, 'versions');
+  let names = [];
+  try { names = fs.readdirSync(dir); } catch { return []; }
+  return names.filter((d) => !before.has(d));
+}
+
+function newestMatchingDir(gameDir, names, test) {
+  const hits = [];
+  for (const d of names) {
+    if (!test(d)) continue;
+    try {
+      const st = fs.statSync(path.join(gameDir, 'versions', d));
+      if (st.isDirectory()) hits.push({ d, mtime: st.mtimeMs });
+    } catch {}
+  }
+  hits.sort((a, b) => b.mtime - a.mtime);
+  return hits[0] ? hits[0].d : '';
+}
+
+/** 判断目标版本目录是否存在、是否为带有效版本 JSON 的完整版本；残缺目录不能当成“已安装”复用 */
+function inspectVersionTarget(gameDir, id) {
+  const dir = versionDir(gameDir, id);
+  if (!fs.existsSync(dir)) return { exists: false, complete: false };
+  try {
+    const json = JSON.parse(fs.readFileSync(path.join(dir, `${id}.json`), 'utf8'));
+    return { exists: true, complete: !!json && typeof json === 'object' && !Array.isArray(json) };
+  } catch {
+    return { exists: true, complete: false };
+  }
+}
+
 /** 把 installer 生成的版本目录改成 PCL2 风格 */
 async function renameInstalled(gameDir, fromId, toId, loaderTag) {
   const from = versionDir(gameDir, fromId);
@@ -353,8 +386,10 @@ async function installForge(opts) {
   const autoTarget = `${mcVersion}-Forge ${forgeVersion}`;
   const targetId = sanitizeVersionName(name, autoTarget) || autoTarget;
   if (targetId === mcVersion) throw new Error('安装后名称不能与原版版本相同');
-  const existing = fs.existsSync(versionDir(gameDir, targetId));
-  if (existing && targetId !== autoTarget) throw new Error(`版本「${targetId}」已存在，请先删除或换一个名称`);
+  const targetState = inspectVersionTarget(gameDir, targetId);
+  if (targetState.exists && targetId !== autoTarget) throw new Error(`版本「${targetId}」已存在，请先删除或换一个名称`);
+  if (targetState.exists && !targetState.complete) throw new Error(`版本「${targetId}」已存在但不完整（缺少有效版本 JSON），请先删除或换一个名称`);
+  const existing = targetState.exists && targetState.complete;
 
   const before = snapshotVersionIds(gameDir);
   try {
@@ -382,27 +417,16 @@ async function installForge(opts) {
     }
 
     const installedId = `${mcVersion}-forge-${forgeVersion}`;
-    // 1.13+ installer 可能生成 neoforge/forge 两种命名，做一次兜底探测
+    // 1.13+ installer 可能生成 neoforge/forge 两种命名，仅在本次新产生的目录里探测，避免认领已有的 Forge 版本目录
+    const newDirs = listNewVersionDirs(gameDir, before);
     const candidates = [installedId, `${mcVersion}-forge-${forgeVersion}-client`];
-    let found = null;
-    for (const c of candidates) {
-      if (fs.existsSync(versionDir(gameDir, c))) {
-        found = c;
-        break;
-      }
-    }
+    let found = candidates.find((c) => newDirs.includes(c)) || '';
     if (!found) {
-      // 扫描目录里最新的 forge 版本目录
-      const dir = path.join(gameDir, 'versions');
-      if (fs.existsSync(dir)) {
-        const hit = fs
-          .readdirSync(dir)
-          .filter((d) => d.startsWith(`${mcVersion}-forge-`) || d.startsWith(`forge-${mcVersion}-`))
-          .sort((a, b) => fs.statSync(path.join(dir, b)).mtimeMs - fs.statSync(path.join(dir, a)).mtimeMs)[0];
-        if (hit) found = hit;
-      }
+      found = newestMatchingDir(gameDir, newDirs, (d) => d.startsWith(`${mcVersion}-forge-`) || d.startsWith(`forge-${mcVersion}-`));
     }
-    if (!found) throw new Error('安装器执行完成，但没有找到生成的 Forge 版本目录');
+    if (!found || !fs.existsSync(versionDir(gameDir, found))) {
+      throw new Error('安装器执行完成，但没有生成本轮新的 Forge 版本目录（已有同名目录不会被认领）');
+    }
 
     const id = await renameInstalled(gameDir, found, targetId, 'forge');
     onProgress({ phase: 'finish', title: 'Forge 安装完成', detail: id, current: 1, total: 1 });
@@ -424,8 +448,10 @@ async function installNeoForge(opts) {
   const autoTarget = `${mcVersion}-NeoForge ${neoVersion}`;
   const targetId = sanitizeVersionName(name, autoTarget) || autoTarget;
   if (targetId === mcVersion) throw new Error('安装后名称不能与原版版本相同');
-  const existing = fs.existsSync(versionDir(gameDir, targetId));
-  if (existing && targetId !== autoTarget) throw new Error(`版本「${targetId}」已存在，请先删除或换一个名称`);
+  const targetState = inspectVersionTarget(gameDir, targetId);
+  if (targetState.exists && targetId !== autoTarget) throw new Error(`版本「${targetId}」已存在，请先删除或换一个名称`);
+  if (targetState.exists && !targetState.complete) throw new Error(`版本「${targetId}」已存在但不完整（缺少有效版本 JSON），请先删除或换一个名称`);
+  const existing = targetState.exists && targetState.complete;
 
   const before = snapshotVersionIds(gameDir);
   try {
@@ -455,23 +481,14 @@ async function installNeoForge(opts) {
       await fsp.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
     }
 
-    let generated = `neoforge-${neoVersion}`;
-    if (!fs.existsSync(versionDir(gameDir, generated))) {
-      // 1.20.1 的 NeoForge 安装器会沿用 Forge 命名
-      const dir = path.join(gameDir, 'versions');
-      const candidates = [];
-      if (fs.existsSync(dir)) {
-        for (const d of fs.readdirSync(dir)) {
-          if (d.startsWith(`${mcVersion}-forge-`) || d.startsWith(`forge-${mcVersion}-`)) {
-            candidates.push({ d, mtime: fs.statSync(path.join(dir, d)).mtimeMs });
-          }
-        }
-      }
-      candidates.sort((a, b) => b.mtime - a.mtime);
-      if (candidates.length) generated = candidates[0].d;
+    const newDirs = listNewVersionDirs(gameDir, before);
+    let generated = newDirs.includes(`neoforge-${neoVersion}`) ? `neoforge-${neoVersion}` : '';
+    if (!generated) {
+      // 1.20.1 的 NeoForge 安装器会沿用 Forge 命名；只认本轮新生成的目录，不能把用户已有 Forge 版本改名成 NeoForge
+      generated = newestMatchingDir(gameDir, newDirs, (d) => d.startsWith(`${mcVersion}-forge-`) || d.startsWith(`forge-${mcVersion}-`));
     }
-    if (!fs.existsSync(versionDir(gameDir, generated))) {
-      throw new Error(`安装器没有生成 NeoForge 版本目录`);
+    if (!generated || !fs.existsSync(versionDir(gameDir, generated))) {
+      throw new Error('安装器没有生成本轮新的 NeoForge 版本目录（已有目录不会被认领）');
     }
     const id = await renameInstalled(gameDir, generated, targetId, 'neoforge');
     onProgress({ phase: 'finish', title: 'NeoForge 安装完成', detail: id, current: 1, total: 1 });

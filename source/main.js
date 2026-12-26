@@ -1161,11 +1161,13 @@ function registerIpc() {
     sweepStaleVersionDeletes(gameDir);
     const locals = await versionMod.listLocalVersionsAsync(gameDir);
     const recent = new Map((config.get('versionList') || []).map((v) => [v.id, v.at]));
-    const byId = new Map(locals.map((v) => [v.id, v]));
+    // 统一走 baseVersionId：除了 inheritsFrom 继承链，还会读取重命名/复制原版时保留的 gameVersion 元数据
+    const baseCache = new Map();
     const baseOf = (v) => {
-      let cur = v;
-      for (let i = 0; i < 8 && cur && cur.inheritsFrom && byId.has(cur.inheritsFrom); i++) cur = byId.get(cur.inheritsFrom);
-      return cur && cur.inheritsFrom ? versionMod.baseVersionId(v.id, gameDir) : cur ? cur.id : v.id;
+      if (baseCache.has(v.id)) return baseCache.get(v.id);
+      const resolved = versionMod.baseVersionId(v.id, gameDir);
+      baseCache.set(v.id, resolved);
+      return resolved;
     };
     const rows = await Promise.all(
       locals.map(async (v) => {
@@ -1471,7 +1473,7 @@ function registerIpc() {
     if (!acc || acc.type !== 'msa' || !acc.accessToken) return { ok: false };
     try {
       const res = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.115' },
+        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.116' },
         signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) return { ok: false };
