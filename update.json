@@ -1,14 +1,14 @@
 {
-  "version": "1.5.113",
-  "notes": "基础版本安装失败后不再残留同名目录导致无法重试，Windows 精简 PATH 下注册表/where Java 探测改用绝对路径，局域网联机监听在 socket 出错后会立即关闭并释放 UDP 端口；引导器 0.2.10 内置回退刷新到 1.5.113，保留 D 盘优先、自动快捷方式、8 路并发、断点续传与失效锁回收。",
-  "url": "https://aka.doubaocdn.com/s/886hvJLgpf",
-  "sha256": "dcaf1c83d32d74e63690c9fad80dd289760ea94174eba49f5401fd90a20aeb5f",
-  "size": 105591829,
+  "version": "1.5.114",
+  "notes": "修复 Minecraft 26.x 新版本号的 Java 需求回退错误：26.1-snapshot-1（2025-12-16）起新版本正确识别 Java 25，全面检查与下载页提示不再误判为 Java 21；引导器 0.2.11 为桌面快捷方式 PowerShell 脚本写入 UTF-8 BOM，修复中文用户名/缓存路径下快捷方式可能创建失败的问题，内置回退刷新到 1.5.114。",
+  "url": "https://aka.doubaocdn.com/s/MvrIeSZ65z",
+  "sha256": "05f5af87af386f8a254621bf115dea8f8c1cf2fbccdf5aec73b63e90fc7e3556",
+  "size": 105593314,
   "publishedAt": "2026-12-26",
   "bootstrap": {
-    "version": "0.2.10",
-    "url": "https://aka.doubaocdn.com/s/u9ZF2XmQmS",
-    "sha256": "cdf30bc8527f08445b7963b017584570b610cd833da95c5a65b57a2197e41bcb",
-    "size": 5961728
+    "version": "0.2.11",
+    "url": "https://aka.doubaocdn.com/s/35VrdbHRw0",
+    "sha256": "75e5f28caff034b99b3e2f9219e1630ef83b098ebc5f8ffe5408c01839107c9c",
+    "size": 5962240
   }
 }
