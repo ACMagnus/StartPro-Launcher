@@ -506,6 +506,31 @@ async function installJavaUnlocked(major, opts = {}) {
   return { ...info, dir, cached: false };
 }
 
+/** 按 Minecraft 新版本号/快照名推断 Java 大版本（26.1-snapshot-1 起改为 Java 25） */
+function inferJavaMajorFromVersionId(versionId) {
+  const s = String(versionId || '').trim();
+  if (/^2[6-9](?:\.|w)/i.test(s)) return 25;
+  if (/^25w/i.test(s)) return 21;
+  const m = /^1\.(\d+)(?:\.(\d+))?/.exec(s);
+  if (!m) return 0;
+  const minor = Number(m[1]);
+  const patch = Number(m[2] || 0);
+  if (minor >= 21) return 21; // 1.21.x
+  if (minor === 20) return patch >= 5 ? 21 : 17; // 1.20.5+
+  if (minor >= 17) return 17;
+  return 8;
+}
+
+/** 按发布日期推断 Java 大版本：26.1-snapshot-1（2025-12-16）起需要 Java 25 */
+function inferJavaMajorFromRelease(releaseTime) {
+  const t = new Date(releaseTime).getTime();
+  if (!Number.isFinite(t)) return 0;
+  if (t >= Date.UTC(2025, 11, 16)) return 25; // 26.1-snapshot-1 / 26.x
+  if (t >= Date.UTC(2024, 3, 23)) return 21; // 1.20.5
+  if (t >= Date.UTC(2021, 5, 8)) return 17; // 1.17
+  return 8;
+}
+
 /** 根据版本 JSON 判断所需 Java 大版本 */
 async function requiredJava(versionId, gameDir) {
   const { mergeVersionJson } = require('./version');
@@ -518,9 +543,10 @@ async function requiredJava(versionId, gameDir) {
   if (json && json.javaVersion && json.javaVersion.majorVersion) {
     return { major: json.javaVersion.majorVersion, source: 'version-json', component: json.javaVersion.component || '' };
   }
-  // 回退：按发布日期推断
+  // 回退：先按版本号/快照名推断（无需联网，26.x 与 1.20/1.17 等都能准确命中）
   let releaseTime = json && json.releaseTime;
-  if (!releaseTime) {
+  const byId = inferJavaMajorFromVersionId(versionId);
+  if (!releaseTime && !byId) {
     try {
       const manifest = await fetchJson('https://launchermeta.mojang.com/mc/game/version_manifest_v2.json');
       const v = (manifest.versions || []).find((x) => x.id === versionId);
@@ -529,13 +555,12 @@ async function requiredJava(versionId, gameDir) {
       /* ignore */
     }
   }
-  let major = 8;
   if (releaseTime) {
-    const t = new Date(releaseTime).getTime();
-    if (t >= Date.UTC(2024, 3, 23)) major = 21; // 1.20.5
-    else if (t >= Date.UTC(2021, 5, 8)) major = 17; // 1.17
+    const byRelease = inferJavaMajorFromRelease(releaseTime);
+    if (byRelease) return { major: byRelease, source: 'release-time' };
   }
-  return { major, source: 'release-time' };
+  if (byId) return { major: byId, source: 'version-id' };
+  return { major: 8, source: 'fallback' };
 }
 
 /** 从候选列表中挑选最合适的 Java：精确匹配优先，其次选择版本号最低的兼容 Java（避免 1.17 误用 Java 21） */
@@ -565,4 +590,4 @@ async function pickJavaFor(versionId, gameDir, settingsJava, rootDir) {
   return { required: req, java: fit, list };
 }
 
-module.exports = { platformSpec, javaCatalog, javaPackage, mirrorJavaPackage, parseMirrorListing, mirrorChecksumUrl, installJava, installedJava, requiredJava, pickJavaFor, pickBestJava, javaRoot, findJavaExe, extractCommand, extractZip: unzip };
+module.exports = { platformSpec, javaCatalog, javaPackage, mirrorJavaPackage, parseMirrorListing, mirrorChecksumUrl, installJava, installedJava, requiredJava, inferJavaMajorFromVersionId, inferJavaMajorFromRelease, pickJavaFor, pickBestJava, javaRoot, findJavaExe, extractCommand, extractZip: unzip };

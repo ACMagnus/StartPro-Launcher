@@ -41,6 +41,34 @@ async function main() {
   ok('同时存在 Java 21 与 Java 25 时仍优先最低兼容版本 Java 21，不误选 Java 25',
     pickBestJava([{ major: 25 }, { major: 21 }], 21).major === 21);
 
+  // 0.05 26.x 新版本号需要 Java 25：无 javaVersion 字段的版本 JSON 与未安装版本都要准确推断
+  const emptyGame = path.join(root, 'java-req-empty');
+  fs.mkdirSync(emptyGame, { recursive: true });
+  const req26 = await java.requiredJava('26.4.1', emptyGame);
+  const reqSnap = await java.requiredJava('26w14a', emptyGame);
+  ok('未安装的 26.4.1 直接按版本号推断 Java 25（不再误判 Java 21）', req26.major === 25 && req26.source === 'version-id');
+  ok('26w14a 新格式快照同样推断 Java 25', reqSnap.major === 25 && reqSnap.source === 'version-id');
+  const reqLocal = async (id, releaseTime) => {
+    const g = path.join(root, 'java-req-' + id.replace(/[^0-9a-z]/gi, '_'));
+    const d = path.join(g, 'versions', id);
+    fs.mkdirSync(d, { recursive: true });
+    fs.writeFileSync(path.join(d, id + '.json'), JSON.stringify({ id, type: 'release', releaseTime, libraries: [], arguments: { game: [], jvm: [] } }));
+    fs.writeFileSync(path.join(d, id + '.jar'), 'x');
+    return java.requiredJava(id, g);
+  };
+  const local26 = await reqLocal('26.4.1', '2026-12-17T14:36:40+00:00');
+  const local121 = await reqLocal('1.21.11', '2025-12-09T12:23:30+00:00');
+  const local1204 = await reqLocal('1.20.4', '2023-12-07T12:56:20+00:00');
+  ok('本地 26.4.1 JSON 缺少 javaVersion 时按发布日期推断 Java 25', local26.major === 25 && local26.source === 'release-time');
+  ok('1.21.11 仍推断 Java 21，1.20.4 仍推断 Java 17', local121.major === 21 && local1204.major === 17);
+  ok('Java 25 发布日期边界为 2025-12-16（26.1-snapshot-1），前一天仍为 Java 21',
+    java.inferJavaMajorFromRelease('2025-12-16T00:00:00Z') === 25
+      && java.inferJavaMajorFromRelease('2025-12-15T23:59:59Z') === 21);
+  ok('旧版本推断保持正确：1.20.5→21、1.17→17、1.16.5→8',
+    java.inferJavaMajorFromVersionId('1.20.5') === 21
+      && java.inferJavaMajorFromVersionId('1.17') === 17
+      && java.inferJavaMajorFromVersionId('1.16.5') === 8);
+
   // 0.1 镜像目录解析：识别当前平台最新 JDK 压缩包，排除 msi/debugimage/sources 并选最高版本
   const mirrorHtml = [
     '<a href="OpenJDK21U-jdk_x64_windows_hotspot_21.0.13.1_2.msi">OpenJDK21U-jdk_x64_windows_hotspot_21.0.13.1_2.msi</a>',

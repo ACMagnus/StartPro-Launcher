@@ -1157,6 +1157,22 @@ func TestDesktopShortcutScriptQuotesApostrophes(t *testing.T) {
 	}
 }
 
+func TestPowerShellScriptHasUTF8BOM(t *testing.T) {
+	script := desktopShortcutScript(
+		`C:\Users\城城\AppData\Local\StartPro Bootstrap\StartProBootstrap.exe`,
+		`C:\Users\城城\AppData\Local\StartPro Bootstrap\app-1.5.114\StartPro Launcher.exe`,
+		`C:\Users\城城\AppData\Local\StartPro Bootstrap`,
+		`C:\Users\城城\AppData\Local\StartPro Bootstrap\shortcut.txt`,
+	)
+	b := powershellScriptBytes(script)
+	if !bytes.HasPrefix(b, []byte{0xEF, 0xBB, 0xBF}) {
+		t.Fatalf("PowerShell script must start with UTF-8 BOM so Windows PowerShell 5.1 parses non-ASCII paths: % x", b[:min(len(b), 8)])
+	}
+	if string(b[3:]) != script || !strings.Contains(script, "城城") {
+		t.Fatalf("BOM must be prepended without changing script content")
+	}
+}
+
 func TestPowerShellResolution(t *testing.T) {
 	if got := systemRootFromEnv(func(string) string { return "" }); got != `C:\Windows` {
 		t.Fatalf("empty root=%q", got)
@@ -1200,7 +1216,7 @@ func TestShortcutAlreadyValid(t *testing.T) {
 	dir := t.TempDir()
 	lnk := filepath.Join(dir, "StartPro Launcher.lnk")
 	target := filepath.Join(dir, "StartProBootstrap.exe")
-	iconDir := filepath.Join(dir, "app-1.5.113")
+	iconDir := filepath.Join(dir, "app-1.5.114")
 	if err := os.MkdirAll(iconDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -1223,7 +1239,7 @@ func TestShortcutAlreadyValid(t *testing.T) {
 	if shortcutAlreadyValid(marker, filepath.Join(dir, "Other.exe"), icon) {
 		t.Fatal("different target must be invalid")
 	}
-	oldIconDir := filepath.Join(dir, "app-1.5.112")
+	oldIconDir := filepath.Join(dir, "app-1.5.113")
 	if err := os.MkdirAll(oldIconDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -1232,7 +1248,7 @@ func TestShortcutAlreadyValid(t *testing.T) {
 	if shortcutAlreadyValid(marker, target, oldIcon) {
 		t.Fatal("icon from previous app version must invalidate the cached shortcut")
 	}
-	// 升级流程：旧快捷方式 marker 指向 app-1.5.112，清理旧缓存并写入新 marker 后应判定有效。
+	// 升级流程：旧快捷方式 marker 指向 app-1.5.113，清理旧缓存并写入新 marker 后应判定有效。
 	_ = os.WriteFile(marker, []byte(target+"\r\n"+lnk+"\r\n"+oldIcon+"\r\n"), 0o644)
 	if shortcutAlreadyValid(marker, target, icon) {
 		t.Fatal("marker recorded with old version icon must trigger shortcut rebuild")
@@ -1252,7 +1268,7 @@ func TestShortcutAlreadyValid(t *testing.T) {
 		t.Fatal("missing icon file must be invalid")
 	}
 	_ = os.WriteFile(icon, []byte("exe"), 0o644)
-	// 0.2.9 及更早版本只写目标与 lnk 两行，升级到 0.2.10 后必须重写一次以补上图标路径。
+	// 0.2.9 及更早版本只写目标与 lnk 两行，升级到 0.2.11 后必须重写一次以补上图标路径。
 	_ = os.WriteFile(marker, []byte(target+"\r\n"+lnk+"\r\n"), 0o644)
 	if shortcutAlreadyValid(marker, target, icon) {
 		t.Fatal("legacy two-line marker without icon must be invalid")

@@ -49,7 +49,7 @@ func ensureDesktopEntry(cfg config, appPath string) error {
 	}
 	script := desktopShortcutScript(target, icon, cfg.Home, marker)
 	ps1 := filepath.Join(cfg.Home, ".create-shortcut.ps1")
-	if err := os.WriteFile(ps1, []byte(script), 0o644); err != nil {
+	if err := os.WriteFile(ps1, powershellScriptBytes(script), 0o644); err != nil {
 		return err
 	}
 	defer os.Remove(ps1)

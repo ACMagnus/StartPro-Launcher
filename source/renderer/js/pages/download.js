@@ -366,13 +366,15 @@
   }
 
   /* ---------------------- 自动安装 ---------------------- */
-  /** 由版本发布日期推断所需 Java（与官方 javaVersion 一致：1.20.5→21，1.17→17） */
+  /** 由版本发布日期/版本号推断所需 Java（与官方 javaVersion 一致：26.1-snapshot-1→25，1.20.5→21，1.17→17） */
   function javaNeeded(pd, gv) {
     const v = (pd.gameVersions || []).find((x) => x.id === gv);
     if (v && v.javaVersion && v.javaVersion.majorVersion) return v.javaVersion.majorVersion;
     const t = v && v.releaseTime ? new Date(v.releaseTime).getTime() : 0;
+    if (t >= Date.UTC(2025, 11, 16)) return 25;
     if (t >= Date.UTC(2024, 3, 23)) return 21;
     if (t >= Date.UTC(2021, 5, 8)) return 17;
+    if (/^2[6-9](?:\.|w)/i.test(String(gv || ''))) return 25;
     return 8;
   }
 

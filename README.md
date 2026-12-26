@@ -2,15 +2,15 @@
 
 StartPro Launcher（简称 SPL）是以 Plain Craft Launcher 2（PCL2）界面为蓝本的开源 Minecraft 启动器：**布局与配色按 PCL2 实机截图逐页对齐**，底层是真实的 Mojang 下载与启动流程，而不是只有外壳的演示页。
 
-Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.113**。
+Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.114**。
 
 作者：**竹下一刀魂**。
 
 ## 快速开始
 
-**Windows 用户（不需要 Node.js）**：优先下载约 5.7 MB 的轻量引导器 `StartPro-Bootstrap-0.2.10.exe`，双击后自动下载并校验完整运行时，Windows 默认优先解压到 `D:\StartPro Bootstrap`（D 盘不可写时回退 `%LOCALAPPDATA%`），自动创建桌面快捷方式并启动（首次约 100 MB，之后直接启动本地缓存）；也可以下载完整 Windows 包，解压后双击 `start.bat` 或 `StartPro Launcher.exe` 使用，不安装 Node、不装 npm、不联网拉依赖。
+**Windows 用户（不需要 Node.js）**：优先下载约 5.7 MB 的轻量引导器 `StartPro-Bootstrap-0.2.11.exe`，双击后自动下载并校验完整运行时，Windows 默认优先解压到 `D:\StartPro Bootstrap`（D 盘不可写时回退 `%LOCALAPPDATA%`），自动创建桌面快捷方式并启动（首次约 100 MB，之后直接启动本地缓存）；也可以下载完整 Windows 包，解压后双击 `start.bat` 或 `StartPro Launcher.exe` 使用，不安装 Node、不装 npm、不联网拉依赖。
 
-轻量引导器（当前 0.2.10）源码位于 `bootstrap/`（Go 标准库实现，无第三方依赖），支持 `-prepare`（只准备缓存）、`-check`（检查缓存是否就绪）、`-dir <目录>`、`-parallel <N>`（分片并发数，`1` 为单连接）与 `-version`；Windows 默认优先使用 `D:\StartPro Bootstrap`（不存在/不可写回退 `%LOCALAPPDATA%\StartPro Bootstrap`），启动前把自身复制为缓存根目录的稳定入口 `StartProBootstrap.exe` 并自动创建/修复桌面 `StartPro Launcher.lnk`。它并行读取下载站 `update.json` 与仓库 raw 备用清单并采用较新版本，默认 8 路分片并发，单个分片失败只重试该分片并保留已写入前缀，进程中断后下次从断点续传；服务器不支持 Range 时自动回退单连接，并支持 CDN 回退 GitHub Release、上次清单缓存与内置版本回退，升级就绪后自动清理旧版本缓存。详见 `bootstrap/README.md`。
+轻量引导器（当前 0.2.11）源码位于 `bootstrap/`（Go 标准库实现，无第三方依赖），支持 `-prepare`（只准备缓存）、`-check`（检查缓存是否就绪）、`-dir <目录>`、`-parallel <N>`（分片并发数，`1` 为单连接）与 `-version`；Windows 默认优先使用 `D:\StartPro Bootstrap`（不存在/不可写回退 `%LOCALAPPDATA%\StartPro Bootstrap`），启动前把自身复制为缓存根目录的稳定入口 `StartProBootstrap.exe` 并自动创建/修复桌面 `StartPro Launcher.lnk`。它并行读取下载站 `update.json` 与仓库 raw 备用清单并采用较新版本，默认 8 路分片并发，单个分片失败只重试该分片并保留已写入前缀，进程中断后下次从断点续传；服务器不支持 Range 时自动回退单连接，并支持 CDN 回退 GitHub Release、上次清单缓存与内置版本回退，升级就绪后自动清理旧版本缓存。详见 `bootstrap/README.md`。
 
 源码开发才需要 Node：解压源码后双击 `start.bat`，首次通过 npmmirror 安装 Electron。终端用户请用完整应用包里的 `start.bat`，源码目录的 `start.bat` 仅开发用。
 
@@ -192,6 +192,18 @@ npm run dist          # 当前系统出安装包；--win / --mac / --linux 可�
 ```
 
 `package.json` 里已写好 `build` 配置（Windows NSIS、macOS dmg、Linux AppImage）。
+
+## v1.5.114 优化：26.x 版本正确识别 Java 25，修复新版安装与诊断提示
+
+- 修复 Minecraft 26.x 新版本号的 Java 需求回退错误：官方 26.1-snapshot-1（2025-12-16）起的版本 JSON 均标注 Java 25（如 26.4.1 为 java-runtime-epsilon/25），但旧回退逻辑仅按 2024 年阈值返回 Java 21。现在 `core/java.js` 新增 `inferJavaMajorFromVersionId`（26.x / 26wxxa→25，1.21.x→21，1.20.5+→21，1.17+→17）与 `inferJavaMajorFromRelease`（2025-12-16 起→25），`requiredJava` 先读版本 JSON 的 `javaVersion`，缺失时按版本号/发布日期推断，不再把未安装的 26.x 误判为 Java 21；修复 Forge/NeoForge/OptiFine 在基础版本未安装时提前选错 Java、启动前自动下载错误 JDK 的问题。
+- 修复全面检查与下载页同步残留的同一阈值问题：`core/diagnostics.js` 的 `requiredJava` 复用版本号推断，26.4.1 / 26w14a 返回 25；`renderer/js/pages/download.js` 的 `javaNeeded` 增加 2025-12-16→25 阈值与 26.x 版本号兜底，自动安装页对 26.3 等新版提示“需要 Java 25”而不是 Java 21。
+- 测试：`scripts/java-test.js` 新增 7 项（未安装 26.4.1/26w14a、无 javaVersion 的本地 26.4.1 JSON、1.21.11/1.20.4 保持 21/17、2025-12-16 边界、旧版 1.20.5/1.17/1.16.5）37/37 通过；`scripts/diagnostics-test.js` 增加 26.4.1/26.3/26w14a 等 8 组 Java 需求断言并通过；`scripts/ui-smoke.js` 新增“26.x 原版安装提示 Java 25”步骤，界面冒烟全部通过；32 组离线回归 991 条 PASS、92 个 JS 文件 `node --check` 失败 0。
+
+## 引导器 0.2.11：快捷方式 PowerShell 脚本写入 UTF-8 BOM
+
+- 修复中文用户名/路径下桌面快捷方式可能创建失败的问题：`platform_windows.go` 生成的 `.create-shortcut.ps1` 原先以无 BOM 的 UTF-8 写入，Windows PowerShell 5.1 按系统 ANSI 代码页解析会把路径中的中文解成乱码（例如 D 盘不可写回退到 `C:\Users\城城\AppData\Local\StartPro Bootstrap` 时）。现在新增 `powershellScriptBytes` 为脚本前置 UTF-8 BOM，再交给 PowerShell 执行；目标、工作目录、图标与 marker 路径可正确解析。
+- 保留 0.2.10 的 Windows 默认 `D:\StartPro Bootstrap`（不可写回退 `%LOCALAPPDATA%`）、稳定入口 `StartProBootstrap.exe`、绝对 PowerShell 路径、升级后快捷方式图标刷新、8 路分片并发、断点续传、失效锁回收与双源清单；内置回退刷新为 1.5.114。
+- 测试：`bootstrap/main_test.go` 新增 `TestPowerShellScriptHasUTF8BOM`（含中文路径的脚本以 EF BB BF 开头且内容不变），Go 全部用例通过 `go test -race -count=1 ./...` 与 `go vet`。
 
 ## v1.5.113 优化：基础版本安装失败可重试，局域网监听与 Java 探测更稳定
 

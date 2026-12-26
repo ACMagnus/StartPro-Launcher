@@ -10,17 +10,21 @@ const os = require('os');
 const { listLocalVersions, versionDir, readVersionJson, mergeVersionJson, baseVersionId } = require('./version');
 const { rulesAllow, libraryArtifact, nativeArtifact, uniqLibraries } = require('./install');
 const { detectJavaList, probeJava, resolveClientJar, javaFits } = require('./launch');
+const { inferJavaMajorFromVersionId } = require('./java');
 
 function nowIso() { return new Date().toISOString(); }
 
 function requiredJava(versionId) {
-  const m = /^(\d+)\.(\d+)/.exec(String(versionId || ''));
+  const s = String(versionId || '').trim();
+  const byId = inferJavaMajorFromVersionId(s);
+  if (byId) return byId; // 26.x / 26wxxa → 25，1.20.5+ / 1.21.x → 21，1.17+ → 17，旧版 → 8
+  const m = /^(\d+)\.(\d+)/.exec(s);
   if (!m) return 21;
   const major = Number(m[1]);
   const minor = Number(m[2]);
   if (major > 1) return 21;
   if (minor >= 21) return 21;
-  if (minor === 20) return /^1\.20\.[0-4]/.test(String(versionId)) ? 17 : 21;
+  if (minor === 20) return /^1\.20\.[0-4]/.test(s) ? 17 : 21;
   if (minor >= 17) return 17;
   return 8;
 }
@@ -40,7 +44,7 @@ async function checkDisk(dir) {
 async function ping(url) {
   const started = Date.now();
   try {
-    const res = await fetch(url, { headers: { 'User-Agent': 'StartPro/1.5.113' }, signal: AbortSignal.timeout(6000) });
+    const res = await fetch(url, { headers: { 'User-Agent': 'StartPro/1.5.114' }, signal: AbortSignal.timeout(6000) });
     try { if (res.body && res.body.cancel) await res.body.cancel(); } catch {}
     return { ok: res.ok, status: res.status, ms: Date.now() - started };
   } catch (e) {

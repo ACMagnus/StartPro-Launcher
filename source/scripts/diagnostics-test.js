@@ -6,7 +6,7 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const { runDiagnostics } = require('../core/diagnostics');
+const { runDiagnostics, requiredJava } = require('../core/diagnostics');
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ps-diag-'));
 const gameDir = path.join(root, 'game');
@@ -144,6 +144,9 @@ fs.writeFileSync(path.join(nativeMissingDir, '1.8.9-diag.jar'), validJar);
   }
   if (bad.ok) { console.error('缺库版本不应通过'); failed++; }
   if (!legacyJava || legacyJava.status !== 'pass') { console.error('Java 17 版本使用 Java 21 时不应误报 Java 不匹配'); failed++; }
+  const javaReqCases = [['26.4.1', 25], ['26.3', 25], ['26w14a', 25], ['1.21.11', 21], ['1.20.5', 21], ['1.20.4', 17], ['1.17.1', 17], ['1.16.5', 8]];
+  const javaReqBad = javaReqCases.filter(([id, want]) => requiredJava(id) !== want);
+  if (javaReqBad.length) { console.error('Java 需求回退推断错误：', javaReqBad.map(([id, want]) => id + ' 应为 ' + want + ' 实为 ' + requiredJava(id))); failed++; }
   if (!nativeDiagLib || nativeDiagLib.status !== 'fail' || !nativeDiagLib.detail.includes(path.basename(nativeArtifactPath))) {
     console.error('未识别缺失的 natives 分类器 jar：', nativeDiagLib && nativeDiagLib.detail);
     failed++;

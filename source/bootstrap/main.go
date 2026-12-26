@@ -28,7 +28,7 @@ import (
 )
 
 const (
-	bootstrapVersion  = "0.2.10"
+	bootstrapVersion  = "0.2.11"
 	defaultParallel   = 8
 	maxParallel       = 16
 	segmentMinSize    = int64(8 * 1024 * 1024)
@@ -37,10 +37,10 @@ const (
 	tempStaleAfter    = time.Hour
 	payloadStaleAfter = 2 * time.Hour
 	// 以下为内置回退版本：线上版本清单不可达时使用，保证离线缓存可启动、已知版本可下载。
-	launcherVersion = "1.5.113"
-	payloadSize     = int64(105591829)
-	payloadSHA256   = "dcaf1c83d32d74e63690c9fad80dd289760ea94174eba49f5401fd90a20aeb5f"
-	payloadTopDir   = "StartPro-Launcher-1.5.113"
+	launcherVersion = "1.5.114"
+	payloadSize     = int64(105593314)
+	payloadSHA256   = "05f5af87af386f8a254621bf115dea8f8c1cf2fbccdf5aec73b63e90fc7e3556"
+	payloadTopDir   = "StartPro-Launcher-1.5.114"
 	appExeName      = "StartPro Launcher.exe"
 	appAsarPath     = "resources/app.asar"
 	markerName      = ".startpro-ready"
@@ -58,8 +58,8 @@ var (
 	manifestURL         = "https://acmagnus.github.io/StartPro-Launcher/update.json"
 	manifestFallbackURL = "https://raw.githubusercontent.com/ACMagnus/StartPro-Launcher/main/update.json"
 	payloadURLs         = []string{
-		"https://aka.doubaocdn.com/s/886hvJLgpf",
-		"https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.113/StartPro-Launcher-1.5.113.zip",
+		"https://aka.doubaocdn.com/s/MvrIeSZ65z",
+		"https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.114/StartPro-Launcher-1.5.114.zip",
 	}
 )
 
@@ -208,6 +208,14 @@ $lnk.WindowStyle = 1
 $lnk.Save()
 [IO.File]::WriteAllLines(%s, @(%s, $path, %s), (New-Object Text.UTF8Encoding($false)))
 `, psQuote(target), psQuote(work), psQuote(icon+",0"), psQuote(marker), psQuote(target), psQuote(icon))
+}
+
+// powershellScriptBytes 给脚本加上 UTF-8 BOM，确保 Windows PowerShell 5.1 按 UTF-8 解析含中文用户名/路径的脚本。
+func powershellScriptBytes(script string) []byte {
+	out := make([]byte, 0, len(script)+3)
+	out = append(out, 0xEF, 0xBB, 0xBF)
+	out = append(out, script...)
+	return out
 }
 
 // shortcutAlreadyValid 通过上次脚本写入的 marker 快速判断快捷方式是否仍指向当前目标与当前版本的图标，且 lnk 存在，
