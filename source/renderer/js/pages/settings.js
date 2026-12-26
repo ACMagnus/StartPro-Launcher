@@ -456,7 +456,7 @@
           <button class="btn primary" data-install-java="21">Java 21（推荐）</button>
           <button class="btn" data-install-java="25">Java 25</button>
         </div>
-        <div class="tiny muted mt-8">下载后自动解压到启动器目录并设为默认，约 100–200 MB。</div>`,
+        <div class="tiny muted mt-8">下载后自动解压到启动器目录并设为默认，约 100–200 MB；Adoptium 官方源不可用时自动切换南京大学镜像。</div>`,
       footer: '<button class="btn primary" data-close>完成</button>',
       onMount: (wrap, close) => {
         let installing = false;

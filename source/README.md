@@ -2,15 +2,15 @@
 
 StartPro Launcher（简称 SPL）是以 Plain Craft Launcher 2（PCL2）界面为蓝本的开源 Minecraft 启动器：**布局与配色按 PCL2 实机截图逐页对齐**，底层是真实的 Mojang 下载与启动流程，而不是只有外壳的演示页。
 
-Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.108**。
+Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.109**。
 
 作者：**竹下一刀魂**。
 
 ## 快速开始
 
-**Windows 用户（不需要 Node.js）**：优先下载约 5.7 MB 的轻量引导器 `StartPro-Bootstrap-0.2.5.exe`，双击后自动下载并校验完整运行时，Windows 默认优先解压到 `D:\StartPro Bootstrap`（D 盘不可写时回退 `%LOCALAPPDATA%`），自动创建桌面快捷方式并启动（首次约 100 MB，之后直接启动本地缓存）；也可以下载完整 Windows 包，解压后双击 `start.bat` 或 `StartPro Launcher.exe` 使用，不安装 Node、不装 npm、不联网拉依赖。
+**Windows 用户（不需要 Node.js）**：优先下载约 5.7 MB 的轻量引导器 `StartPro-Bootstrap-0.2.6.exe`，双击后自动下载并校验完整运行时，Windows 默认优先解压到 `D:\StartPro Bootstrap`（D 盘不可写时回退 `%LOCALAPPDATA%`），自动创建桌面快捷方式并启动（首次约 100 MB，之后直接启动本地缓存）；也可以下载完整 Windows 包，解压后双击 `start.bat` 或 `StartPro Launcher.exe` 使用，不安装 Node、不装 npm、不联网拉依赖。
 
-轻量引导器（当前 0.2.5）源码位于 `bootstrap/`（Go 标准库实现，无第三方依赖），支持 `-prepare`（只准备缓存）、`-check`（检查缓存是否就绪）、`-dir <目录>`、`-parallel <N>`（分片并发数，`1` 为单连接）与 `-version`；Windows 默认优先使用 `D:\StartPro Bootstrap`（不存在/不可写回退 `%LOCALAPPDATA%\StartPro Bootstrap`），启动前把自身复制为缓存根目录的稳定入口 `StartProBootstrap.exe` 并自动创建/修复桌面 `StartPro Launcher.lnk`。它并行读取下载站 `update.json` 与仓库 raw 备用清单并采用较新版本，默认 8 路分片并发，单个分片失败只重试该分片并保留已写入前缀，进程中断后下次从断点续传；服务器不支持 Range 时自动回退单连接，并支持 CDN 回退 GitHub Release、上次清单缓存与内置版本回退，升级就绪后自动清理旧版本缓存。详见 `bootstrap/README.md`。
+轻量引导器（当前 0.2.6）源码位于 `bootstrap/`（Go 标准库实现，无第三方依赖），支持 `-prepare`（只准备缓存）、`-check`（检查缓存是否就绪）、`-dir <目录>`、`-parallel <N>`（分片并发数，`1` 为单连接）与 `-version`；Windows 默认优先使用 `D:\StartPro Bootstrap`（不存在/不可写回退 `%LOCALAPPDATA%\StartPro Bootstrap`），启动前把自身复制为缓存根目录的稳定入口 `StartProBootstrap.exe` 并自动创建/修复桌面 `StartPro Launcher.lnk`。它并行读取下载站 `update.json` 与仓库 raw 备用清单并采用较新版本，默认 8 路分片并发，单个分片失败只重试该分片并保留已写入前缀，进程中断后下次从断点续传；服务器不支持 Range 时自动回退单连接，并支持 CDN 回退 GitHub Release、上次清单缓存与内置版本回退，升级就绪后自动清理旧版本缓存。详见 `bootstrap/README.md`。
 
 源码开发才需要 Node：解压源码后双击 `start.bat`，首次通过 npmmirror 安装 Electron。终端用户请用完整应用包里的 `start.bat`，源码目录的 `start.bat` 仅开发用。
 
@@ -161,7 +161,7 @@ Java 自动安装：1.7.10 需要 Java 8 → 同样流程安装 jdk8u514（1.8.0
 
 ## 已知限制
 
-- Java 自动安装需要访问 `api.adoptium.net` 与 GitHub Releases（Temurin 托管在 GitHub）；网络不通时会返回明确错误，可改用本机已装 JDK。
+- Java 自动安装优先访问 `api.adoptium.net` 与 GitHub Releases；Adoptium 接口不可达时自动切换南京大学开源镜像站（`mirrors.nju.edu.cn/adoptium`）获取安装包并用官方 SHA-256 校验，两者均不可用时返回明确错误，也可改用本机已装 JDK。
 - `assets` 资源文件体积较大（数百 MB），安装过程默认按 96 并发下载，请留意磁盘占用与网络压力。
 - 联机页只负责「发现」，进入游戏仍需在多人游戏里粘贴地址。
 - 界面为静态复刻，没有 PCL2 的动画曲线与圆角窗口特效库。
@@ -192,6 +192,19 @@ npm run dist          # 当前系统出安装包；--win / --mac / --linux 可�
 ```
 
 `package.json` 里已写好 `build` 配置（Windows NSIS、macOS dmg、Linux AppImage）。
+
+## 引导器 0.2.6：内置回退刷新到 1.5.109
+
+- 内置回退版本刷新为 1.5.109（完整包 105,227,409 B、SHA-256 `10cf2106fb4f6c0b2eb4252e6c72dd0fb5aec1c09e7ab7aa6614d441a5d959bc`），下载地址为豆包 CDN `https://aka.doubaocdn.com/s/kKAE6CXf6x` 与 GitHub Release `v1.5.109` 双源；线上清单不可达时仍可下载并启动 1.5.109。
+- 保留 0.2.5 的 Windows 默认 `D:\StartPro Bootstrap`（不可写回退 `%LOCALAPPDATA%`）、自动创建/修复桌面快捷方式与稳定入口 `StartProBootstrap.exe`，以及 8 路分片并发、分片重试、断点续传、失效锁回收与双源清单。
+- 产物：`StartPro-Bootstrap-0.2.6.exe` 5,957,632 B，SHA-256 `d20a40b3322c9927013464483ae734b775a029d264c39cb048017024338e18d7`，CDN `https://aka.doubaocdn.com/s/Ma3gUMpYar`；Go bootstrap 32 个用例通过 `go test -race -count=1 ./...` 与 `go vet`，Linux 构建 `-version` 输出 `StartPro Bootstrap 0.2.6 (fallback payload 1.5.109)`。
+
+## v1.5.109 优化：Java 自动安装支持南京大学镜像回退与镜像优先下载
+
+- 修复缺少 Java 时自动安装在国内网络下失败的问题：`core/java.js` 原先只请求 `api.adoptium.net`，Adoptium 官方接口不可达时直接报「请求失败：fetch failed」并中止启动。现在官方接口失败会自动切换南京大学开源镜像站（`mirrors.nju.edu.cn/adoptium`）解析当前平台最新 Temurin JDK，并从镜像下载安装包继续完成启动。
+- 校验与下载加速：官方元数据可用时，若南京大学镜像存在同名同大小安装包，优先走国内镜像下载，仍使用 Adoptium 官方 SHA-256 校验；官方下载失败时会再次解析镜像回退，校验不通过不会使用损坏包；镜像取不到校验文件时会记录日志，并依赖 HTTPS、压缩包解压校验与 `java -version` 探测兜底。
+- 错误提示：官方源与镜像均不可用时，错误信息同时列出两个来源与失败原因，不再只有含糊的 `fetch failed`；设置 → 游戏 → Java 管理弹窗同步说明官方源不可用时自动切换南京大学镜像。
+- 测试：`scripts/java-test.js` 新增 8 项回归（镜像目录解析、校验地址推导、官方 API fetch failed 回退镜像完成安装并清理、官方可用时优先镜像下载且沿用官方校验、官方下载失败回退镜像、双源失败错误信息），Java 回归 31/31；32 组离线回归 992 项全部通过，184 步界面冒烟无 JS 异常。
 
 ## 引导器 0.2.5：Windows 默认解压到 D 盘并自动创建桌面快捷方式
 

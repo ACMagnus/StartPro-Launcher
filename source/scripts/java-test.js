@@ -12,6 +12,7 @@ const os = require('os');
 const path = require('path');
 const http = require('http');
 const crypto = require('crypto');
+const { execFileSync } = require('child_process');
 const assert = require('assert');
 const AdmZip = require('adm-zip');
 const java = require('../core/java');
@@ -40,6 +41,33 @@ async function main() {
   ok('同时存在 Java 21 与 Java 25 时仍优先最低兼容版本 Java 21，不误选 Java 25',
     pickBestJava([{ major: 25 }, { major: 21 }], 21).major === 21);
 
+  // 0.1 镜像目录解析：识别当前平台最新 JDK 压缩包，排除 msi/debugimage/sources 并选最高版本
+  const mirrorHtml = [
+    '<a href="OpenJDK21U-jdk_x64_windows_hotspot_21.0.13.1_2.msi">OpenJDK21U-jdk_x64_windows_hotspot_21.0.13.1_2.msi</a>',
+    '<a href="OpenJDK21U-jdk_x64_windows_hotspot_21.0.13.1_2.zip">OpenJDK21U-jdk_x64_windows_hotspot_21.0.13.1_2.zip</a>',
+    '<a href="OpenJDK21U-jdk_x64_windows_hotspot_21.0.13.1_2_debugimage.zip">OpenJDK21U-jdk_x64_windows_hotspot_21.0.13.1_2_debugimage.zip</a>',
+    '<a href="OpenJDK21U-jdk_x64_windows_hotspot_21.0.13.1_2_sources.zip">OpenJDK21U-jdk_x64_windows_hotspot_21.0.13.1_2_sources.zip</a>',
+    '<a href="OpenJDK21U-jdk_x64_windows_hotspot_21.0.9_10.zip">OpenJDK21U-jdk_x64_windows_hotspot_21.0.9_10.zip</a>',
+  ].join('\n');
+  const parsedMirror = java.parseMirrorListing(mirrorHtml, 21, { os: 'windows', arch: 'x64', ext: 'zip' },
+    'https://mirrors.nju.edu.cn/adoptium/21/jdk/x64/windows/');
+  ok('镜像目录解析选择最新 x64 Windows JDK zip（跳过 msi/debugimage/sources）',
+    !!parsedMirror && parsedMirror.name === 'OpenJDK21U-jdk_x64_windows_hotspot_21.0.13.1_2.zip'
+      && parsedMirror.url === 'https://mirrors.nju.edu.cn/adoptium/21/jdk/x64/windows/OpenJDK21U-jdk_x64_windows_hotspot_21.0.13.1_2.zip');
+  ok('镜像目录解析按当前平台筛选 Linux x64 tar.gz',
+    (() => {
+      const r = java.parseMirrorListing(
+        '<a href="OpenJDK21U-jdk_x64_windows_hotspot_21.0.9_10.zip">OpenJDK21U-jdk_x64_windows_hotspot_21.0.9_10.zip</a>'
+        + '<a href="OpenJDK21U-jdk_x64_linux_hotspot_21.0.13.1_2.tar.gz">OpenJDK21U-jdk_x64_linux_hotspot_21.0.13.1_2.tar.gz</a>',
+        21, { os: 'linux', arch: 'x64', ext: 'tar.gz' }, 'https://mirrors.nju.edu.cn/adoptium/21/jdk/x64/linux/');
+      return !!r && r.name === 'OpenJDK21U-jdk_x64_linux_hotspot_21.0.13.1_2.tar.gz';
+    })());
+  ok('镜像校验地址能按 Adoptium Release 命名规则推导（Java 21 与 Java 8）',
+    java.mirrorChecksumUrl(21, 'OpenJDK21U-jdk_x64_windows_hotspot_21.0.13.1_2.zip')
+      === 'https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_x64_windows_hotspot_21.0.13.1_2.zip.sha256.txt'
+      && java.mirrorChecksumUrl(8, 'OpenJDK8U-jdk_x64_windows_hotspot_8u514b01.zip')
+      === 'https://github.com/adoptium/temurin8-binaries/releases/download/jdk8u514-b01/OpenJDK8U-jdk_x64_windows_hotspot_8u514b01.zip.sha256.txt');
+
   // 1. 解压命令：Windows 环境变量，Linux/macOS 参数数组 unzip
   const trickyZip = "C:\\Users\\O'Brien\\$tmp\\jdk.zip";
   const trickyOut = "C:\\Users\\O'Brien\\$tmp\\out";
@@ -63,6 +91,16 @@ async function main() {
     z.addFile('jdk-21.0.5+11/Contents/Home/release', Buffer.from('JAVA_VERSION="21.0.5"\n'));
     return z.toBuffer();
   })();
+  const tarSrc = path.join(root, 'tar-src');
+  const tarNested = 'jdk-21.0.5+11/bin/java';
+  fs.mkdirSync(path.join(tarSrc, 'jdk-21.0.5+11', 'bin'), { recursive: true });
+  fs.writeFileSync(path.join(tarSrc, tarNested), script);
+  fs.chmodSync(path.join(tarSrc, tarNested), 0o755);
+  fs.writeFileSync(path.join(tarSrc, 'jdk-21.0.5+11', 'release'), 'JAVA_VERSION="21.0.5"\n');
+  const tgzPath = path.join(root, 'OpenJDK21U-jdk_x64_linux_hotspot_21.0.5_11.tar.gz');
+  execFileSync('tar', ['-czf', tgzPath, '-C', tarSrc, 'jdk-21.0.5+11']);
+  const tgzBuf = fs.readFileSync(tgzPath);
+
   const trickyDir = path.join(root, "space and O'Brien");
   const zipPath = path.join(trickyDir, 'OpenJDK 21.zip');
   fs.mkdirSync(trickyDir, { recursive: true });
@@ -151,36 +189,78 @@ async function main() {
     ok('缺少 unzip 时自动降级 adm-zip 仍能完成解压',
       fs.existsSync(path.join(outFallback, 'jdk-21.0.5+11', 'Contents', 'Home', 'bin', 'java')));
 
-    // 5. 本地模拟 Adoptium：完整走 installJava 下载→解压→探测→缓存；失败时清理半成品
+    // 5. 本地模拟 Adoptium / 南京大学镜像 / GitHub 校验文件：完整走 installJava 下载→解压→探测→缓存；失败时清理半成品
+    const mirrorHost = 'https://mirrors.nju.edu.cn/adoptium/';
+    const officialHost = 'https://api.adoptium.net/v3/';
+    const githubChecksumPrefix = 'https://github.com/adoptium/';
     const server = http.createServer((req, res) => {
       server.hits = server.hits || {};
       server.hits[req.url] = (server.hits[req.url] || 0) + 1;
-      const body = server.card === 'bad' ? Buffer.from('not a real zip') : zipBuf;
-      if (req.url === '/jdk.zip' || req.url === '/bad.zip') {
-        res.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Length': body.length });
-        res.end(body);
-        return;
-      }
-      if (req.url === '/slow.zip') {
+      let body = null;
+      let type = 'application/zip';
+      if (req.url === '/jdk.zip' || req.url === '/jdk.tar.gz' || req.url === '/official.tar.gz' || req.url === '/mirror.tar.gz' || req.url === '/mirror-fast.tar.gz') {
+        body = /tar\.gz$/.test(req.url) ? tgzBuf : zipBuf;
+        if (/tar\.gz$/.test(req.url)) type = 'application/gzip';
+      } else if (req.url === '/bad.zip') {
+        body = Buffer.from('not a real zip');
+      } else if (req.url === '/slow.zip') {
         // 模拟下载到一半被启动取消：只发 100 字节并保持连接
         res.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Length': zipBuf.length });
         res.write(zipBuf.subarray(0, 100));
+        return;
+      } else if (req.url === '/broken.tar.gz' || req.url === '/broken.zip') {
+        res.writeHead(500, { 'Content-Type': 'text/plain' });
+        res.end('upstream broken');
+        return;
+      }
+      if (body && req.headers.range === 'bytes=0-0') {
+        res.writeHead(206, {
+          'Content-Type': type,
+          'Content-Range': `bytes 0-0/${body.length}`,
+          'Content-Length': 1,
+          'Accept-Ranges': 'bytes',
+        });
+        res.end(body.subarray(0, 1));
+        return;
+      }
+      if (body) {
+        res.writeHead(200, { 'Content-Type': type, 'Content-Length': body.length });
+        res.end(body);
         return;
       }
       res.writeHead(404); res.end('not found');
     });
     server.card = 'good';
+    server.officialFail = false;
+    server.officialTar = false;
+    server.officialBroken = false;
+    server.mirrorMode = 'fail';
+    server.mirrorFailCount = 0;
+    server.mirrorChecksumFail = false;
+    server.mirrorName = 'OpenJDK21U-jdk_x64_linux_hotspot_21.0.5_11.tar.gz';
     await new Promise((r) => server.listen(0, '127.0.0.1', r));
     const base = `http://127.0.0.1:${server.address().port}`;
     const originalFetch = global.fetch;
     let apiCalls = 0;
+    let mirrorCalls = 0;
+    let checksumCalls = 0;
     global.fetch = async (url, init) => {
       const u = typeof url === 'string' ? url : (url && url.url) || String(url);
-      if (u.startsWith('https://api.adoptium.net/v3/')) {
+      if (u.startsWith(officialHost)) {
         apiCalls++;
+        if (server.officialFail) throw new TypeError('fetch failed');
         const slow = server.card === 'slow';
         const good = server.card === 'good';
         const body = good ? zipBuf : Buffer.from('not a real zip');
+        if (server.officialTar) {
+          const name = server.officialBroken
+            ? 'OpenJDK21U-jdk_x64_linux_hotspot_21.0.5_11_broken.tar.gz'
+            : server.mirrorName;
+          const pkg = { name, link: `${base}/${server.officialBroken ? 'broken.tar.gz' : 'official.tar.gz'}`, size: tgzBuf.length, checksum: sha256(tgzBuf) };
+          return new Response(JSON.stringify([{ release_name: 'jdk-21.0.5+11', version: { semver: '21.0.5+11' }, binary: { package: pkg } }]), {
+            status: 200, headers: { 'Content-Type': 'application/json' },
+          });
+        }
         const pkg = slow
           ? { name: 'OpenJDK21U-jdk_x64_linux_hotspot_21.0.5_11.zip', link: `${base}/slow.zip`, size: zipBuf.length, checksum: sha256(zipBuf) }
           : {
@@ -192,6 +272,26 @@ async function main() {
         return new Response(JSON.stringify([{ release_name: 'jdk-21.0.5+11', version: { semver: '21.0.5+11' }, binary: { package: pkg } }]), {
           status: 200, headers: { 'Content-Type': 'application/json' },
         });
+      }
+      if (u.startsWith(mirrorHost)) {
+        mirrorCalls++;
+        if (server.mirrorFailCount > 0) {
+          server.mirrorFailCount--;
+          return new Response('mirror down', { status: 503 });
+        }
+        if (server.mirrorMode === 'fail') return new Response('mirror down', { status: 503 });
+        if (!u.endsWith('/')) return new Response('not found', { status: 404 });
+        const html = [
+          '<tr><td><a href="OpenJDK21U-jdk_x64_linux_hotspot_21.0.4_1.tar.gz">OpenJDK21U-jdk_x64_linux_hotspot_21.0.4_1.tar.gz</a></td></tr>',
+          `<tr><td><a href="${base}/mirror.tar.gz">${server.mirrorName}</a></td></tr>`,
+          '<tr><td><a href="OpenJDK21U-jdk_x64_linux_hotspot_21.0.13.1_2_debugimage.tar.gz">OpenJDK21U-jdk_x64_linux_hotspot_21.0.13.1_2_debugimage.tar.gz</a></td></tr>',
+        ].join('\n');
+        return new Response(html, { status: 200, headers: { 'Content-Type': 'text/html' } });
+      }
+      if (u.startsWith(githubChecksumPrefix)) {
+        checksumCalls++;
+        if (server.mirrorChecksumFail) return new Response('not found', { status: 404 });
+        return new Response(`${sha256(tgzBuf)}  ${server.mirrorName}\n`, { status: 200 });
       }
       return originalFetch(url, init);
     };
@@ -265,6 +365,69 @@ async function main() {
         !!firstRaceErr && firstRaceErr.code === 'TASK_CANCELLED'
           && !!secondRaceRes && secondRaceRes.major === 21 && secondRaceRes.cached === false
           && fs.existsSync(secondRaceRes.path) && raceLeftover.length === 0);
+      // 9. Adoptium 官方 API 不可达（fetch failed）：自动切南京大学镜像完成元数据、校验与安装
+      server.officialFail = true;
+      server.mirrorMode = 'ok';
+      server.mirrorFailCount = 0;
+      const mirrorLogs = [];
+      const rootMirrorMeta = path.join(root, 'install-mirror-meta');
+      const rMirrorMeta = await java.installJava(21, { rootDir: rootMirrorMeta, onLog: (m) => mirrorLogs.push(m) });
+      ok('Adoptium 元数据 fetch failed 时自动切南京大学镜像完成 Java 21 安装并校验 SHA-256',
+        rMirrorMeta.major === 21 && rMirrorMeta.cached === false && fs.existsSync(rMirrorMeta.path)
+          && mirrorLogs.some((m) => /Adoptium 官方源不可用/.test(m))
+          && mirrorLogs.some((m) => /南京大学开源镜像站/.test(m))
+          && mirrorLogs.some((m) => /下载 OpenJDK21U-jdk_x64_linux_hotspot_21\.0\.5_11\.tar\.gz/.test(m)));
+      ok('镜像回退安装完成后清理下载目录安装包',
+        fs.existsSync(path.join(rootMirrorMeta, 'java', 'downloads'))
+          && fs.readdirSync(path.join(rootMirrorMeta, 'java', 'downloads')).length === 0);
+
+      // 10. 官方元数据可用且镜像有同名同大小包：优先从镜像下载，并继续用官方 SHA-256 校验
+      server.officialFail = false;
+      server.officialTar = true;
+      server.officialBroken = false;
+      server.mirrorMode = 'ok';
+      server.hits = {};
+      const preferLogs = [];
+      const rootPrefer = path.join(root, 'install-prefer-mirror');
+      const rPrefer = await java.installJava(21, { rootDir: rootPrefer, onLog: (m) => preferLogs.push(m) });
+      ok('官方元数据可用时优先从南京大学镜像下载同名包并用官方 SHA-256 校验',
+        rPrefer.major === 21 && rPrefer.cached === false
+          && (server.hits['/mirror.tar.gz'] || 0) >= 1 && !(server.hits['/official.tar.gz'] || 0)
+          && preferLogs.some((m) => /南京大学开源镜像站（官方校验）/.test(m)));
+
+      // 11. 官方下载失败（HTTP 500）且此前镜像探测超时：安装阶段再次解析镜像并回退下载成功
+      server.officialFail = false;
+      server.officialTar = true;
+      server.officialBroken = true;
+      server.mirrorMode = 'ok';
+      server.mirrorFailCount = 1; // 第一次（官方元数据后的镜像探测）失败，下载失败后的回退成功
+      server.mirrorName = 'OpenJDK21U-jdk_x64_linux_hotspot_21.0.5_11.tar.gz';
+      server.hits = {};
+      const fallbackLogs = [];
+      const rootDlFallback = path.join(root, 'install-download-fallback');
+      const rDlFallback = await java.installJava(21, { rootDir: rootDlFallback, onLog: (m) => fallbackLogs.push(m) });
+      ok('官方安装包下载失败后自动回退南京大学镜像完成下载与安装',
+        rDlFallback.major === 21 && rDlFallback.cached === false
+          && (server.hits['/mirror.tar.gz'] || 0) >= 1
+          && fallbackLogs.some((m) => /Adoptium 官方下载失败/.test(m) && /南京大学开源镜像站/.test(m)));
+
+      // 12. 官方源与镜像均不可用：报错明确列出两个来源，不再只显示含糊的 fetch failed
+      server.officialFail = true;
+      server.officialTar = false;
+      server.mirrorMode = 'fail';
+      server.hits = {};
+      let bothErr = null;
+      try {
+        await java.installJava(21, { rootDir: path.join(root, 'install-both-fail') });
+      } catch (e) {
+        bothErr = e;
+      }
+      ok('官方源与镜像均不可用时错误提示包含两个来源与原因',
+        !!bothErr && /下载源均不可用/.test(bothErr.message) && /Adoptium 官方源/.test(bothErr.message)
+          && /南京大学开源镜像站/.test(bothErr.message) && bothErr.code !== 'TASK_CANCELLED');
+      server.officialFail = false;
+      server.mirrorMode = 'fail';
+      server.mirrorFailCount = 0;
     } finally {
       global.fetch = originalFetch;
       await new Promise((r) => server.close(r));

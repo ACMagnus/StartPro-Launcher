@@ -8,10 +8,14 @@ const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
-const { fetchJson, downloadFile, throwIfCancelled, cancelError, isCancelled } = require('./net');
+const { fetchJson, fetchText, downloadFile, probeRemote, throwIfCancelled, cancelError, isCancelled } = require('./net');
 const { probeJava, detectJavaList, invalidateJavaCache, javaFits } = require('./launch');
 
 const API_BASE = 'https://api.adoptium.net/v3';
+// 国内网络访问 Adoptium 官方 API/GitHub Release 常出现 fetch failed 或低速，
+// 元数据与安装包下载均提供南京大学开源镜像站回退（镜像文件与官方同名同版本，仍使用官方 SHA-256 校验）。
+const MIRROR_BASE = 'https://mirrors.nju.edu.cn/adoptium';
+const MIRROR_LABEL = '南京大学开源镜像站';
 
 /** 当前平台对应的 Adoptium 参数 */
 function platformSpec() {
@@ -32,26 +36,158 @@ async function javaCatalog() {
   }));
 }
 
-/** 查询某个 Java 大版本的最新 Temurin 包 */
+/** 解析镜像站目录页，找出适用于当前平台的最新 JDK 压缩包（排除 msi/debugimage/sources 等） */
+function parseMirrorListing(html, major, spec = platformSpec(), baseUrl = `${MIRROR_BASE}/`) {
+  const { os, arch, ext } = spec;
+  const prefix = `OpenJDK${major}U-jdk_${arch}_${os}_hotspot_`;
+  const suffix = `.${ext}`;
+  const best = { name: '', url: '', nums: [] };
+  const re = /<a\s+[^>]*href="([^"]+)"[^>]*>([^<]+)<\/a>/gi;
+  let m;
+  while ((m = re.exec(String(html || '')))) {
+    const name = (m[2] || '').trim();
+    if (!name.startsWith(prefix) || !name.endsWith(suffix)) continue;
+    const tail = name.slice(prefix.length, name.length - suffix.length);
+    if (!/^(?:\d+u[0-9a-z]+|\d+(?:\.\d+)+)(?:_\d+)?$/i.test(tail)) continue;
+    let url;
+    try {
+      url = new URL(m[1], baseUrl).toString();
+    } catch {
+      continue;
+    }
+    if (!/^https?:\/\//i.test(url)) continue;
+    const nums = (tail.match(/\d+/g) || []).map(Number);
+    const cmp = () => {
+      for (let i = 0; i < Math.max(nums.length, best.nums.length); i++) {
+        const d = (nums[i] || 0) - (best.nums[i] || 0);
+        if (d) return d;
+      }
+      return 0;
+    };
+    if (!best.name || cmp() > 0) {
+      best.name = name;
+      best.url = url;
+      best.nums = nums;
+    }
+  }
+  return best.name ? { name: best.name, url: best.url } : null;
+}
+
+/** 根据镜像文件名推导 Adoptium 官方 GitHub Release 的 sha256 校验文件地址（取不到时返回空串） */
+function mirrorChecksumUrl(major, name) {
+  const m = /^OpenJDK\d+U-jdk_\w+_hotspot_(.+)\.(?:zip|tar\.gz)$/i.exec(name);
+  if (!m) return '';
+  const ver = m[1];
+  let tag = '';
+  const m8 = /^(\d+u\d+)(b\d+)$/i.exec(ver);
+  if (m8) tag = `jdk${m8[1]}-${m8[2].toLowerCase()}`;
+  else {
+    const m2 = /^(.+)_(\d+)$/.exec(ver);
+    if (!m2) return '';
+    tag = `jdk-${m2[1]}%2B${m2[2]}`;
+  }
+  return `https://github.com/adoptium/temurin${major}-binaries/releases/download/${tag}/${encodeURIComponent(name)}.sha256.txt`;
+}
+
+async function mirrorChecksum(major, name, { signal = null } = {}) {
+  const url = mirrorChecksumUrl(major, name);
+  if (!url) return '';
+  try {
+    const text = await fetchText(url, { timeout: 6000, retries: 1, signal });
+    const m = /\b([a-f0-9]{64})\b/i.exec(text);
+    return m ? m[1].toLowerCase() : '';
+  } catch (e) {
+    if (isCancelled(signal)) throw cancelError();
+    return '';
+  }
+}
+
+/** 从南京大学镜像站查询某个 Java 大版本的最新 Temurin 包 */
+async function mirrorJavaPackage(major, opts = {}) {
+  const { signal = null, needChecksum = true, timeout = 8000, retries = 2, probeTimeout = 12000 } = opts;
+  throwIfCancelled(signal);
+  const spec = platformSpec();
+  const { os, arch } = spec;
+  const dirUrl = `${MIRROR_BASE}/${major}/jdk/${arch}/${os}/`;
+  let html;
+  try {
+    html = await fetchText(dirUrl, { timeout, retries, signal });
+  } catch (e) {
+    if (isCancelled(signal)) throw cancelError();
+    throw new Error(`镜像目录请求失败：${(e && e.message) || e}`);
+  }
+  const found = parseMirrorListing(html, major, spec, dirUrl);
+  if (!found) throw new Error(`镜像中没有适用于本平台的 Java ${major} 安装包`);
+  const probe = await probeRemote(found.url, { timeout: probeTimeout, signal });
+  throwIfCancelled(signal);
+  const checksum = needChecksum ? await mirrorChecksum(major, found.name, { signal }) : '';
+  throwIfCancelled(signal);
+  const tail = found.name.replace(/\.(zip|tar\.gz)$/i, '').split('hotspot_').pop() || '';
+  return {
+    major,
+    version: tail,
+    releaseName: found.name,
+    name: found.name,
+    link: found.url,
+    size: probe.ok ? probe.total : 0,
+    checksum: checksum || null,
+    os,
+    arch,
+    source: 'mirror',
+  };
+}
+
+/** 查询某个 Java 大版本的最新 Temurin 包：优先 Adoptium 官方 API，失败后自动切换国内镜像 */
 async function javaPackage(major, opts = {}) {
-  const { signal = null } = opts;
+  const { signal = null, onLog = null } = opts;
   throwIfCancelled(signal);
   const { os, arch } = platformSpec();
   const url = `${API_BASE}/assets/latest/${major}/hotspot?architecture=${arch}&image_type=jdk&os=${os}&vendor=eclipse`;
-  const list = await fetchJson(url, { signal });
-  if (!Array.isArray(list) || !list.length) throw new Error(`Adoptium 没有适用于本平台的 Java ${major}`);
-  const pkg = list[0].binary.package;
-  return {
-    major,
-    version: list[0].version && list[0].version.semver,
-    releaseName: list[0].release_name,
-    name: pkg.name,
-    link: pkg.link,
-    size: pkg.size,
-    checksum: pkg.checksum,
-    os,
-    arch,
-  };
+  let officialErr = null;
+  try {
+    // 国内经常直接 fetch failed；缩短重试避免启动在官方接口上卡太久，失败立即走镜像
+    const list = await fetchJson(url, { timeout: 8000, retries: 2, signal });
+    if (!Array.isArray(list) || !list.length) throw new Error(`Adoptium 没有适用于本平台的 Java ${major}`);
+    const pkg = list[0].binary.package;
+    throwIfCancelled(signal);
+    const p = {
+      major,
+      version: list[0].version && list[0].version.semver,
+      releaseName: list[0].release_name,
+      name: pkg.name,
+      link: pkg.link,
+      size: pkg.size,
+      checksum: pkg.checksum,
+      os,
+      arch,
+      source: 'adoptium',
+    };
+    // 官方元数据可用时，顺便探测国内镜像是否有同名同大小的包；有则优先从镜像下载，仍用官方 SHA-256 校验
+    try {
+      const mirror = await mirrorJavaPackage(major, { signal, needChecksum: false, timeout: 4000, retries: 1, probeTimeout: 4000 });
+      if (mirror.name === p.name && (!p.size || !mirror.size || mirror.size === p.size)) {
+        p.mirrorLink = mirror.link;
+      }
+    } catch (e) {
+      if (isCancelled(signal)) throw cancelError();
+      /* 镜像探测失败不影响官方源 */
+    }
+    return p;
+  } catch (e) {
+    if (isCancelled(signal) || (e && e.code === 'TASK_CANCELLED')) throw cancelError();
+    officialErr = e;
+  }
+  throwIfCancelled(signal);
+  const log = typeof onLog === 'function' ? onLog : () => {};
+  log(`Adoptium 官方源不可用（${(officialErr && officialErr.message) || officialErr}），切换${MIRROR_LABEL}…`);
+  try {
+    return await mirrorJavaPackage(major, { signal });
+  } catch (e) {
+    if (isCancelled(signal) || (e && e.code === 'TASK_CANCELLED')) throw cancelError();
+    throw new Error(
+      `Java ${major} 下载源均不可用：Adoptium 官方源（${(officialErr && officialErr.message) || officialErr}）；${MIRROR_LABEL}（${(e && e.message) || e}）`
+    );
+  }
 }
 
 function javaRoot(rootDir) {
@@ -268,18 +404,79 @@ async function installJavaUnlocked(major, opts = {}) {
   }
 
   log(`解析 Java ${major} 下载地址…`);
-  const pkg = await javaPackage(major, { signal });
+  let pkg = await javaPackage(major, { signal, onLog: log });
   throwIfCancelled(signal);
-  log(`下载 ${pkg.name}（${(pkg.size / 1024 / 1024).toFixed(0)} MB）`);
-  const archive = path.join(root, 'downloads', path.basename(pkg.name));
+  let archive = path.join(root, 'downloads', path.basename(pkg.name));
+  const links = [];
+  if (pkg.source === 'mirror') links.push(pkg.link);
+  else {
+    if (pkg.mirrorLink && pkg.mirrorLink !== pkg.link) links.push(pkg.mirrorLink);
+    links.push(pkg.link);
+  }
+  const viaMirror = pkg.source === 'mirror' || (pkg.mirrorLink && links[0] === pkg.mirrorLink);
+  const sizeText = pkg.size ? `（${(pkg.size / 1024 / 1024).toFixed(0)} MB）` : '';
+  log(`下载 ${pkg.name}${sizeText}${viaMirror ? ` · ${MIRROR_LABEL}${pkg.source === 'adoptium' ? '（官方校验）' : ''}` : ''}`);
+  if (pkg.source === 'mirror' && !pkg.checksum) log('镜像未提供校验文件，将在下载后校验压缩包完整性与 Java 可执行文件');
   // 走统一下载层：大文件自动分段并发 + sha256 校验，比单连接流式快数倍
-  await downloadFile(pkg.link, archive, {
-    sha256: pkg.checksum || null,
-    size: pkg.size || 0,
-    retries: 3,
-    onProgress,
-    signal,
-  });
+  const fetchPkg = async (p, l) =>
+    downloadFile(l[0], archive, {
+      sha256: p.checksum || null,
+      size: p.size || 0,
+      retries: 3,
+      fallbackUrls: l.slice(1),
+      onProgress,
+      signal,
+    });
+  let downloadErr = null;
+  try {
+    await fetchPkg(pkg, links);
+  } catch (e) {
+    if (isCancelled(signal) || (e && e.code === 'TASK_CANCELLED')) throw cancelError();
+    downloadErr = e;
+  }
+  if (downloadErr && pkg.source === 'adoptium' && !(pkg.mirrorLink && pkg.mirrorLink !== pkg.link)) {
+    // 官方元数据可用但下载失败/超时：单独再试一次镜像（此前探测镜像可能只是临时超时）
+    log(`Adoptium 官方下载失败（${downloadErr.message}），尝试切换${MIRROR_LABEL}…`);
+    let mirrorPkg = null;
+    try {
+      mirrorPkg = await mirrorJavaPackage(major, { signal, timeout: 8000, retries: 2 });
+    } catch (e) {
+      if (isCancelled(signal) || (e && e.code === 'TASK_CANCELLED')) throw cancelError();
+      throw new Error(`Java ${major} 下载失败：Adoptium 官方源（${downloadErr.message}）；${MIRROR_LABEL}（${e.message}）`);
+    }
+    throwIfCancelled(signal);
+    const same = mirrorPkg.name === pkg.name;
+    if (same) {
+      mirrorPkg.checksum = pkg.checksum || mirrorPkg.checksum;
+      mirrorPkg.size = pkg.size || mirrorPkg.size;
+    } else {
+      // 镜像版本与官方元数据不同：换用镜像文件名，避免复用旧包的半成品 .tmp
+      const nextArchive = path.join(root, 'downloads', path.basename(mirrorPkg.name));
+      for (const f of [archive, archive + '.tmp', archive + '.tmp.json']) await fsp.unlink(f).catch(() => {});
+      archive = nextArchive;
+    }
+    const mirrorSizeText = mirrorPkg.size ? `（${(mirrorPkg.size / 1024 / 1024).toFixed(0)} MB）` : '';
+    log(`下载 ${mirrorPkg.name}${mirrorSizeText} · ${MIRROR_LABEL}${same && pkg.checksum ? '（官方校验）' : ''}`);
+    if (!mirrorPkg.checksum) log('镜像未提供校验文件，将在下载后校验压缩包完整性与 Java 可执行文件');
+    try {
+      await downloadFile(mirrorPkg.link, archive, {
+        sha256: mirrorPkg.checksum || null,
+        size: mirrorPkg.size || 0,
+        retries: 3,
+        onProgress,
+        signal,
+      });
+    } catch (e) {
+      if (isCancelled(signal) || (e && e.code === 'TASK_CANCELLED')) throw cancelError();
+      throw new Error(`Java ${major} 下载失败：Adoptium 官方源（${downloadErr.message}）；${MIRROR_LABEL}（${e.message}）`);
+    }
+    pkg = mirrorPkg;
+  } else if (downloadErr) {
+    const extra = pkg.source === 'mirror'
+      ? `${MIRROR_LABEL}（${downloadErr.message}）`
+      : `Adoptium 官方源与${MIRROR_LABEL}（${downloadErr.message}）`;
+    throw new Error(`Java ${major} 安装包下载失败：${extra}`);
+  }
   throwIfCancelled(signal);
 
   log('解压到 ' + dir);
@@ -367,4 +564,4 @@ async function pickJavaFor(versionId, gameDir, settingsJava, rootDir) {
   return { required: req, java: fit, list };
 }
 
-module.exports = { platformSpec, javaCatalog, javaPackage, installJava, installedJava, requiredJava, pickJavaFor, pickBestJava, javaRoot, findJavaExe, extractCommand, extractZip: unzip };
+module.exports = { platformSpec, javaCatalog, javaPackage, mirrorJavaPackage, parseMirrorListing, mirrorChecksumUrl, installJava, installedJava, requiredJava, pickJavaFor, pickBestJava, javaRoot, findJavaExe, extractCommand, extractZip: unzip };
