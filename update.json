@@ -1,14 +1,14 @@
 {
-  "version": "1.5.115",
-  "notes": "修复 NeoForge 26.x 版本列表：BMCLAPI 的 26.1 / 26.4 / 26.4.1 NeoForge 版本带 -beta 后缀，此前被全部过滤；官方兜底不再把全部 NeoForge 版本混在一起，按 26.1 / 26.1.2 精确匹配并让正式版优先，同时校验安装器路径；修复服务器列表测速在 DNS SRV 查询无响应时长时间卡住，SRV 超时自动回退原地址并与全部目标共享总超时。引导器 0.2.12 内置回退刷新到 1.5.115。",
-  "url": "https://aka.doubaocdn.com/s/XT8WXefgZW",
-  "sha256": "b9905330d01d0a85ac3b01f4dd1a44c11b7e89ad1cf1137a083f09c2b473c1bb",
-  "size": 105238246,
-  "publishedAt": "2026-12-26",
+  "version": "1.5.116",
+  "notes": "修复重命名或复制原版后丢失真实 Minecraft 版本：保留并校验版本元数据，加载器安装与 Mod 搜索使用真实游戏版本；修复加载器安装复用残缺/损坏目录、Forge/NeoForge 兜底探测误认领已有版本目录；OptiFine 自定义名称冲突在安装原版与下载安装器前直接拒绝。引导器 0.2.13 内置回退刷新到 1.5.116。",
+  "url": "https://aka.doubaocdn.com/s/hijpz5ij6t",
+  "sha256": "51999cdccdec169a3f3a9b8186db62a74140fc7e1c59f84649891bc5ebb8d59b",
+  "size": 105239849,
+  "publishedAt": "2026-12-27",
   "bootstrap": {
-    "version": "0.2.12",
-    "url": "https://aka.doubaocdn.com/s/Ssu2IAacS3",
-    "sha256": "212ff0a1fc37e5408f46d109460a040b0ca17250bb0d24afa42847bb99029c38",
-    "size": 5962240
+    "version": "0.2.13",
+    "url": "https://aka.doubaocdn.com/s/t0ZoAhoUb5",
+    "sha256": "c63e7ceacac07a36a79aea3db835434165ef16654df6cf12897e2695abb855ad",
+    "size": 5961728
   }
 }
