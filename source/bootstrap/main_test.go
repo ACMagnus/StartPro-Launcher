@@ -1111,3 +1111,96 @@ func TestEnsureInstalledCleansOldVersionAfterUpgrade(t *testing.T) {
 		t.Fatalf("expected cleanup note: %s", out.String())
 	}
 }
+
+func TestWritableDir(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "nested", "home")
+	if !writableDir(dir) {
+		t.Fatal("nested temp dir should be writable")
+	}
+	blocker := filepath.Join(t.TempDir(), "not-a-dir")
+	if err := os.WriteFile(blocker, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if writableDir(blocker) {
+		t.Fatal("file path must not be reported as writable dir")
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("write probe should be removed, entries=%d err=%v", len(entries), err)
+	}
+}
+
+func TestDesktopShortcutScriptQuotesApostrophes(t *testing.T) {
+	target := `D:\StartPro Bootstrap\StartProBootstrap.exe`
+	icon := `D:\StartPro Bootstrap\app-1.5.108\StartPro Launcher.exe`
+	work := `D:\StartPro Bootstrap`
+	marker := `D:\O'Brien\shortcut.txt`
+	script := desktopShortcutScript(target, icon, work, marker)
+	if !strings.Contains(script, "$lnk.TargetPath = 'D:\\StartPro Bootstrap\\StartProBootstrap.exe'") {
+		t.Fatalf("target missing in script:\n%s", script)
+	}
+	if !strings.Contains(script, "$lnk.WorkingDirectory = 'D:\\StartPro Bootstrap'") {
+		t.Fatalf("workdir missing in script:\n%s", script)
+	}
+	if !strings.Contains(script, "$lnk.IconLocation = 'D:\\StartPro Bootstrap\\app-1.5.108\\StartPro Launcher.exe,0'") {
+		t.Fatalf("icon location missing in script:\n%s", script)
+	}
+	if !strings.Contains(script, "'D:\\O''Brien\\shortcut.txt'") {
+		t.Fatalf("apostrophe not escaped for PowerShell:\n%s", script)
+	}
+	if !strings.Contains(script, "GetFolderPath('Desktop')") || !strings.Contains(script, "WriteAllLines") {
+		t.Fatalf("desktop resolution/marker write missing:\n%s", script)
+	}
+}
+
+func TestShortcutAlreadyValid(t *testing.T) {
+	dir := t.TempDir()
+	lnk := filepath.Join(dir, "StartPro Launcher.lnk")
+	target := filepath.Join(dir, "StartProBootstrap.exe")
+	marker := filepath.Join(dir, "shortcut.txt")
+	_ = os.WriteFile(lnk, []byte("lnk"), 0o644)
+	_ = os.WriteFile(marker, []byte(target+"\r\n"+lnk+"\r\n"), 0o644)
+	if !shortcutAlreadyValid(marker, target) {
+		t.Fatal("matching target and existing lnk should be valid")
+	}
+	if !shortcutAlreadyValid(marker, strings.ToUpper(target)) {
+		t.Fatal("Windows paths should compare case-insensitively")
+	}
+	if shortcutAlreadyValid(marker, filepath.Join(dir, "Other.exe")) {
+		t.Fatal("different target must be invalid")
+	}
+	_ = os.Remove(lnk)
+	if shortcutAlreadyValid(marker, target) {
+		t.Fatal("missing lnk must be invalid")
+	}
+	_ = os.WriteFile(marker, []byte(target+"\n"), 0o644)
+	if shortcutAlreadyValid(marker, target) {
+		t.Fatal("marker without lnk line must be invalid")
+	}
+}
+
+func TestResolveHomeExplicitAndFallback(t *testing.T) {
+	t.Setenv("SPL_BOOTSTRAP_HOME", "")
+	flagDir := filepath.Join(t.TempDir(), "custom")
+	got, err := resolveHome(flagDir)
+	if err != nil || got != flagDir {
+		t.Fatalf("flag dir: got=%q err=%v", got, err)
+	}
+	envDir := filepath.Join(t.TempDir(), "envhome")
+	t.Setenv("SPL_BOOTSTRAP_HOME", envDir)
+	got, err = resolveHome("")
+	if err != nil || got != envDir {
+		t.Fatalf("env dir: got=%q err=%v", got, err)
+	}
+	t.Setenv("SPL_BOOTSTRAP_HOME", "")
+	cacheRoot := filepath.Join(t.TempDir(), "xdg-cache")
+	t.Setenv("XDG_CACHE_HOME", cacheRoot)
+	got, err = resolveHome("")
+	if err != nil {
+		t.Fatalf("fallback home: %v", err)
+	}
+	want := filepath.Join(cacheRoot, "StartPro Bootstrap")
+	if got != want {
+		t.Fatalf("fallback home=%q want=%q", got, want)
+	}
+}

@@ -28,7 +28,7 @@ import (
 )
 
 const (
-	bootstrapVersion  = "0.2.4"
+	bootstrapVersion  = "0.2.5"
 	defaultParallel   = 8
 	maxParallel       = 16
 	segmentMinSize    = int64(8 * 1024 * 1024)
@@ -120,11 +120,68 @@ func resolveHome(flagDir string) (string, error) {
 	if env := strings.TrimSpace(os.Getenv("SPL_BOOTSTRAP_HOME")); env != "" {
 		return filepath.Abs(env)
 	}
-	base, err := os.UserCacheDir()
-	if err != nil || strings.TrimSpace(base) == "" {
-		return "", errors.New("无法确定本地缓存目录，请用 -dir 指定目录")
+	return defaultHome()
+}
+
+// writableDir 确认目录可创建且可写；Windows 默认缓存盘选择用它判断 D 盘是否可用。
+func writableDir(dir string) bool {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return false
 	}
-	return filepath.Join(base, "StartPro Bootstrap"), nil
+	f, err := os.CreateTemp(dir, ".write-test-*")
+	if err != nil {
+		return false
+	}
+	name := f.Name()
+	_ = f.Close()
+	_ = os.Remove(name)
+	return true
+}
+
+func psQuote(v string) string {
+	return "'" + strings.ReplaceAll(v, "'", "''") + "'"
+}
+
+// desktopShortcutScript 生成创建/修复桌面快捷方式的 PowerShell 脚本；结果写入 marker（目标路径、lnk 路径两行）。
+func desktopShortcutScript(target, icon, work, marker string) string {
+	return fmt.Sprintf(`$ErrorActionPreference = 'Stop'
+$desktop = [Environment]::GetFolderPath('Desktop')
+if ([string]::IsNullOrWhiteSpace($desktop)) { $desktop = Join-Path $env:USERPROFILE 'Desktop' }
+New-Item -ItemType Directory -Force -Path $desktop | Out-Null
+foreach ($name in @('Pro Start.lnk', 'StartPro.lnk')) {
+  $old = Join-Path $desktop $name
+  if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Force }
+}
+$path = Join-Path $desktop 'StartPro Launcher.lnk'
+$shell = New-Object -ComObject WScript.Shell
+$lnk = $shell.CreateShortcut($path)
+$lnk.TargetPath = %s
+$lnk.WorkingDirectory = %s
+$lnk.Description = 'StartPro Launcher (SPL) - Minecraft Launcher'
+$lnk.IconLocation = %s
+$lnk.WindowStyle = 1
+$lnk.Save()
+[IO.File]::WriteAllLines(%s, @(%s, $path), (New-Object Text.UTF8Encoding($false)))
+`, psQuote(target), psQuote(work), psQuote(icon+",0"), psQuote(marker), psQuote(target))
+}
+
+// shortcutAlreadyValid 通过上次脚本写入的 marker 快速判断快捷方式是否仍指向当前目标且 lnk 存在，避免每次启动都拉起 PowerShell。
+func shortcutAlreadyValid(markerPath, target string) bool {
+	data, err := os.ReadFile(markerPath)
+	if err != nil {
+		return false
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	if len(lines) < 2 {
+		return false
+	}
+	gotTarget := strings.TrimSpace(lines[0])
+	lnk := strings.TrimSpace(lines[1])
+	if !strings.EqualFold(filepath.Clean(gotTarget), filepath.Clean(target)) || lnk == "" {
+		return false
+	}
+	st, err := os.Stat(lnk)
+	return err == nil && !st.IsDir()
 }
 
 func appDir(cfg config) string {
@@ -1275,7 +1332,7 @@ func launchApp(appPath string, args []string, exeName string) error {
 func main() {
 	initConsole()
 	var (
-		dir      = flag.String("dir", "", "缓存目录（默认 %LOCALAPPDATA%\\StartPro Bootstrap）")
+		dir      = flag.String("dir", "", "缓存目录（默认优先 D:\\StartPro Bootstrap，否则 %LOCALAPPDATA%\\StartPro Bootstrap）")
 		prepare  = flag.Bool("prepare", false, "只下载并解压运行时，不启动")
 		check    = flag.Bool("check", false, "检查目标版本本地缓存是否就绪，不下载也不启动")
 		showVer  = flag.Bool("version", false, "显示引导器版本")
@@ -1316,6 +1373,9 @@ func main() {
 			if runtime.GOOS != "windows" {
 				err = errors.New("启动功能仅支持 Windows；当前系统可用 -prepare 检查下载与解压")
 			} else {
+				if shortcutErr := ensureDesktopEntry(cfg, appPath); shortcutErr != nil {
+					fmt.Fprintf(os.Stderr, "[提示] 桌面快捷方式未更新：%v\n", shortcutErr)
+				}
 				fmt.Fprintln(os.Stdout, "启动 StartPro Launcher…")
 				err = launchApp(appPath, flag.Args(), cfg.ExeName)
 			}

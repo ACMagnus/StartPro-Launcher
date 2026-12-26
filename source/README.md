@@ -8,9 +8,9 @@ Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 
 
 ## 快速开始
 
-**Windows 用户（不需要 Node.js）**：优先下载约 5.6 MB 的轻量引导器 `StartPro-Bootstrap.exe`，双击后自动下载并校验完整运行时（首次约 100 MB，之后直接启动本地缓存）；也可以下载完整 Windows 包，解压后双击 `start.bat` 或 `StartPro Launcher.exe` 使用，不安装 Node、不装 npm、不联网拉依赖。
+**Windows 用户（不需要 Node.js）**：优先下载约 5.7 MB 的轻量引导器 `StartPro-Bootstrap-0.2.5.exe`，双击后自动下载并校验完整运行时，Windows 默认优先解压到 `D:\StartPro Bootstrap`（D 盘不可写时回退 `%LOCALAPPDATA%`），自动创建桌面快捷方式并启动（首次约 100 MB，之后直接启动本地缓存）；也可以下载完整 Windows 包，解压后双击 `start.bat` 或 `StartPro Launcher.exe` 使用，不安装 Node、不装 npm、不联网拉依赖。
 
-轻量引导器源码位于 `bootstrap/`（Go 标准库实现，无第三方依赖），支持 `-prepare`（只准备缓存）、`-check`（检查缓存是否就绪）、`-dir <目录>`、`-parallel <N>`（分片并发数，`1` 为单连接）与 `-version`；它并行读取下载站 `update.json` 与仓库 raw 备用清单并采用较新版本，默认 8 路分片并发，单个分片失败只重试该分片并保留已写入前缀，进程中断后下次从断点续传；服务器不支持 Range 时自动回退单连接，并支持 CDN 回退 GitHub Release、上次清单缓存与内置版本回退，升级就绪后自动清理旧版本缓存。详见 `bootstrap/README.md`。
+轻量引导器（当前 0.2.5）源码位于 `bootstrap/`（Go 标准库实现，无第三方依赖），支持 `-prepare`（只准备缓存）、`-check`（检查缓存是否就绪）、`-dir <目录>`、`-parallel <N>`（分片并发数，`1` 为单连接）与 `-version`；Windows 默认优先使用 `D:\StartPro Bootstrap`（不存在/不可写回退 `%LOCALAPPDATA%\StartPro Bootstrap`），启动前把自身复制为缓存根目录的稳定入口 `StartProBootstrap.exe` 并自动创建/修复桌面 `StartPro Launcher.lnk`。它并行读取下载站 `update.json` 与仓库 raw 备用清单并采用较新版本，默认 8 路分片并发，单个分片失败只重试该分片并保留已写入前缀，进程中断后下次从断点续传；服务器不支持 Range 时自动回退单连接，并支持 CDN 回退 GitHub Release、上次清单缓存与内置版本回退，升级就绪后自动清理旧版本缓存。详见 `bootstrap/README.md`。
 
 源码开发才需要 Node：解压源码后双击 `start.bat`，首次通过 npmmirror 安装 Electron。终端用户请用完整应用包里的 `start.bat`，源码目录的 `start.bat` 仅开发用。
 
@@ -192,6 +192,13 @@ npm run dist          # 当前系统出安装包；--win / --mac / --linux 可�
 ```
 
 `package.json` 里已写好 `build` 配置（Windows NSIS、macOS dmg、Linux AppImage）。
+
+## 引导器 0.2.5：Windows 默认解压到 D 盘并自动创建桌面快捷方式
+
+- 缓存地址：Windows 上优先使用 `D:\StartPro Bootstrap`（先确认 D 盘存在且可写，不满足则回退 `%LOCALAPPDATA%\StartPro Bootstrap`）；`-dir` 与 `SPL_BOOTSTRAP_HOME` 仍可显式覆盖。
+- 自动启动与快捷方式：运行时准备完成（或命中缓存）后，引导器把自身复制到缓存根目录 `StartProBootstrap.exe` 作为稳定入口，并在桌面创建/修复 `StartPro Launcher.lnk`（目标指向该入口，图标取应用 EXE，工作目录为缓存根目录），随后启动 `StartPro Launcher.exe`；脚本结果写入 `shortcut.txt`，下次启动命中后不再拉起 PowerShell。
+- 兼容处理：桌面快捷方式只对默认缓存目录启用，避免 `-dir` 自定义目录丢失参数；旧名称 `Pro Start.lnk` / `StartPro.lnk` 自动清理；桌面路径通过系统 `Desktop` 特殊文件夹获取，兼容重定向桌面。
+- 测试：Go bootstrap 新增 4 个用例（可写目录探测与探测文件清理、快捷方式脚本 PowerShell 单引号转义、快捷方式 marker 校验、`-dir`/环境变量/默认缓存回退），共 32 个用例通过 `go test -race -count=1 ./...` 与 `go vet`；Windows 实机验证 0.2.5 `-check` 输出 `READY D:\StartPro Bootstrap\app-1.5.108`，首次运行自动生成 `D:\StartPro Bootstrap\StartProBootstrap.exe` 与桌面快捷方式并使目标/工作目录/图标全部正确；引导器 0.2.5 的 SHA-256 为 `4af22188bc48fd954da8e981a3d48f5ba867c91882b470d9e597b6c3d99e55f2`、体积 5,957,632 B。
 
 ## v1.5.108 优化：引导器分片重试、断点续传与 8 并发下载
 
