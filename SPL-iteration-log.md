@@ -3578,3 +3578,22 @@
   - 下载锁进程探测在 Windows 遇到 PID 复用或跨权限进程时可能把锁判为存活，此时仍由 30 分钟兜底/15 分钟等待上限处理；`.parts` 目录 mtime 在长时间仅追加写入时不会持续更新，超过 2 小时可能被其他清理流程视为残留（但仅当目标已就绪/未在下载锁内才会触发清理）。
   - 应用本体历史边界（Windows 自更新替换脚本、NTFS junction、`shell.trashItem`、跨盘复制、真实 Minecraft/Forge/NeoForge/OptiFine 实装、移动端 390px 布局、GitHub Pages 偶发 503 等）仍在。
 - 本轮结束：2026-12-26 07:46（自 2026-12-26 07:12:13 起实际迭代约 34 分钟）。
+
+### 引导器 0.2.5：Windows 默认解压到 D 盘、自动启动并创建桌面快捷方式（用户即时反馈）
+
+- 触发与基线：用户在 Windows 本机反馈“解压之后去哪了”，随后要求“自动解压到 D 盘，并运行，自动创建快捷方式”。核对 `site-repo` 基线 `8314936` 工作区干净，应用版本仍为 1.5.108；本轮按用户即时要求只升级引导器到 0.2.5，不改应用包体（仍为 1.5.108）。
+- 引导器 0.2.5（`source/bootstrap/main.go`、新增 `platform_windows.go` 与 `platform_other.go`）：
+  - Windows 默认缓存目录选择改为 `defaultHome()`：先探测 `D:\StartPro Bootstrap` 可创建且可写（`writableDir` 建目录并写入临时探针后删除），成功则优先使用 D 盘；D 盘不存在或不可写自动回退 `%LOCALAPPDATA%\StartPro Bootstrap`；`-dir` 与 `SPL_BOOTSTRAP_HOME` 保持最高优先级覆盖。
+  - 启动流程在准备运行时/命中缓存后、拉起应用前执行 `ensureDesktopEntry`：仅对默认缓存目录生效（自定义 `-dir` 跳过，避免快捷方式丢失参数）；把引导器自身原子复制到缓存根目录 `StartProBootstrap.exe` 作为稳定入口；用 PowerShell `WScript.Shell` 在系统桌面（`Environment.GetFolderPath('Desktop')`）创建/修复 `StartPro Launcher.lnk`，目标指向稳定入口、工作目录为缓存根目录、图标取应用 EXE，写入 `shortcut.txt`（目标与 lnk 路径两行）；下次启动 `shortcutAlreadyValid` 命中后不拉起 PowerShell，旧名称 `Pro Start.lnk` / `StartPro.lnk` 自动清理。
+  - `-version` 升级到 0.2.5；`-dir` 参数帮助同步说明默认位置；内置回退仍为 1.5.108，0.2.4 的 8 并发、分片重试、断点续传、失效锁回收全部保留。
+- 本机即时处理：在用户 Windows 机器上发现 D 盘已有 `D:\StartPro Bootstrap\app-1.5.108`，先手工创建指向应用 EXE 的桌面快捷方式并启动验证；随后下载并实测 0.2.5 引导器，自动将快捷方式改为指向 `D:\StartPro Bootstrap\StartProBootstrap.exe` 并成功拉起应用。
+- 验证：
+  - Go bootstrap：新增 4 个用例（`TestWritableDir`、`TestDesktopShortcutScriptQuotesApostrophes`、`TestShortcutAlreadyValid`、`TestResolveHomeExplicitAndFallback`），共 32 个用例；`gofmt`、`go vet ./...`、`go test -race -count=1 ./...` 全部通过（`ok startpro/bootstrap 6.825s`）；`GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build` 产出 PE32+ 控制台 EXE 5,957,632 B，SHA-256 `4af22188bc48fd954da8e981a3d48f5ba867c91882b470d9e597b6c3d99e55f2`。
+  - Windows 实机（LAPTOP-O08B8VK9，D 盘存在 234.7 GB 可用）：`StartPro-Bootstrap-0.2.5.exe -version` 输出 `StartPro Bootstrap 0.2.5 (fallback payload 1.5.108)`；`-check` 返回 `READY D:\StartPro Bootstrap\app-1.5.108`（退出码 0）；直接运行后自动生成 `D:\StartPro Bootstrap\StartProBootstrap.exe`（SHA-256 与下载一致）、`shortcut.txt`；桌面 `StartPro Launcher.lnk` 校验 TargetPath=`D:\StartPro Bootstrap\StartProBootstrap.exe`、WorkingDirectory=`D:\StartPro Bootstrap`、IconLocation=`D:\StartPro Bootstrap\app-1.5.108\StartPro Launcher.exe,0`；双击桌面快捷方式后日志记录 1.5.108 启动并创建主窗口，应用进程正常驻留（MainWindowTitle 非空）。
+  - 线上与发布：引导器 0.2.5 已通过 `FileBatchUpload` 上传为豆包 CDN `https://aka.doubaocdn.com/s/SN7UhDhJ0g`（回下载 SHA-256 一致）并作为 `StartPro-Bootstrap-0.2.5.exe` 追加到 GitHub Release `v1.5.108`（状态 `uploaded`，5,957,632 B）；源包按当前 main 重新导出 1,363,302 B（SHA-256 `f1b6630a6c4bf1e89b8c8565b91702f9425490091d4e1df671e492e880488746`）覆盖上传；`SHA256SUMS.txt` 同步更新并在 Release 覆盖；`update.json` bootstrap 字段更新为 0.2.5 / 新 CDN / 新哈希 / 新大小，`index.html` 引导器按钮、标题、文案与哈希同步，README 与 `bootstrap/README.md` 更新，`git diff --check` 与 JSON 校验通过。
+  - 提交与线上复核：功能提交 `96616c5d7c8d2a500f24072b18a034c2251eae19`（`Bootstrap 0.2.5: prefer D drive, auto shortcut and launch`），随后 `05ac10a70f79b0a3112fdd2a76614a4ccbebfe1f`（`Sync source checksum for bootstrap 0.2.5`）均已推送；raw `update.json` 立即返回 bootstrap 0.2.5，Pages 前几次仍为旧缓存（一次 503），重试后 `index.html` / `update.json` / `SHA256SUMS.txt` 三文件 HTTP 200 且与本地逐字节一致（`PAGES_OK=1`）。
+- 遗留问题：
+  - 应用包体仍为 1.5.108（本轮只替换引导器）；`StartPro-Bootstrap-1.5.108.exe` 旧附件仍保留在 Release 作为 0.2.4 历史版本，下载站已全部切到 0.2.5。
+  - 自动迁移旧 `%LOCALAPPDATA%\StartPro Bootstrap` 缓存的逻辑未加入：若旧用户拿新引导器但 D 盘无缓存，会按新默认重新下载一次 100 MB 运行时；用户本机已将缓存位于 D 盘，不受影响。
+  - 引导器仍为控制台 EXE（无 `-H=windowsgui` 隐藏窗口），首次提示会显示命令行黑框；如需无感启动可后续改为 Windows GUI 子系统并用消息框显示错误。
+- 本轮结束：2026-12-26 08:08（用户即时反馈处理）。
