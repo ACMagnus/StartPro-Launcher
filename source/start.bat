@@ -71,7 +71,9 @@ if not exist "node_modules\adm-zip\package.json" (
 )
 
 rem Create desktop shortcut once (after dependencies are ready)
-powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\create-shortcut.ps1" >nul 2>nul
+set "SPL_PS=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"
+if not exist "%SPL_PS%" set "SPL_PS=powershell"
+"%SPL_PS%" -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\create-shortcut.ps1" >nul 2>nul
 
 echo [StartPro] Starting...
 call npm.cmd start

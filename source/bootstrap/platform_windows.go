@@ -55,7 +55,7 @@ func ensureDesktopEntry(cfg config, appPath string) error {
 	defer os.Remove(ps1)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", ps1)
+	cmd := exec.CommandContext(ctx, findPowerShell(), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", ps1)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("%v：%s", err, strings.TrimSpace(string(out)))
 	}

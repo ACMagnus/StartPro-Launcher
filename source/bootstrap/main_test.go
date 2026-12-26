@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -1150,6 +1151,45 @@ func TestDesktopShortcutScriptQuotesApostrophes(t *testing.T) {
 	}
 	if !strings.Contains(script, "GetFolderPath('Desktop')") || !strings.Contains(script, "WriteAllLines") {
 		t.Fatalf("desktop resolution/marker write missing:\n%s", script)
+	}
+}
+
+func TestPowerShellResolution(t *testing.T) {
+	if got := systemRootFromEnv(func(string) string { return "" }); got != `C:\Windows` {
+		t.Fatalf("empty root=%q", got)
+	}
+	if got := systemRootFromEnv(func(k string) string {
+		if k == "WINDIR" {
+			return `E:\WinNT\`
+		}
+		return ""
+	}); got != `E:\WinNT` {
+		t.Fatalf("windir root=%q", got)
+	}
+	cands := powerShellCandidates(`D:\Win`)
+	if len(cands) != 2 || cands[0] != `D:\Win\System32\WindowsPowerShell\v1.0\powershell.exe` || cands[1] != `D:\Win\Sysnative\WindowsPowerShell\v1.0\powershell.exe` {
+		t.Fatalf("unexpected candidates: %#v", cands)
+	}
+	calledLook := false
+	got := findPowerShellWith(`D:\Win`, func(p string) bool { return p == cands[1] }, func(string) (string, error) {
+		calledLook = true
+		return `looked.exe`, nil
+	})
+	if got != cands[1] || calledLook {
+		t.Fatalf("expected existing second candidate, got=%q calledLook=%v", got, calledLook)
+	}
+	got = findPowerShellWith(`D:\Win`, func(string) bool { return false }, func(name string) (string, error) {
+		if name != "powershell.exe" {
+			t.Fatalf("unexpected lookup name %q", name)
+		}
+		return `C:\Custom\powershell.exe`, nil
+	})
+	if got != `C:\Custom\powershell.exe` {
+		t.Fatalf("lookPath fallback=%q", got)
+	}
+	got = findPowerShellWith(`D:\Win`, func(string) bool { return false }, func(string) (string, error) { return "", errors.New("not found") })
+	if got != "powershell.exe" {
+		t.Fatalf("final fallback=%q", got)
 	}
 }
 

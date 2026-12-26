@@ -13,6 +13,7 @@ const { execFile } = require('child_process');
 const { readNbt } = require('./nbt');
 const { versionsDir, versionDir, isInternalVersionTempName } = require('./version');
 const { inside, realpathOrNull, assertDirectoryRoot } = require('./path-safety');
+const { resolveSystemExe } = require('./win');
 
 const GAME_TYPES = ['生存模式', '创造模式', '冒险模式', '旁观模式'];
 
@@ -259,7 +260,7 @@ async function zipDir(srcDir, destZip) {
   await fsp.mkdir(path.dirname(destZip), { recursive: true });
   try {
     if (process.platform === 'win32') {
-      await run('powershell.exe', [
+      await run(resolveSystemExe('powershell'), [
         '-NoProfile',
         '-NonInteractive',
         '-Command',
@@ -308,7 +309,7 @@ async function extractZip(zipFile, targetDir) {
   validateZipEntries(zipFile, targetDir);
   try {
     if (process.platform === 'win32') {
-      await run('powershell.exe', [
+      await run(resolveSystemExe('powershell'), [
         '-NoProfile',
         '-NonInteractive',
         '-Command',

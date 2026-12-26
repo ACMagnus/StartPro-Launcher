@@ -13,6 +13,7 @@ const { spawn } = require('child_process');
 const AdmZip = require('adm-zip');
 const { downloadFile } = require('./net');
 const { validateZipEntries } = require('./saves');
+const { resolveSystemExe } = require('./win');
 
 const DEFAULT_MANIFEST_URL = 'https://acmagnus.github.io/StartPro-Launcher/update.json';
 // GitHub Pages 偶发 503/超时时，直接回退到仓库 main 分支里的同一份清单
@@ -203,7 +204,15 @@ async function stageUpdate(info, destDir, onProgress = null) {
   return { root, file: downloaded.file, size: downloaded.size, staging };
 }
 
-const APPLY_SCRIPT = String.raw`param(
+function psQuote(s) {
+  return "'" + String(s).replace(/'/g, "''") + "'";
+}
+
+// 生成更新替换脚本；robocopy 优先使用 %SystemRoot%\System32 下的绝对路径，
+// 避免在精简 PATH 的环境里因找不到 robocopy/powershell 导致自动更新失败。
+function applyScript(robocopyPath) {
+  const rc = psQuote(robocopyPath || resolveSystemExe('robocopy'));
+  return String.raw`param(
   [Parameter(Mandatory=$true)][int]$ParentPid,
   [Parameter(Mandatory=$true)][string]$Source,
   [Parameter(Mandatory=$true)][string]$Dest,
@@ -234,7 +243,7 @@ for ($i = 0; $i -lt 20; $i++) {
   }
 }
 Write-Log "copying update from $Source to $Dest"
-& robocopy $Source $Dest /E /R:2 /W:2 /NFL /NDL /NJH /NJS /NP /LOG+:$log | Out-Null
+& ${rc} $Source $Dest /E /R:2 /W:2 /NFL /NDL /NJH /NJS /NP /LOG+:$log | Out-Null
 $code = $LASTEXITCODE
 Write-Log "robocopy exit $code"
 if ($code -ge 8) {
@@ -252,6 +261,7 @@ Write-Log 'restarting launcher'
 Start-Process -FilePath $target -WorkingDirectory $Dest
 exit 0
 `;
+}
 
 async function installUpdate(info, opts = {}) {
   const { downloadDir, appDir, exePath, parentPid, isPackaged, onProgress } = opts;
@@ -263,7 +273,7 @@ async function installUpdate(info, opts = {}) {
   });
   const staged = await stageUpdate(info, downloadDir, onProgress);
   const script = path.join(downloadDir, 'apply-update.ps1');
-  await fsp.writeFile(script, APPLY_SCRIPT, 'utf8');
+  await fsp.writeFile(script, applyScript(resolveSystemExe('robocopy')), 'utf8');
   const args = [
     '-NoProfile',
     '-ExecutionPolicy', 'Bypass',
@@ -274,7 +284,7 @@ async function installUpdate(info, opts = {}) {
     '-ExeName', path.basename(exePath),
     '-ZipPath', staged.file,
   ];
-  const child = spawn('powershell.exe', args, {
+  const child = spawn(resolveSystemExe('powershell'), args, {
     cwd: downloadDir,
     detached: true,
     stdio: 'ignore',
@@ -291,6 +301,7 @@ module.exports = {
   downloadUpdate,
   stageUpdate,
   installUpdate,
+  applyScript,
   compareVersion,
   sha256File,
 };

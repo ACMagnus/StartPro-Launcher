@@ -8,6 +8,7 @@ const path = require('path');
 const os = require('os');
 const fs = require('fs');
 const { execFile } = require('child_process');
+const { resolveSystemExe } = require('./core/win');
 const fsp = fs.promises;
 
 app.setName('StartPro Launcher');
@@ -1470,7 +1471,7 @@ function registerIpc() {
     if (!acc || acc.type !== 'msa' || !acc.accessToken) return { ok: false };
     try {
       const res = await fetch('https://api.minecraftservices.com/minecraft/profile', {
-        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.110' },
+        headers: { Authorization: `Bearer ${acc.accessToken}`, 'User-Agent': 'StartPro/1.5.111' },
         signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) return { ok: false };
@@ -3244,7 +3245,7 @@ $lnk.Save()
 `;
     const scriptPath = path.join(app.getPath('userData'), 'create-shortcut.ps1');
     fs.writeFileSync(scriptPath, script, 'utf8');
-    execFile('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', scriptPath], { windowsHide: true }, () => {});
+    execFile(resolveSystemExe('powershell'), ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', scriptPath], { windowsHide: true }, () => {});
   } catch (e) {
     console.error('[StartPro] 创建桌面快捷方式失败', e);
   }

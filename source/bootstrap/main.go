@@ -28,7 +28,7 @@ import (
 )
 
 const (
-	bootstrapVersion  = "0.2.7"
+	bootstrapVersion  = "0.2.8"
 	defaultParallel   = 8
 	maxParallel       = 16
 	segmentMinSize    = int64(8 * 1024 * 1024)
@@ -37,10 +37,10 @@ const (
 	tempStaleAfter    = time.Hour
 	payloadStaleAfter = 2 * time.Hour
 	// 以下为内置回退版本：线上版本清单不可达时使用，保证离线缓存可启动、已知版本可下载。
-	launcherVersion = "1.5.110"
-	payloadSize     = int64(105587031)
-	payloadSHA256   = "cff56878a679aac89f929fd0cd2f4a4e6ac8db5c55433d1830284dc57208d928"
-	payloadTopDir   = "StartPro-Launcher-1.5.110"
+	launcherVersion = "1.5.111"
+	payloadSize     = int64(105231231)
+	payloadSHA256   = "33fa96b2a7ef05257ca1ad4685959ad9cecd10c3ab3c1567bc13c075c530ce78"
+	payloadTopDir   = "StartPro-Launcher-1.5.111"
 	appExeName      = "StartPro Launcher.exe"
 	appAsarPath     = "resources/app.asar"
 	markerName      = ".startpro-ready"
@@ -58,8 +58,8 @@ var (
 	manifestURL         = "https://acmagnus.github.io/StartPro-Launcher/update.json"
 	manifestFallbackURL = "https://raw.githubusercontent.com/ACMagnus/StartPro-Launcher/main/update.json"
 	payloadURLs         = []string{
-		"https://aka.doubaocdn.com/s/88SD3ubHVB",
-		"https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.110/StartPro-Launcher-1.5.110.zip",
+		"https://aka.doubaocdn.com/s/ZVi02LTvHT",
+		"https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.111/StartPro-Launcher-1.5.111.zip",
 	}
 )
 
@@ -140,6 +140,51 @@ func writableDir(dir string) bool {
 
 func psQuote(v string) string {
 	return "'" + strings.ReplaceAll(v, "'", "''") + "'"
+}
+
+// systemRootFromEnv 读取 Windows 系统目录，缺省回退到 C:\Windows。
+func systemRootFromEnv(getenv func(string) string) string {
+	root := strings.TrimSpace(getenv("SystemRoot"))
+	if root == "" {
+		root = strings.TrimSpace(getenv("WINDIR"))
+	}
+	if root == "" {
+		root = `C:\Windows`
+	}
+	return strings.TrimRight(root, "\\/")
+}
+
+// powerShellCandidates 返回 Windows PowerShell 的系统绝对路径候选（优先 64 位 System32，
+// 32 位进程在 64 位系统上回退 Sysnative），避免依赖被精简的 PATH。
+func powerShellCandidates(root string) []string {
+	root = strings.TrimRight(strings.TrimSpace(root), "\\/")
+	if root == "" {
+		root = `C:\Windows`
+	}
+	return []string{
+		root + `\System32\WindowsPowerShell\v1.0\powershell.exe`,
+		root + `\Sysnative\WindowsPowerShell\v1.0\powershell.exe`,
+	}
+}
+
+func findPowerShellWith(root string, isFile func(string) bool, lookPath func(string) (string, error)) string {
+	for _, p := range powerShellCandidates(root) {
+		if isFile(p) {
+			return p
+		}
+	}
+	if p, err := lookPath("powershell.exe"); err == nil && strings.TrimSpace(p) != "" {
+		return p
+	}
+	return "powershell.exe"
+}
+
+// findPowerShell 优先使用绝对路径定位 PowerShell，PATH 不含 System32 时也能创建桌面快捷方式。
+func findPowerShell() string {
+	return findPowerShellWith(systemRootFromEnv(os.Getenv), func(p string) bool {
+		st, err := os.Stat(p)
+		return err == nil && !st.IsDir()
+	}, exec.LookPath)
 }
 
 // desktopShortcutScript 生成创建/修复桌面快捷方式的 PowerShell 脚本；结果写入 marker（目标路径、lnk 路径两行）。

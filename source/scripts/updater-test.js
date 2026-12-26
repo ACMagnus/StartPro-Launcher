@@ -11,6 +11,7 @@ const crypto = require('crypto');
 const assert = require('assert');
 const AdmZip = require('adm-zip');
 const updater = require('../core/updater');
+const winPath = require('../core/win');
 
 const manifest = {
   version: '9.9.9',
@@ -279,6 +280,25 @@ async function main() {
 
     // 7. 默认清单带 raw GitHub 回退源，自定义清单不注入默认源
     ok('默认清单配置 raw 回退源', updater.DEFAULT_MANIFEST_FALLBACKS.some((u) => /raw\.githubusercontent\.com\/ACMagnus\/StartPro-Launcher\/main\/update\.json$/.test(u)));
+
+    // 8. Windows 系统工具路径：优先 %SystemRoot% 绝对路径，避免精简 PATH 下找不到 powershell/robocopy
+    const psSys = 'D:\\Win\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
+    const psNative = 'D:\\Win\\Sysnative\\WindowsPowerShell\\v1.0\\powershell.exe';
+    ok('SystemRoot 拼出的 PowerShell 绝对路径优先选中',
+      winPath.resolveSystemExe('powershell', { env: { SystemRoot: 'D:\\Win' }, existsSync: (p) => p === psSys }) === psSys);
+    ok('System32 缺失时回退 Sysnative，仍不依赖 PATH',
+      winPath.resolveSystemExe('powershell', { env: { SystemRoot: 'D:\\Win\\' }, existsSync: (p) => p === psNative }) === psNative);
+    ok('未设置 SystemRoot 时用 WINDIR，二者都缺失时回退命令名',
+      winPath.resolveSystemExe('powershell', { env: { WINDIR: 'E:\\NT' }, existsSync: (p) => p.startsWith('E:\\NT\\System32\\') }) === 'E:\\NT\\System32\\WindowsPowerShell\\v1.0\\powershell.exe'
+        && winPath.resolveSystemExe('powershell', { env: {}, existsSync: () => false }) === 'powershell');
+    ok('robocopy 候选路径指向 System32 / Sysnative',
+      winPath.resolveSystemExe('robocopy', { env: { SystemRoot: 'C:\\Windows' }, existsSync: (p) => p === 'C:\\Windows\\Sysnative\\robocopy.exe' }) === 'C:\\Windows\\Sysnative\\robocopy.exe');
+    const apply = updater.applyScript('C:\\Windows\\System32\\robocopy.exe');
+    ok('更新替换脚本通过绝对路径调用 robocopy，不依赖 PATH',
+      apply.includes("& 'C:\\Windows\\System32\\robocopy.exe' $Source $Dest") && !/& robocopy /.test(apply));
+    const applyQuoted = updater.applyScript("C:\\O'Brien\\robocopy.exe");
+    ok('更新替换脚本对含单引号路径正确转义',
+      applyQuoted.includes("& 'C:\\O''Brien\\robocopy.exe' $Source $Dest"));
     console.log(`\n更新检查测试：${pass}/${pass} 通过`);
   } finally {
     server.close();

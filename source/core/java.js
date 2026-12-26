@@ -10,6 +10,7 @@ const crypto = require('crypto');
 const { spawn } = require('child_process');
 const { fetchJson, fetchText, downloadFile, probeRemote, throwIfCancelled, cancelError, isCancelled } = require('./net');
 const { probeJava, detectJavaList, invalidateJavaCache, javaFits } = require('./launch');
+const { resolveSystemExe } = require('./win');
 
 const API_BASE = 'https://api.adoptium.net/v3';
 // 国内网络访问 Adoptium 官方 API/GitHub Release 常出现 fetch failed 或低速，
@@ -251,7 +252,7 @@ async function installedJava(rootDir) {
 function extractCommand(zipFile, target, platform = process.platform) {
   if (platform === 'win32') {
     return {
-      cmd: 'powershell',
+      cmd: resolveSystemExe('powershell'),
       args: ['-NoProfile', '-NonInteractive', '-Command', 'Expand-Archive -LiteralPath $env:SPL_ZIP -DestinationPath $env:SPL_DEST -Force'],
       env: { ...process.env, SPL_ZIP: zipFile, SPL_DEST: target },
     };
