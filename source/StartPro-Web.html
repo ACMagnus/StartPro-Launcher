@@ -3353,7 +3353,7 @@ body:has(.launch-power) .web-note{display:none}
       <div class="brand">
         <span class="brand-mark">SPL</span>
         <span class="brand-logo">StartPro</span>
-        <span class="brand-ver" id="brandVer">1.5.109</span><span class="web-tag">WEB</span>
+        <span class="brand-ver" id="brandVer">1.5.110</span><span class="web-tag">WEB</span>
       </div>
       <div class="vdtb" id="vdBar" hidden>
         <button class="vd-back" id="vdBack" title="返回">
@@ -3689,7 +3689,7 @@ window.Icons = (() => {
   ]);
 
   const MOCK_LAUNCHER_LOGS = [
-    '2026-12-21T07:30:00.000Z [INFO] [app] 启动器已启动 | {"version":"1.5.109","platform":"linux","logLevel":"info"}',
+    '2026-12-21T07:30:00.000Z [INFO] [app] 启动器已启动 | {"version":"1.5.110","platform":"linux","logLevel":"info"}',
     '2026-12-21T07:30:00.120Z [INFO] [window] 创建主窗口 | {"width":1024,"height":640}',
     '2026-12-21T07:30:01.200Z [INFO] [settings] 保存设置 | {"keys":["logLevel"],"logLevel":"debug"}',
     '2026-12-21T07:30:01.250Z [INFO] [settings] 日志级别已切换 | {"level":"debug","file":"浏览器预览不写入本地日志"}',
@@ -3699,7 +3699,7 @@ window.Icons = (() => {
     '2026-12-21T07:30:15.000Z [INFO] [settings] 保存设置 | {"keys":["aiApiKey"],"aiApiKey":"***"}',
   ];
   const MOCK_LAUNCHER_HISTORY = [
-    '2026-12-21T07:20:00.000Z [INFO] [app] 历史轮转日志：启动器上次运行记录 | {"version":"1.5.109","note":"rotated"}',
+    '2026-12-21T07:20:00.000Z [INFO] [app] 历史轮转日志：启动器上次运行记录 | {"version":"1.5.110","note":"rotated"}',
     '2026-12-21T07:20:02.000Z [INFO] [update] 更新检查完成 | {"hasUpdate":false}',
   ];
   const mockLogSummary = (lines) => {
@@ -3761,7 +3761,7 @@ window.Icons = (() => {
     const conclusion = counts.fail ? `发现 ${counts.fail} 个必须处理的问题` : counts.warn ? `发现 ${counts.warn} 个建议优化项` : '全部通过，可以放心启动';
     const text = [
       'StartPro Launcher 诊断与日志报告',
-      '启动器版本: 1.5.109',
+      '启动器版本: 1.5.110',
       '运行平台: 浏览器预览 · 网页版',
       `生成时间: ${new Date().toLocaleString('zh-CN', { hour12: false })}`,
       `诊断时间: ${new Date(result.generatedAt || Date.now()).toLocaleString('zh-CN', { hour12: false })}`,
@@ -10376,27 +10376,19 @@ window.Icons = (() => {
 
     mount(root, state) {
       PCL.$$('.sidebar .item', root).forEach((it) =>
-        it.addEventListener('click', async () => {
+        it.addEventListener('click', () => {
           state.pageData.setTab = it.dataset.tab;
-          if (state.pageData.setTab === 'game' && !state.pageData.javaList) await detectJava(state);
+          // 立即重绘当前页签；若「游戏」页 Java 列表尚未就绪，由 mount 在后台等待扫描完成后只更新 Java 控件
           PCL.render();
         })
       );
 
       const tab = state.pageData.setTab || 'game';
+      state.pageData._settingsRoot = root;
       if (tab === 'game' && !state.pageData.javaList) {
         detectJava(state).then(() => {
-          if (state.page === 'settings') PCL.render();
+          if (state.page === 'settings' && (state.pageData.setTab || 'game') === 'game' && root.isConnected) syncJavaControls(root, state);
         });
-      }
-      if (tab === 'game' && !state.pageData.javaCatalog) {
-        API.java
-          .catalog()
-          .then((list) => {
-            state.pageData.javaCatalog = list;
-            if (state.page === 'settings') PCL.render();
-          })
-          .catch(() => {});
       }
       if (tab === 'game') mountGame(root, state);
       else if (tab === 'personal') mountPersonal(root, state);
@@ -10406,10 +10398,8 @@ window.Icons = (() => {
   };
 
   /* ---------------------- 游戏 ---------------------- */
-  function gameHtml(state, s) {
-    const javas = state.pageData.javaList || [];
-    const currentJava = s.javaPath || '';
-    const javaOptions = javas
+  function javaOptionsHtml(javas, currentJava) {
+    const options = (javas || [])
       .map(
         (j) =>
           `<option value="${PCL.esc(j.path)}" ${currentJava === j.path ? 'selected' : ''}>Java ${j.major} · ${PCL.esc(
@@ -10417,6 +10407,25 @@ window.Icons = (() => {
           )}</option>`
       )
       .join('');
+    return `${options || '<option value="">未检测到 Java</option>'}${!(javas || []).length && currentJava ? `<option value="${PCL.esc(currentJava)}" selected>手动指定</option>` : ''}`;
+  }
+
+  /** 仅更新 Java 下拉框与扫描按钮，不整页重绘：后台扫描完成时保留滚动位置、输入焦点和未提交内容 */
+  function syncJavaControls(root, state) {
+    if (!root || !root.isConnected || state.page !== 'settings') return;
+    const select = PCL.$('#setJavaSelect', root);
+    if (select) select.innerHTML = javaOptionsHtml(state.pageData.javaList || [], state.settings?.javaPath || '');
+    const btn = PCL.$('#btnDetectJava', root);
+    if (btn) {
+      btn.disabled = !!state.pageData.javaDetecting;
+      btn.innerHTML = state.pageData.javaDetecting ? '扫描中…' : `${Icons.refresh}自动寻找 Java`;
+    }
+  }
+
+  function gameHtml(state, s) {
+    const javas = state.pageData.javaList || [];
+    const currentJava = s.javaPath || '';
+    const javaOptions = javaOptionsHtml(javas, currentJava);
     const winCustom = s.windowMode === 'custom';
     const autoMem = PCL.normalizeMemoryLimit(Number(s.defaultMemory) || 8192, 8192);
     const savedMem = PCL.normalizeMemoryLimit(s.maxMemory, 0);
@@ -10526,8 +10535,7 @@ window.Icons = (() => {
           <label>游戏 Java</label>
           <div class="set-java">
             <select class="select" id="setJavaSelect">
-              ${javaOptions || '<option value="">未检测到 Java</option>'}
-              ${!javas.length && currentJava ? `<option value="${PCL.esc(currentJava)}" selected>手动指定</option>` : ''}
+              ${javaOptions}
             </select>
             <button class="btn small" id="btnDetectJava" ${state.pageData.javaDetecting ? 'disabled' : ''}>${state.pageData.javaDetecting ? '扫描中…' : `${Icons.refresh}自动寻找 Java`}</button>
             <button class="btn small" id="btnJavaManage">${Icons.download}自动安装</button>
@@ -10676,7 +10684,7 @@ window.Icons = (() => {
       const saved = await saveSettingsSafely({ javaPath: e.target.value });
       if (!saved) return;
       PCL.toast('已切换 Java', 'success', 1600);
-      PCL.render();
+      syncJavaControls(root, state);
     });
     PCL.$('#btnDetectJava', root)?.addEventListener('click', async (e) => {
       const btn = e.currentTarget;
@@ -10688,17 +10696,13 @@ window.Icons = (() => {
         await detectJava(state, true);
       } finally {
         state.pageData.javaDetecting = false;
-        if (btn.isConnected) {
-          btn.disabled = false;
-          btn.innerHTML = `${Icons.refresh}自动寻找 Java`;
-        }
-        if (state.page === 'settings') await PCL.render();
+        syncJavaControls(root, state);
       }
     });
-    PCL.$('#btnJavaManage', root)?.addEventListener('click', () => javaManageModal(state));
+    PCL.$('#btnJavaManage', root)?.addEventListener('click', () => javaManageModal(state, root));
   }
 
-  function javaManageModal(state) {
+  function javaManageModal(state, root) {
     const list = state.pageData.javaList || [];
     const rows = list.length
       ? list
@@ -10740,7 +10744,7 @@ window.Icons = (() => {
             if (!saved) return;
             close();
             PCL.toast('已切换 Java', 'success', 1600);
-            PCL.render();
+            syncJavaControls(root, state);
           })
         );
         PCL.$$('[data-install-java]', wrap).forEach((btn) =>
@@ -10787,7 +10791,7 @@ window.Icons = (() => {
             close();
             if (warnings.length) PCL.toast(`Java ${major} 已安装，但${warnings.join('；')}`, 'error', 5200);
             else PCL.toast(`Java ${major} 安装完成，已设为默认`, 'success', 2600);
-            PCL.render();
+            syncJavaControls(root, state);
           })
         );
       },
@@ -10808,7 +10812,7 @@ window.Icons = (() => {
     }
     if (force) {
       PCL.javaScan = Promise.resolve(state.pageData.javaList);
-      PCL.render();
+      syncJavaControls(state.pageData._settingsRoot, state);
       const n = state.pageData.javaList.length;
       PCL.toast(n ? `自动找到 ${n} 个 Java` : '没有找到已有 Java，可以点“自动安装”', n ? 'success' : 'error', 2400);
     }

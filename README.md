@@ -2,15 +2,15 @@
 
 StartPro Launcher（简称 SPL）是以 Plain Craft Launcher 2（PCL2）界面为蓝本的开源 Minecraft 启动器：**布局与配色按 PCL2 实机截图逐页对齐**，底层是真实的 Mojang 下载与启动流程，而不是只有外壳的演示页。
 
-Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.109**。
+Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.110**。
 
 作者：**竹下一刀魂**。
 
 ## 快速开始
 
-**Windows 用户（不需要 Node.js）**：优先下载约 5.7 MB 的轻量引导器 `StartPro-Bootstrap-0.2.6.exe`，双击后自动下载并校验完整运行时，Windows 默认优先解压到 `D:\StartPro Bootstrap`（D 盘不可写时回退 `%LOCALAPPDATA%`），自动创建桌面快捷方式并启动（首次约 100 MB，之后直接启动本地缓存）；也可以下载完整 Windows 包，解压后双击 `start.bat` 或 `StartPro Launcher.exe` 使用，不安装 Node、不装 npm、不联网拉依赖。
+**Windows 用户（不需要 Node.js）**：优先下载约 5.7 MB 的轻量引导器 `StartPro-Bootstrap-0.2.7.exe`，双击后自动下载并校验完整运行时，Windows 默认优先解压到 `D:\StartPro Bootstrap`（D 盘不可写时回退 `%LOCALAPPDATA%`），自动创建桌面快捷方式并启动（首次约 100 MB，之后直接启动本地缓存）；也可以下载完整 Windows 包，解压后双击 `start.bat` 或 `StartPro Launcher.exe` 使用，不安装 Node、不装 npm、不联网拉依赖。
 
-轻量引导器（当前 0.2.6）源码位于 `bootstrap/`（Go 标准库实现，无第三方依赖），支持 `-prepare`（只准备缓存）、`-check`（检查缓存是否就绪）、`-dir <目录>`、`-parallel <N>`（分片并发数，`1` 为单连接）与 `-version`；Windows 默认优先使用 `D:\StartPro Bootstrap`（不存在/不可写回退 `%LOCALAPPDATA%\StartPro Bootstrap`），启动前把自身复制为缓存根目录的稳定入口 `StartProBootstrap.exe` 并自动创建/修复桌面 `StartPro Launcher.lnk`。它并行读取下载站 `update.json` 与仓库 raw 备用清单并采用较新版本，默认 8 路分片并发，单个分片失败只重试该分片并保留已写入前缀，进程中断后下次从断点续传；服务器不支持 Range 时自动回退单连接，并支持 CDN 回退 GitHub Release、上次清单缓存与内置版本回退，升级就绪后自动清理旧版本缓存。详见 `bootstrap/README.md`。
+轻量引导器（当前 0.2.7）源码位于 `bootstrap/`（Go 标准库实现，无第三方依赖），支持 `-prepare`（只准备缓存）、`-check`（检查缓存是否就绪）、`-dir <目录>`、`-parallel <N>`（分片并发数，`1` 为单连接）与 `-version`；Windows 默认优先使用 `D:\StartPro Bootstrap`（不存在/不可写回退 `%LOCALAPPDATA%\StartPro Bootstrap`），启动前把自身复制为缓存根目录的稳定入口 `StartProBootstrap.exe` 并自动创建/修复桌面 `StartPro Launcher.lnk`。它并行读取下载站 `update.json` 与仓库 raw 备用清单并采用较新版本，默认 8 路分片并发，单个分片失败只重试该分片并保留已写入前缀，进程中断后下次从断点续传；服务器不支持 Range 时自动回退单连接，并支持 CDN 回退 GitHub Release、上次清单缓存与内置版本回退，升级就绪后自动清理旧版本缓存。详见 `bootstrap/README.md`。
 
 源码开发才需要 Node：解压源码后双击 `start.bat`，首次通过 npmmirror 安装 Electron。终端用户请用完整应用包里的 `start.bat`，源码目录的 `start.bat` 仅开发用。
 
@@ -192,6 +192,18 @@ npm run dist          # 当前系统出安装包；--win / --mac / --linux 可�
 ```
 
 `package.json` 里已写好 `build` 配置（Windows NSIS、macOS dmg、Linux AppImage）。
+
+## v1.5.110 优化：设置页 Java 扫描不再打断输入，自动备份兼容软链接版本目录
+
+- 修复设置 → 游戏页签后台自动扫描 Java（以及点击「自动寻找 Java」）完成后整页重绘的问题：原先扫描 Promise 完成和按钮 `finally` 都会调用 `PCL.render()` 替换 `main.innerHTML`，并且无条件请求渲染根本未使用的 `API.java.catalog()`；在 Windows 扫描耗时数秒时用户会被拉回页面顶部，正在编辑的输入内容与焦点丢失，官方接口不可达时还白白多发一次失败请求。现在只局部替换 `#setJavaSelect` 选项并同步 `#btnDetectJava` 的禁用状态与文案，删除未使用的 catalog 请求；切换设置页签改为同步渲染，不再在点击回调里 await 扫描；选择 Java、Java 管理弹窗选用/安装完成后同样只局部同步控件，保留滚动位置、输入内容与焦点。
+- 修复启动前自动备份在版本目录或版本 `saves` 为软链接别名/共享目录时静默漏备份的问题：`core/saves.js` 的 `listSaves` 会对同一真实世界按扫描顺序去重归属，当 `versions/Alias -> versions/Base` 或 `versions/Z-Linked/saves -> versions/A-Source/saves` 时世界被归属到先扫描到的版本，按版本名过滤导致发起启动的版本得到 `saveCount: 0` 且不备份。现在隔离模式先解析版本目录与版本 `saves` 的真实路径，再按真实 `saves` 根归属匹配世界并正常备份；版本目录不存在或非隔离模式行为保持不变，非法版本名给出明确错误。
+- 测试：`scripts/saves-test.js` 新增 2 项软链接场景回归，43/43 通过；`scripts/ui-smoke.js` 新增第 185 步（后台 Java 扫描完成只更新控件且不重置滚动与输入，断言不请求 catalog、滚动容器与输入值/焦点保持不变、选项更新），185 步全部通过无 JS 异常；`node --check` 91 个 JS 文件全部通过、JSON 解析与 `git diff --check` 通过；Go bootstrap 32 个用例通过 `go test -race -count=1 ./...` 与 `go vet`。
+
+## 引导器 0.2.7：内置回退刷新到 1.5.110
+
+- 内置回退版本刷新为 1.5.110，下载地址为豆包 CDN 与 GitHub Release `v1.5.110` 双源；线上清单不可达时仍可下载并启动 1.5.110。
+- 保留 0.2.6 的 Windows 默认 `D:\StartPro Bootstrap`（不可写回退 `%LOCALAPPDATA%`）、自动创建/修复桌面快捷方式与稳定入口 `StartProBootstrap.exe`，以及 8 路分片并发、分片重试、断点续传、失效锁回收与双源清单。
+- 产物：`StartPro-Bootstrap-0.2.7.exe` 与完整包 / 源码包校验值见 Release 与下载站 `SHA256SUMS.txt`。
 
 ## 引导器 0.2.6：内置回退刷新到 1.5.109
 

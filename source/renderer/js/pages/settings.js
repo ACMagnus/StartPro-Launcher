@@ -104,27 +104,19 @@
 
     mount(root, state) {
       PCL.$$('.sidebar .item', root).forEach((it) =>
-        it.addEventListener('click', async () => {
+        it.addEventListener('click', () => {
           state.pageData.setTab = it.dataset.tab;
-          if (state.pageData.setTab === 'game' && !state.pageData.javaList) await detectJava(state);
+          // 立即重绘当前页签；若「游戏」页 Java 列表尚未就绪，由 mount 在后台等待扫描完成后只更新 Java 控件
           PCL.render();
         })
       );
 
       const tab = state.pageData.setTab || 'game';
+      state.pageData._settingsRoot = root;
       if (tab === 'game' && !state.pageData.javaList) {
         detectJava(state).then(() => {
-          if (state.page === 'settings') PCL.render();
+          if (state.page === 'settings' && (state.pageData.setTab || 'game') === 'game' && root.isConnected) syncJavaControls(root, state);
         });
-      }
-      if (tab === 'game' && !state.pageData.javaCatalog) {
-        API.java
-          .catalog()
-          .then((list) => {
-            state.pageData.javaCatalog = list;
-            if (state.page === 'settings') PCL.render();
-          })
-          .catch(() => {});
       }
       if (tab === 'game') mountGame(root, state);
       else if (tab === 'personal') mountPersonal(root, state);
@@ -134,10 +126,8 @@
   };
 
   /* ---------------------- 游戏 ---------------------- */
-  function gameHtml(state, s) {
-    const javas = state.pageData.javaList || [];
-    const currentJava = s.javaPath || '';
-    const javaOptions = javas
+  function javaOptionsHtml(javas, currentJava) {
+    const options = (javas || [])
       .map(
         (j) =>
           `<option value="${PCL.esc(j.path)}" ${currentJava === j.path ? 'selected' : ''}>Java ${j.major} · ${PCL.esc(
@@ -145,6 +135,25 @@
           )}</option>`
       )
       .join('');
+    return `${options || '<option value="">未检测到 Java</option>'}${!(javas || []).length && currentJava ? `<option value="${PCL.esc(currentJava)}" selected>手动指定</option>` : ''}`;
+  }
+
+  /** 仅更新 Java 下拉框与扫描按钮，不整页重绘：后台扫描完成时保留滚动位置、输入焦点和未提交内容 */
+  function syncJavaControls(root, state) {
+    if (!root || !root.isConnected || state.page !== 'settings') return;
+    const select = PCL.$('#setJavaSelect', root);
+    if (select) select.innerHTML = javaOptionsHtml(state.pageData.javaList || [], state.settings?.javaPath || '');
+    const btn = PCL.$('#btnDetectJava', root);
+    if (btn) {
+      btn.disabled = !!state.pageData.javaDetecting;
+      btn.innerHTML = state.pageData.javaDetecting ? '扫描中…' : `${Icons.refresh}自动寻找 Java`;
+    }
+  }
+
+  function gameHtml(state, s) {
+    const javas = state.pageData.javaList || [];
+    const currentJava = s.javaPath || '';
+    const javaOptions = javaOptionsHtml(javas, currentJava);
     const winCustom = s.windowMode === 'custom';
     const autoMem = PCL.normalizeMemoryLimit(Number(s.defaultMemory) || 8192, 8192);
     const savedMem = PCL.normalizeMemoryLimit(s.maxMemory, 0);
@@ -254,8 +263,7 @@
           <label>游戏 Java</label>
           <div class="set-java">
             <select class="select" id="setJavaSelect">
-              ${javaOptions || '<option value="">未检测到 Java</option>'}
-              ${!javas.length && currentJava ? `<option value="${PCL.esc(currentJava)}" selected>手动指定</option>` : ''}
+              ${javaOptions}
             </select>
             <button class="btn small" id="btnDetectJava" ${state.pageData.javaDetecting ? 'disabled' : ''}>${state.pageData.javaDetecting ? '扫描中…' : `${Icons.refresh}自动寻找 Java`}</button>
             <button class="btn small" id="btnJavaManage">${Icons.download}自动安装</button>
@@ -404,7 +412,7 @@
       const saved = await saveSettingsSafely({ javaPath: e.target.value });
       if (!saved) return;
       PCL.toast('已切换 Java', 'success', 1600);
-      PCL.render();
+      syncJavaControls(root, state);
     });
     PCL.$('#btnDetectJava', root)?.addEventListener('click', async (e) => {
       const btn = e.currentTarget;
@@ -416,17 +424,13 @@
         await detectJava(state, true);
       } finally {
         state.pageData.javaDetecting = false;
-        if (btn.isConnected) {
-          btn.disabled = false;
-          btn.innerHTML = `${Icons.refresh}自动寻找 Java`;
-        }
-        if (state.page === 'settings') await PCL.render();
+        syncJavaControls(root, state);
       }
     });
-    PCL.$('#btnJavaManage', root)?.addEventListener('click', () => javaManageModal(state));
+    PCL.$('#btnJavaManage', root)?.addEventListener('click', () => javaManageModal(state, root));
   }
 
-  function javaManageModal(state) {
+  function javaManageModal(state, root) {
     const list = state.pageData.javaList || [];
     const rows = list.length
       ? list
@@ -468,7 +472,7 @@
             if (!saved) return;
             close();
             PCL.toast('已切换 Java', 'success', 1600);
-            PCL.render();
+            syncJavaControls(root, state);
           })
         );
         PCL.$$('[data-install-java]', wrap).forEach((btn) =>
@@ -515,7 +519,7 @@
             close();
             if (warnings.length) PCL.toast(`Java ${major} 已安装，但${warnings.join('；')}`, 'error', 5200);
             else PCL.toast(`Java ${major} 安装完成，已设为默认`, 'success', 2600);
-            PCL.render();
+            syncJavaControls(root, state);
           })
         );
       },
@@ -536,7 +540,7 @@
     }
     if (force) {
       PCL.javaScan = Promise.resolve(state.pageData.javaList);
-      PCL.render();
+      syncJavaControls(state.pageData._settingsRoot, state);
       const n = state.pageData.javaList.length;
       PCL.toast(n ? `自动找到 ${n} 个 Java` : '没有找到已有 Java，可以点“自动安装”', n ? 'success' : 'error', 2400);
     }

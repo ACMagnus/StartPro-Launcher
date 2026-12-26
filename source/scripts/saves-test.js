@@ -493,6 +493,40 @@ function makeZip(file, entries) {
       abGlobalRes.scope === 'global' && abGlobalRes.saveCount === 1 && abGlobalRes.backedUp.length === 1
         && abGlobalRes.backedUp[0].folder === '全局世界' && abGlobalAgain.backedUp.length === 0 && abGlobalAgain.skipped === 1);
 
+    // 15. 版本目录或其 saves 目录是软链接时，自动备份仍按当前版本真实 saves 归属找到世界
+    const abAliasGame = path.join(root, 'auto-backup-alias-game');
+    const abAliasBase = path.join(abAliasGame, 'versions', 'Base');
+    const abAliasWorld = path.join(abAliasBase, 'saves', '别名版本世界');
+    fs.mkdirSync(path.join(abAliasWorld, 'region'), { recursive: true });
+    fs.writeFileSync(path.join(abAliasWorld, 'level.dat'), 'alias-level');
+    fs.writeFileSync(path.join(abAliasWorld, 'region', 'r.0.0.mca'), 'alias-region');
+    fs.writeFileSync(path.join(abAliasBase, 'Base.json'), '{}');
+    fs.symlinkSync(abAliasBase, path.join(abAliasGame, 'versions', '别名版'), 'dir');
+    const abAliasRes = await autoBackupBeforeLaunch({ gameDir: abAliasGame, versionId: '别名版', isolation: true, keep: 2 });
+    ok('版本目录为软链接别名时自动备份仍备份其真实隔离存档',
+      abAliasRes.ok && abAliasRes.scope === 'version:别名版' && abAliasRes.saveCount === 1
+        && abAliasRes.backedUp.length === 1 && abAliasRes.backedUp[0].folder === '别名版本世界'
+        && fs.existsSync(abAliasRes.backedUp[0].file));
+
+    const abShareGame = path.join(root, 'auto-backup-shared-saves-game');
+    const abShareSrc = path.join(abShareGame, 'versions', 'A-Source');
+    const abShareWorld = path.join(abShareSrc, 'saves', '共享世界');
+    fs.mkdirSync(path.join(abShareWorld, 'region'), { recursive: true });
+    fs.writeFileSync(path.join(abShareWorld, 'level.dat'), 'shared-level');
+    fs.writeFileSync(path.join(abShareWorld, 'region', 'r.0.0.mca'), 'shared-region');
+    fs.writeFileSync(path.join(abShareSrc, 'A-Source.json'), '{}');
+    const abShareDst = path.join(abShareGame, 'versions', 'Z-Linked');
+    fs.mkdirSync(abShareDst, { recursive: true });
+    fs.writeFileSync(path.join(abShareDst, 'Z-Linked.json'), '{}');
+    fs.symlinkSync(path.join(abShareSrc, 'saves'), path.join(abShareDst, 'saves'), 'dir');
+    const abShareList = await listSaves(abShareGame);
+    const abShareRes = await autoBackupBeforeLaunch({ gameDir: abShareGame, versionId: 'Z-Linked', isolation: true, keep: 2 });
+    ok('版本 saves 目录软链接共享时按真实目录归属备份，不因世界归到先扫描版本而漏备份',
+      abShareList.length === 1 && abShareList[0].versionId === 'A-Source'
+        && abShareRes.ok && abShareRes.scope === 'version:Z-Linked' && abShareRes.saveCount === 1
+        && abShareRes.backedUp.length === 1 && abShareRes.backedUp[0].folder === '共享世界'
+        && fs.existsSync(abShareRes.backedUp[0].file));
+
     console.log(`\n存档导入安全测试：${pass}/${pass} 通过`);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });

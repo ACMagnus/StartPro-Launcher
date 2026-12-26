@@ -11,7 +11,7 @@ const zlib = require('zlib');
 const crypto = require('crypto');
 const { execFile } = require('child_process');
 const { readNbt } = require('./nbt');
-const { versionsDir, isInternalVersionTempName } = require('./version');
+const { versionsDir, versionDir, isInternalVersionTempName } = require('./version');
 const { inside, realpathOrNull, assertDirectoryRoot } = require('./path-safety');
 
 const GAME_TYPES = ['生存模式', '创造模式', '冒险模式', '旁观模式'];
@@ -529,7 +529,29 @@ async function autoBackupBeforeLaunch({ gameDir, versionId = '', isolation = tru
       ? state.scopes[scopeKey]
       : (state.scopes[scopeKey] = {});
   const allSaves = await listSaves(gameDir);
-  const targets = allSaves.filter((s) => (isolation ? s.scope === 'version' && s.versionId === String(versionId) : s.scope === 'global'));
+  let targets;
+  if (isolation) {
+    // 版本目录或其 saves 可能是软链接（别名版本、共享存档目录）：listSaves 会把同一个真实世界
+    // 归属到先扫描到的真实版本上，不能只按 versionId 名称匹配，否则当前版本的真实世界会被漏备份。
+    // 统一按当前版本目录解析后的真实 saves 根目录判断世界归属。
+    let versionRoot = null;
+    try {
+      versionRoot = await realpathOrNull(versionDir(gameDir, String(versionId)));
+    } catch (e) {
+      throw new Error(`启动前自动备份存档失败：${(e && e.message) || e}`);
+    }
+    const versionSavesReal = versionRoot ? await realpathOrNull(path.join(versionRoot, 'saves')) : null;
+    targets = [];
+    if (versionSavesReal) {
+      for (const s of allSaves) {
+        if (s.scope !== 'version') continue;
+        const worldReal = await realpathOrNull(s.dir);
+        if (worldReal && inside(versionSavesReal, worldReal)) targets.push(s);
+      }
+    }
+  } else {
+    targets = allSaves.filter((s) => s.scope === 'global');
+  }
   const keepN = Math.max(1, Math.min(20, Math.round(Number(keep) || AUTO_BACKUP_KEEP)));
   const backedUp = [];
   const removed = [];
