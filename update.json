@@ -1,14 +1,14 @@
 {
-  "version": "1.5.111",
-  "notes": "Windows 下创建桌面快捷方式、自动更新替换、Java 与存档压缩/解压统一改用系统工具的绝对路径，修复精简 PATH（例如第三方进程、计划任务或清理过的 PATH）下找不到 powershell.exe/robocopy 导致快捷方式未更新、自动更新与解压失败的问题。引导器 0.2.8 同步修复精简 PATH 下桌面快捷方式创建失败，内置回退刷新到 1.5.111，保留 D 盘优先、8 路并发、断点续传与失效锁回收。",
-  "url": "https://aka.doubaocdn.com/s/ZVi02LTvHT",
-  "sha256": "33fa96b2a7ef05257ca1ad4685959ad9cecd10c3ab3c1567bc13c075c530ce78",
-  "size": 105231231,
+  "version": "1.5.112",
+  "notes": "「仅下载」更新包后点击「立即更新并重启」现在会直接复用已校验 SHA-256 的完整更新包，不再重复下载约 100 MB；引导器 0.2.9 修复升级到新版本目录并清理旧缓存后桌面快捷方式图标仍指向已删除旧 EXE 的问题，自动重建快捷方式图标，内置回退刷新到 1.5.112，保留 D 盘优先、8 路并发、断点续传与失效锁回收。",
+  "url": "https://aka.doubaocdn.com/s/m1WQ8JSnNT",
+  "sha256": "df89c7e8542b0fb10957ff6ddebce6305ed91059f027765f35e1b25af4221582",
+  "size": 105232048,
   "publishedAt": "2026-12-26",
   "bootstrap": {
-    "version": "0.2.8",
-    "url": "https://aka.doubaocdn.com/s/hJVFVUGZT6",
-    "sha256": "2aa78a2a3551e07c71db8c7fddc781819939fd274acd2a6be0da54c2f8f12821",
-    "size": 5961216
+    "version": "0.2.9",
+    "url": "https://aka.doubaocdn.com/s/umrg7xpEUH",
+    "sha256": "3bfd786e0d5d8cd8aa8a6dedd82890044ec72a4cd7668706a93ba2ec9a4c5f3f",
+    "size": 5961728
   }
 }
