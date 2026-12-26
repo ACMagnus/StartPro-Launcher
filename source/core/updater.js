@@ -121,7 +121,17 @@ async function downloadUpdate(info, destDir, onProgress = null) {
   if (!info || !info.url) throw new Error('更新清单没有下载地址');
   await fsp.mkdir(destDir, { recursive: true });
   const file = path.join(destDir, `StartPro-${String(info.version).replace(/[^\w.-]/g, '_')}.zip`);
-  // 不信任旧缓存：每次重新下载，避免把上次残留的包当成新版本。
+  const wantSha = String(info.sha256 || '').trim().toLowerCase();
+  // 「仅下载」后再点「立即更新并重启」会再次进入这里：已有完整更新包且 SHA-256 与清单一致时直接复用，
+  // 避免把同一个 100 MB 更新包重复下载一遍；没有哈希或校验不符的旧文件仍会丢弃重下。
+  if (/^[0-9a-f]{64}$/.test(wantSha)) {
+    try {
+      const st = await fsp.stat(file);
+      if (st.isFile() && st.size > 0 && (await sha256File(file)).toLowerCase() === wantSha) {
+        return { file, size: st.size, cached: true };
+      }
+    } catch {}
+  }
   const candidates = [info.url];
   // GitHub Release 直连在国内经常只有几十 KB/s，失败时自动走镜像重试（仍做 SHA-256 校验）
   if (/^https:\/\/github\.com\//i.test(info.url)) candidates.push('https://gh-proxy.com/' + info.url);
@@ -158,7 +168,7 @@ async function downloadUpdate(info, destDir, onProgress = null) {
     attempt = await tryDownload(0);
   }
   if (!attempt.ok) throw attempt.error || new Error('更新包下载失败');
-  return { file, size: (await fsp.stat(file)).size };
+  return { file, size: (await fsp.stat(file)).size, cached: false };
 }
 
 async function findPackageRoot(staging) {

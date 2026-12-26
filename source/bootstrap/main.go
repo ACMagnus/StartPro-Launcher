@@ -28,7 +28,7 @@ import (
 )
 
 const (
-	bootstrapVersion  = "0.2.8"
+	bootstrapVersion  = "0.2.9"
 	defaultParallel   = 8
 	maxParallel       = 16
 	segmentMinSize    = int64(8 * 1024 * 1024)
@@ -37,10 +37,10 @@ const (
 	tempStaleAfter    = time.Hour
 	payloadStaleAfter = 2 * time.Hour
 	// 以下为内置回退版本：线上版本清单不可达时使用，保证离线缓存可启动、已知版本可下载。
-	launcherVersion = "1.5.111"
-	payloadSize     = int64(105231231)
-	payloadSHA256   = "33fa96b2a7ef05257ca1ad4685959ad9cecd10c3ab3c1567bc13c075c530ce78"
-	payloadTopDir   = "StartPro-Launcher-1.5.111"
+	launcherVersion = "1.5.112"
+	payloadSize     = int64(105232048)
+	payloadSHA256   = "df89c7e8542b0fb10957ff6ddebce6305ed91059f027765f35e1b25af4221582"
+	payloadTopDir   = "StartPro-Launcher-1.5.112"
 	appExeName      = "StartPro Launcher.exe"
 	appAsarPath     = "resources/app.asar"
 	markerName      = ".startpro-ready"
@@ -58,8 +58,8 @@ var (
 	manifestURL         = "https://acmagnus.github.io/StartPro-Launcher/update.json"
 	manifestFallbackURL = "https://raw.githubusercontent.com/ACMagnus/StartPro-Launcher/main/update.json"
 	payloadURLs         = []string{
-		"https://aka.doubaocdn.com/s/ZVi02LTvHT",
-		"https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.111/StartPro-Launcher-1.5.111.zip",
+		"https://aka.doubaocdn.com/s/m1WQ8JSnNT",
+		"https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.112/StartPro-Launcher-1.5.112.zip",
 	}
 )
 
@@ -187,7 +187,7 @@ func findPowerShell() string {
 	}, exec.LookPath)
 }
 
-// desktopShortcutScript 生成创建/修复桌面快捷方式的 PowerShell 脚本；结果写入 marker（目标路径、lnk 路径两行）。
+// desktopShortcutScript 生成创建/修复桌面快捷方式的 PowerShell 脚本；结果写入 marker（目标路径、lnk 路径、图标路径三行）。
 func desktopShortcutScript(target, icon, work, marker string) string {
 	return fmt.Sprintf(`$ErrorActionPreference = 'Stop'
 $desktop = [Environment]::GetFolderPath('Desktop')
@@ -206,27 +206,37 @@ $lnk.Description = 'StartPro Launcher (SPL) - Minecraft Launcher'
 $lnk.IconLocation = %s
 $lnk.WindowStyle = 1
 $lnk.Save()
-[IO.File]::WriteAllLines(%s, @(%s, $path), (New-Object Text.UTF8Encoding($false)))
-`, psQuote(target), psQuote(work), psQuote(icon+",0"), psQuote(marker), psQuote(target))
+[IO.File]::WriteAllLines(%s, @(%s, $path, %s), (New-Object Text.UTF8Encoding($false)))
+`, psQuote(target), psQuote(work), psQuote(icon+",0"), psQuote(marker), psQuote(target), psQuote(icon))
 }
 
-// shortcutAlreadyValid 通过上次脚本写入的 marker 快速判断快捷方式是否仍指向当前目标且 lnk 存在，避免每次启动都拉起 PowerShell。
-func shortcutAlreadyValid(markerPath, target string) bool {
+// shortcutAlreadyValid 通过上次脚本写入的 marker 快速判断快捷方式是否仍指向当前目标与当前版本的图标，且 lnk 存在，
+// 避免每次启动都拉起 PowerShell；应用升级到新目录后旧图标路径会随旧版本缓存一起被清理，必须触发重建。
+func shortcutAlreadyValid(markerPath, target, icon string) bool {
 	data, err := os.ReadFile(markerPath)
 	if err != nil {
 		return false
 	}
 	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
-	if len(lines) < 2 {
+	if len(lines) < 3 {
 		return false
 	}
 	gotTarget := strings.TrimSpace(lines[0])
 	lnk := strings.TrimSpace(lines[1])
-	if !strings.EqualFold(filepath.Clean(gotTarget), filepath.Clean(target)) || lnk == "" {
+	gotIcon := strings.TrimSpace(lines[2])
+	if !strings.EqualFold(filepath.Clean(gotTarget), filepath.Clean(target)) || lnk == "" || gotIcon == "" {
 		return false
 	}
-	st, err := os.Stat(lnk)
-	return err == nil && !st.IsDir()
+	if !strings.EqualFold(filepath.Clean(gotIcon), filepath.Clean(icon)) {
+		return false
+	}
+	for _, p := range []string{lnk, icon} {
+		st, err := os.Stat(p)
+		if err != nil || st.IsDir() {
+			return false
+		}
+	}
+	return true
 }
 
 func appDir(cfg config) string {

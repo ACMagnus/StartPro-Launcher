@@ -43,10 +43,10 @@ func ensureDesktopEntry(cfg config, appPath string) error {
 		return errors.New("无法定位引导器自身路径")
 	}
 	marker := filepath.Join(cfg.Home, "shortcut.txt")
-	if shortcutAlreadyValid(marker, target) {
+	icon := filepath.Join(appPath, cfg.ExeName)
+	if shortcutAlreadyValid(marker, target, icon) {
 		return copyErr
 	}
-	icon := filepath.Join(appPath, cfg.ExeName)
 	script := desktopShortcutScript(target, icon, cfg.Home, marker)
 	ps1 := filepath.Join(cfg.Home, ".create-shortcut.ps1")
 	if err := os.WriteFile(ps1, []byte(script), 0o644); err != nil {
@@ -59,7 +59,7 @@ func ensureDesktopEntry(cfg config, appPath string) error {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("%v：%s", err, strings.TrimSpace(string(out)))
 	}
-	if !shortcutAlreadyValid(marker, target) {
+	if !shortcutAlreadyValid(marker, target, icon) {
 		return errors.New("快捷方式脚本执行后未找到 StartPro Launcher.lnk")
 	}
 	return copyErr

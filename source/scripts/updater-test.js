@@ -257,6 +257,37 @@ async function main() {
       redownloaded.size === goodPkg.buf.length && counts['/pkg-resume.zip'] === 1
         && fs.readFileSync(redownloaded.file).equals(goodPkg.buf));
 
+    // 6.7.1 已完整下载的更新包：校验 SHA-256 一致后直接复用，避免「仅下载」后再点安装重复下载 100 MB
+    const cachedDir = path.join(tmpRoot, 'update-final-cache');
+    fs.mkdirSync(cachedDir, { recursive: true });
+    const cachedZip = path.join(cachedDir, 'StartPro-9.9.9.zip');
+    fs.writeFileSync(cachedZip, goodPkg.buf);
+    counts['/pkg-resume.zip'] = 0;
+    const cached = await updater.downloadUpdate(resumeInfo, cachedDir);
+    ok('已下载完整的更新包 SHA-256 一致时直接复用，不再重新下载',
+      cached.cached === true && cached.size === goodPkg.buf.length && counts['/pkg-resume.zip'] === 0
+        && fs.readFileSync(cached.file).equals(goodPkg.buf));
+    const cachedStage = await updater.stageUpdate(resumeInfo, cachedDir);
+    ok('「仅下载」后点击「立即更新并重启」复用同一更新包并直接暂存解压',
+      counts['/pkg-resume.zip'] === 0 && cachedStage.size === goodPkg.buf.length
+        && fs.readFileSync(path.join(cachedStage.root, 'resources', 'app.asar'), 'utf8') === 'asar');
+
+    const corruptFinalDir = path.join(tmpRoot, 'update-corrupt-final');
+    fs.mkdirSync(corruptFinalDir, { recursive: true });
+    fs.writeFileSync(path.join(corruptFinalDir, 'StartPro-9.9.9.zip'), Buffer.alloc(goodPkg.buf.length, 0x41));
+    counts['/pkg-resume.zip'] = 0;
+    const refreshed = await updater.downloadUpdate(resumeInfo, corruptFinalDir);
+    ok('已存在的更新包 SHA-256 不符时丢弃并重新下载',
+      refreshed.cached === false && counts['/pkg-resume.zip'] >= 1
+        && fs.readFileSync(refreshed.file).equals(goodPkg.buf));
+
+    counts['/pkg-resume.zip'] = 0;
+    await assert.rejects(
+      () => updater.downloadUpdate({ version: '9.9.9', url: `${base}/pkg-resume.zip`, sha256: 'b'.repeat(64) }, cachedDir),
+      /sha256 mismatch/i
+    );
+    ok('清单 SHA-256 变化时不会复用旧更新包', counts['/pkg-resume.zip'] >= 1 && !fs.existsSync(cachedZip));
+
     // 6.8 清单 size 写错（偏大/偏小）：按大小失败后自动去掉大小提示重新探测并完成下载，SHA-256 仍强制校验
     counts['/pkg-ok.zip'] = 0;
     const bigSizeInfo = await updater.check(`${base}/ok-badsize`, '1.5.0', fast);

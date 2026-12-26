@@ -1152,6 +1152,9 @@ func TestDesktopShortcutScriptQuotesApostrophes(t *testing.T) {
 	if !strings.Contains(script, "GetFolderPath('Desktop')") || !strings.Contains(script, "WriteAllLines") {
 		t.Fatalf("desktop resolution/marker write missing:\n%s", script)
 	}
+	if !strings.Contains(script, "@('D:\\StartPro Bootstrap\\StartProBootstrap.exe', $path, 'D:\\StartPro Bootstrap\\app-1.5.108\\StartPro Launcher.exe')") {
+		t.Fatalf("marker should record target, lnk and icon for later validation:\n%s", script)
+	}
 }
 
 func TestPowerShellResolution(t *testing.T) {
@@ -1197,25 +1200,66 @@ func TestShortcutAlreadyValid(t *testing.T) {
 	dir := t.TempDir()
 	lnk := filepath.Join(dir, "StartPro Launcher.lnk")
 	target := filepath.Join(dir, "StartProBootstrap.exe")
+	iconDir := filepath.Join(dir, "app-1.5.112")
+	if err := os.MkdirAll(iconDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	icon := filepath.Join(iconDir, "StartPro Launcher.exe")
 	marker := filepath.Join(dir, "shortcut.txt")
 	_ = os.WriteFile(lnk, []byte("lnk"), 0o644)
-	_ = os.WriteFile(marker, []byte(target+"\r\n"+lnk+"\r\n"), 0o644)
-	if !shortcutAlreadyValid(marker, target) {
-		t.Fatal("matching target and existing lnk should be valid")
+	_ = os.WriteFile(icon, []byte("exe"), 0o644)
+	_ = os.WriteFile(marker, []byte(target+"\r\n"+lnk+"\r\n"+icon+"\r\n"), 0o644)
+	if !shortcutAlreadyValid(marker, target, icon) {
+		t.Fatal("matching target, existing lnk and current icon should be valid")
 	}
-	if !shortcutAlreadyValid(marker, strings.ToUpper(target)) {
-		t.Fatal("Windows paths should compare case-insensitively")
+	if !shortcutAlreadyValid(marker, strings.ToUpper(target), icon) {
+		t.Fatal("target path should compare case-insensitively")
 	}
-	if shortcutAlreadyValid(marker, filepath.Join(dir, "Other.exe")) {
+	_ = os.WriteFile(marker, []byte(target+"\n"+lnk+"\n"+strings.ToUpper(icon)+"\n"), 0o644)
+	if !shortcutAlreadyValid(marker, target, icon) {
+		t.Fatal("recorded icon path should compare case-insensitively")
+	}
+	_ = os.WriteFile(marker, []byte(target+"\r\n"+lnk+"\r\n"+icon+"\r\n"), 0o644)
+	if shortcutAlreadyValid(marker, filepath.Join(dir, "Other.exe"), icon) {
 		t.Fatal("different target must be invalid")
 	}
+	oldIconDir := filepath.Join(dir, "app-1.5.111")
+	if err := os.MkdirAll(oldIconDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	oldIcon := filepath.Join(oldIconDir, "StartPro Launcher.exe")
+	_ = os.WriteFile(oldIcon, []byte("old-exe"), 0o644)
+	if shortcutAlreadyValid(marker, target, oldIcon) {
+		t.Fatal("icon from previous app version must invalidate the cached shortcut")
+	}
+	// 升级流程：旧快捷方式 marker 指向 app-1.5.111，清理旧缓存并写入新 marker 后应判定有效。
+	_ = os.WriteFile(marker, []byte(target+"\r\n"+lnk+"\r\n"+oldIcon+"\r\n"), 0o644)
+	if shortcutAlreadyValid(marker, target, icon) {
+		t.Fatal("marker recorded with old version icon must trigger shortcut rebuild")
+	}
+	_ = os.RemoveAll(oldIconDir)
+	_ = os.WriteFile(marker, []byte(target+"\n"+lnk+"\n"+icon+"\n"), 0o644)
+	if !shortcutAlreadyValid(marker, target, icon) {
+		t.Fatal("rebuilt marker with new version icon should be valid")
+	}
 	_ = os.Remove(lnk)
-	if shortcutAlreadyValid(marker, target) {
+	if shortcutAlreadyValid(marker, target, icon) {
 		t.Fatal("missing lnk must be invalid")
 	}
+	_ = os.WriteFile(lnk, []byte("lnk"), 0o644)
+	_ = os.Remove(icon)
+	if shortcutAlreadyValid(marker, target, icon) {
+		t.Fatal("missing icon file must be invalid")
+	}
+	_ = os.WriteFile(icon, []byte("exe"), 0o644)
+	// 0.2.8 及更早版本只写目标与 lnk 两行，升级到 0.2.9 后必须重写一次以补上图标路径。
+	_ = os.WriteFile(marker, []byte(target+"\r\n"+lnk+"\r\n"), 0o644)
+	if shortcutAlreadyValid(marker, target, icon) {
+		t.Fatal("legacy two-line marker without icon must be invalid")
+	}
 	_ = os.WriteFile(marker, []byte(target+"\n"), 0o644)
-	if shortcutAlreadyValid(marker, target) {
-		t.Fatal("marker without lnk line must be invalid")
+	if shortcutAlreadyValid(marker, target, icon) {
+		t.Fatal("marker without lnk/icon lines must be invalid")
 	}
 }
 
