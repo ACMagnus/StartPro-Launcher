@@ -1,14 +1,14 @@
 {
-  "version": "1.5.110",
-  "notes": "设置页 Java 扫描改为局部同步控件并删除未使用的 catalog 请求，扫描完成不再整页重绘，保留滚动位置、输入内容与焦点；启动前自动备份按版本真实 saves 目录归属匹配世界，修复版本目录或 saves 为软链接别名/共享目录时静默漏备份。引导器 0.2.7 内置回退刷新到 1.5.110，保留 D 盘优先、桌面快捷方式、8 路并发、断点续传与失效锁回收。",
-  "url": "https://aka.doubaocdn.com/s/88SD3ubHVB",
-  "sha256": "cff56878a679aac89f929fd0cd2f4a4e6ac8db5c55433d1830284dc57208d928",
-  "size": 105587031,
+  "version": "1.5.111",
+  "notes": "Windows 下创建桌面快捷方式、自动更新替换、Java 与存档压缩/解压统一改用系统工具的绝对路径，修复精简 PATH（例如第三方进程、计划任务或清理过的 PATH）下找不到 powershell.exe/robocopy 导致快捷方式未更新、自动更新与解压失败的问题。引导器 0.2.8 同步修复精简 PATH 下桌面快捷方式创建失败，内置回退刷新到 1.5.111，保留 D 盘优先、8 路并发、断点续传与失效锁回收。",
+  "url": "https://aka.doubaocdn.com/s/ZVi02LTvHT",
+  "sha256": "33fa96b2a7ef05257ca1ad4685959ad9cecd10c3ab3c1567bc13c075c530ce78",
+  "size": 105231231,
   "publishedAt": "2026-12-26",
   "bootstrap": {
-    "version": "0.2.7",
-    "url": "https://aka.doubaocdn.com/s/93aVQjIYGQ",
-    "sha256": "ce02f29dc2acbd8cb19d4e2d559b4b85079828f5d42328b65c45b168be875aee",
-    "size": 5957632
+    "version": "0.2.8",
+    "url": "https://aka.doubaocdn.com/s/hJVFVUGZT6",
+    "sha256": "2aa78a2a3551e07c71db8c7fddc781819939fd274acd2a6be0da54c2f8f12821",
+    "size": 5961216
   }
 }

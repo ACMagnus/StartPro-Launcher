@@ -1,3 +1,3 @@
-cff56878a679aac89f929fd0cd2f4a4e6ac8db5c55433d1830284dc57208d928  StartPro-Launcher-1.5.110.zip
-e1ee516b8f8700edb4a5ec64a1d80bcd37bb4c20acb1a1a41ade5a7869565045  StartPro-Launcher-1.5.110-source.zip
-ce02f29dc2acbd8cb19d4e2d559b4b85079828f5d42328b65c45b168be875aee  StartPro-Bootstrap-0.2.7.exe
+33fa96b2a7ef05257ca1ad4685959ad9cecd10c3ab3c1567bc13c075c530ce78  StartPro-Launcher-1.5.111.zip
+a61ba27f766c3adb02b5ed8a01703b9bde73ca2bed1e0d01749c1deec117984f  StartPro-Launcher-1.5.111-source.zip
+2aa78a2a3551e07c71db8c7fddc781819939fd274acd2a6be0da54c2f8f12821  StartPro-Bootstrap-0.2.8.exe
