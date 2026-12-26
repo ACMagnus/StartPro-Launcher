@@ -1,14 +1,14 @@
 {
-  "version": "1.5.114",
-  "notes": "修复 Minecraft 26.x 新版本号的 Java 需求回退错误：26.1-snapshot-1（2025-12-16）起新版本正确识别 Java 25，全面检查与下载页提示不再误判为 Java 21；引导器 0.2.11 为桌面快捷方式 PowerShell 脚本写入 UTF-8 BOM，修复中文用户名/缓存路径下快捷方式可能创建失败的问题，内置回退刷新到 1.5.114。",
-  "url": "https://aka.doubaocdn.com/s/MvrIeSZ65z",
-  "sha256": "05f5af87af386f8a254621bf115dea8f8c1cf2fbccdf5aec73b63e90fc7e3556",
-  "size": 105593314,
+  "version": "1.5.115",
+  "notes": "修复 NeoForge 26.x 版本列表：BMCLAPI 的 26.1 / 26.4 / 26.4.1 NeoForge 版本带 -beta 后缀，此前被全部过滤；官方兜底不再把全部 NeoForge 版本混在一起，按 26.1 / 26.1.2 精确匹配并让正式版优先，同时校验安装器路径；修复服务器列表测速在 DNS SRV 查询无响应时长时间卡住，SRV 超时自动回退原地址并与全部目标共享总超时。引导器 0.2.12 内置回退刷新到 1.5.115。",
+  "url": "https://aka.doubaocdn.com/s/XT8WXefgZW",
+  "sha256": "b9905330d01d0a85ac3b01f4dd1a44c11b7e89ad1cf1137a083f09c2b473c1bb",
+  "size": 105238246,
   "publishedAt": "2026-12-26",
   "bootstrap": {
-    "version": "0.2.11",
-    "url": "https://aka.doubaocdn.com/s/35VrdbHRw0",
-    "sha256": "75e5f28caff034b99b3e2f9219e1630ef83b098ebc5f8ffe5408c01839107c9c",
+    "version": "0.2.12",
+    "url": "https://aka.doubaocdn.com/s/Ssu2IAacS3",
+    "sha256": "212ff0a1fc37e5408f46d109460a040b0ca17250bb0d24afa42847bb99029c38",
     "size": 5962240
   }
 }
