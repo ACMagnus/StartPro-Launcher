@@ -1,14 +1,14 @@
 {
-  "version": "1.5.109",
-  "notes": "Java 自动安装支持南京大学镜像回退：Adoptium 官方接口不可达时自动切 mirrors.nju.edu.cn 解析并下载 Temurin JDK，官方可用且镜像有同名同大小包时优先走国内镜像并用官方 SHA-256 校验，官方下载失败也会再次回退镜像，双源不可用时报错列出两个来源。引导器 0.2.6 内置回退刷新到 1.5.109，保留 D 盘优先、桌面快捷方式、8 路并发、断点续传与失效锁回收。",
-  "url": "https://aka.doubaocdn.com/s/kKAE6CXf6x",
-  "sha256": "10cf2106fb4f6c0b2eb4252e6c72dd0fb5aec1c09e7ab7aa6614d441a5d959bc",
-  "size": 105227409,
+  "version": "1.5.110",
+  "notes": "设置页 Java 扫描改为局部同步控件并删除未使用的 catalog 请求，扫描完成不再整页重绘，保留滚动位置、输入内容与焦点；启动前自动备份按版本真实 saves 目录归属匹配世界，修复版本目录或 saves 为软链接别名/共享目录时静默漏备份。引导器 0.2.7 内置回退刷新到 1.5.110，保留 D 盘优先、桌面快捷方式、8 路并发、断点续传与失效锁回收。",
+  "url": "https://aka.doubaocdn.com/s/88SD3ubHVB",
+  "sha256": "cff56878a679aac89f929fd0cd2f4a4e6ac8db5c55433d1830284dc57208d928",
+  "size": 105587031,
   "publishedAt": "2026-12-26",
   "bootstrap": {
-    "version": "0.2.6",
-    "url": "https://aka.doubaocdn.com/s/Ma3gUMpYar",
-    "sha256": "d20a40b3322c9927013464483ae734b775a029d264c39cb048017024338e18d7",
+    "version": "0.2.7",
+    "url": "https://aka.doubaocdn.com/s/93aVQjIYGQ",
+    "sha256": "ce02f29dc2acbd8cb19d4e2d559b4b85079828f5d42328b65c45b168be875aee",
     "size": 5957632
   }
 }
