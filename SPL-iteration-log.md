@@ -3659,3 +3659,38 @@
   - 设置页 Java 扫描局部同步仅在设置页游戏页签挂载时生效；若扫描期间用户已切换至其他页签或页面重绘，`syncJavaControls` 会因 `isConnected`/页码检查跳过，符合预期但不会提示扫描结果。
   - 引导器单 EXE 仍约 5.68 MB，首次仍需下载约 100 MB Electron 运行时；旧 `%LOCALAPPDATA%\StartPro Bootstrap` 缓存未自动迁移到 D 盘；引导器仍为控制台 EXE；历史边界（Windows 自更新替换、真实 Minecraft/加载器实装、移动端布局、Pages 偶发 503 等）仍在。
 - 本轮结束：2026-12-26 12:35（自 2026-12-26 12:02:38 起实际迭代约 33 分钟）。
+
+### 1.5.111：Windows 系统工具改用绝对路径，精简 PATH 下也能创建快捷方式与自动更新
+
+- 基线核对：开始时 `site-repo` 工作区干净，`HEAD=origin/main=6c83e17`（`Correct 1.5.110 log end time`），应用 1.5.110、引导器 0.2.7，未发现错峰新提交。本轮从 2026-12-26 14:03:44 开始，优先修复在精简 PATH 的 Windows 环境中复现的快捷方式/自动更新/解压失败问题。
+- 根因（精简 PATH 下找不到系统工具）：`bootstrap/platform_windows.go` 的 `ensureDesktopEntry` 直接执行 `powershell.exe`；应用 `main.js` 的 `ensureDesktopShortcut` 直接执行 `powershell.exe`；`core/updater.js` 的替换脚本直接 `& robocopy` 且 `spawn('powershell.exe')`；`core/saves.js` 的 `zipDir`/`extractZip`、`core/java.js` 的解压命令与 `start.bat` 也直接调用 `powershell`/`robocopy`。在正常资源管理器 PATH 下通常可用，但第三方进程、计划任务或清理过的 PATH 不含 `C:\Windows\System32` 时全部失败。Windows 实机复现：官方 0.2.7 引导器在精简 PATH 下下载并启动 1.5.110 成功，但输出 `[提示] 桌面快捷方式未更新：exec: "powershell.exe": executable file not found in %PATH%`，桌面无 `StartPro Launcher.lnk`。
+- 修复（应用）：
+  - 新增 `source/core/win.js`：`systemRoot(env)` 读取 `SystemRoot`/`WINDIR`（缺省 `C:\Windows`）；`systemExeCandidates(name, env)` 为 `powershell` 返回 `System32\WindowsPowerShell\v1.0\powershell.exe`、`Sysnative\WindowsPowerShell\v1.0\powershell.exe`，为 `robocopy` 返回 `System32\robocopy.exe`、`Sysnative\robocopy.exe`；`resolveSystemExe(name, opts)` 支持注入 `existsSync`，优先返回存在的绝对路径，否则回退命令名本身。
+  - `main.js` 的快捷方式创建改用 `execFile(resolveSystemExe('powershell'), ...)`；`core/saves.js` 的 `zipDir`/`extractZip` 与 `core/java.js` 的 Windows 解压命令改用 `resolveSystemExe('powershell')`。
+  - `core/updater.js` 新增并导出 `applyScript(robocopyPath)`，更新脚本使用传入的 robocopy 绝对路径并保留单引号转义；`installUpdate` 写脚本时传 `resolveSystemExe('robocopy')`，启动脚本的 PowerShell 用 `resolveSystemExe('powershell')`。
+  - `start.bat` 快捷方式调用前设置 `SPL_PS=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe`，不存在时回退 `powershell`。
+- 修复（引导器 0.2.8）：
+  - `bootstrap/main.go` 新增 `systemRootFromEnv`、`powerShellCandidates`、`findPowerShellWith`、`findPowerShell`，`platform_windows.go` 的 `ensureDesktopEntry` 改用 `findPowerShell()`；优先绝对路径，再 LookPath 与命令名兜底；`TestPowerShellResolution` 覆盖缺省 root、WINDIR、候选顺序、Sysnative、lookPath 回退与最终回退。
+  - 常量升级：`bootstrapVersion="0.2.8"`、`launcherVersion="1.5.111"`、`payloadSize=105231231`、`payloadSHA256=33fa96b2a7ef05257ca1ad4685959ad9cecd10c3ab3c1567bc13c075c530ce78`、`payloadTopDir="StartPro-Launcher-1.5.111"`、`payloadURLs` 为豆包 CDN `https://aka.doubaocdn.com/s/ZVi02LTvHT` 与 GitHub Release `v1.5.111` 完整包。
+- 版本与文档：
+  - 15 个应用版本文件由 1.5.110→1.5.111：`core/accounts.js`、`core/curseforge.js`、`core/diagnostics.js`、`core/modrinth.js`、`core/net.js`、`main.js`、`package.json`、`package-lock.json`、`renderer/index.html`、`renderer/js/api.js`、`scripts/diagnostics-report-test.js`、`scripts/log-viewer-test.js`、`scripts/logger-test.js`、`scripts/main-launch-test.js`、`运行说明.txt`（同时 0.2.7→0.2.8）；重建 `source/StartPro-Web.html`（757,315 B）。
+  - `README.md` 与 `source/README.md` 逐字节一致（229,562 B），新增「v1.5.111」与「引导器 0.2.8」章节、最终产物行并更新版本；`source/bootstrap/README.md` 升 0.2.8 并更新内置回退为 1.5.111；`site-repo/README.md` 保留完整包使用的预最终版（228,847 B）。
+  - 引导器构建：`build.sh` 产出 Windows PE32+ x86-64 EXE 5,961,216 B，SHA-256 `2aa78a2a3551e07c71db8c7fddc781819939fd274acd2a6be0da54c2f8f12821`；Linux 同源构建 `-version` 输出 `StartPro Bootstrap 0.2.8 (fallback payload 1.5.111)`。
+- 测试与验证（全部通过）：
+  - `scripts/updater-test.js` 新增 6 项回归（SystemRoot 优先、System32 缺失回退 Sysnative、WINDIR/缺省回退命令名、robocopy 候选、更新脚本绝对路径、单引号转义），28/28 通过（`spl15111-updater-test.log`）；`java-test`、`installer-test`、`saves-test`、`main-launch-test` 等离线回归通过（对应 `spl15111-*.log`）。
+  - 源码全部 32 组离线回归 `GROUPS_PASS=32 GROUPS_FAIL=0`，`grep -c '^PASS '` 共 **968** 条（1.5.110 基线 962，+6，`spl15111-tests-src.log`）；92 个 JS 文件 `node --check` 失败 0（`spl15111-js-check.log`），`package.json`/`package-lock.json` JSON 解析与 `git diff --check` 通过。
+  - 界面冒烟 185 步 `RC=0`、185 条 PASS、无 JS 异常（`spl15111-ui-src.log`）。
+  - Go bootstrap：`go vet ./...` 与 `go test -race -count=1 ./...` 33 个用例通过（`spl15111-bootstrap-build.log` 等）。
+  - 发行完整性：`.spl15111-app.asar` 1,896,954 B，SHA-256 `1bb0e73eeb47cb0c478f3157371efdfca9117fb031cb6880f7148e1427c4cfa4`，96 条目/40 core 模块；`verify-release` asar 12/12（`spl15111-verify-asar.log`）、发行目录 `.spl15111-full-stage/StartPro-Launcher-1.5.111` 14/14（`spl15111-verify-stage.log`）。
+  - Release 源码包解压复核：`/tmp/spl15111-srcunzip` 下 `updater-test` 28/28（`spl15111-srcunzip-updater.log`），`bootstrap` 下 `go vet ./...` 与 `go test -race -count=1 ./...` 通过（`ok startpro/bootstrap 5.162s`，`spl15111-srcunzip-gotest.log`）。
+  - 引导器线上端到端（Linux 同源构建，站点同步后）：`-version` 输出 0.2.8/1.5.111；`-check` 先报 `NOT_READY /tmp/spl15111-boot-live/app-1.5.111`；`-prepare` 使用备用 raw 清单锁定 1.5.111，从豆包 CDN `ZVi02LTvHT` 下载 100.4 MB，校验通过 `33fa96b2a7ef…`，解压 26 个文件并输出 `PREPARED .../app-1.5.111`，耗时 4.075 秒；随后 `-check` 返回 `READY`（`spl15111-bootstrap-live.log`）。
+- 构建与发布：
+  - 功能提交 `d686e6c6f5b0e5bc83edc23e7f32e90481fc27ef`（`Release 1.5.111: use absolute Windows system tool paths under stripped PATH`，28 files，258 insertions/69 deletions）；下载站同步提交 `1d62f1420a0de36f288c9af3ef98de14d09d18c1`（`Sync download site for 1.5.111`，3 files，43 insertions/33 deletions）；`git push origin main` 成功（`6c83e17..1d62f14`），tag `v1.5.111` 指向 `1d62f1420a0de36f288c9af3ef98de14d09d18c1`（`spl15111-commit-code.log`、`spl15111-commit-site.log`、`spl15111-push-main.log`、`spl15111-push-tag.log`）。
+  - GitHub Release `v1.5.111` 创建成功：非 draft、非 prerelease，4 附件均 `uploaded`（`spl15111-gh-release.log`）；URL `https://github.com/ACMagnus/StartPro-Launcher/releases/tag/v1.5.111`；四附件回下载校验与本地逐字节一致（`.spl15111-ghcheck`）。
+  - 产物：`StartPro-Launcher-1.5.111.zip` 105,231,231 B，SHA-256 `33fa96b2a7ef05257ca1ad4685959ad9cecd10c3ab3c1567bc13c075c530ce78`，CDN `https://aka.doubaocdn.com/s/ZVi02LTvHT`（回下载校验一致）；`StartPro-Bootstrap-0.2.8.exe` 5,961,216 B，SHA-256 `2aa78a2a3551e07c71db8c7fddc781819939fd274acd2a6be0da54c2f8f12821`，CDN `https://aka.doubaocdn.com/s/hJVFVUGZT6`（回下载校验一致）；`StartPro-Launcher-1.5.111-source.zip` 1,379,073 B，SHA-256 `a61ba27f766c3adb02b5ed8a01703b9bde73ca2bed1e0d01749c1deec117984f`，CDN `https://aka.doubaocdn.com/s/bRVVkaTifg`（回下载校验一致）；`StartPro-Launcher-1.5.111-SHA256SUMS.txt` 294 B，SHA-256 `f7d1cbe53b68d319230904ecb0930ac2543fbb0a6c744db7f351d5d1741bc9da`（CDN 回下载一致）。
+  - 下载站同步：`index.html` 471,474 B（SHA-256 `1d8e946907ec8ff2d2bb9a0cee1efb501f435e58facab1b0274afc0c5eb544e6`）、`update.json` 915 B（SHA-256 `cddb1f66d0bb994dd02942e717b6a8676810e785f9ed1779f1c0a2c7f4077106`，1.5.111 / 105,231,231 / `33fa96b2…` / 引导器 0.2.8 / `2aa78a2a…` / 5,961,216 / `publishedAt=2026-12-26`）、`SHA256SUMS.txt` 294 B；前缀切换为 1.5.111 与「精简 PATH 兼容修复」，1.5.110 日志卡降级为「版本回顾」，唯一 current 卡为 1.5.111，旧 CDN 与旧哈希在首屏清零。
+  - 线上 Pages/raw 复核：Pages `update.json`、Pages `index.html`、Pages `SHA256SUMS.txt` 与 raw `update.json` 均与本地逐字节一致；页面仅 1 个 current 卡为 1.5.111。
+- 遗留问题：
+  - 修复后的 Windows 实机复测未完成：本轮验证期间 Windows 实机离线，未能用 0.2.8 引导器 / 1.5.111 应用在精简 PATH 下实机确认桌面快捷方式创建、应用快捷方式兜底与 `applyScript` 的绝对 robocopy 更新脚本；目前由 Windows 路径解析单元测试（updater-test 6 项、Go `TestPowerShellResolution` 等 33 项）与 Linux 端到端下载校验覆盖，待 Windows 实机在线后复测。
+  - 设置页与引导器仍继承历史边界：引导器单 EXE 仍约 5.69 MB，首次仍需下载约 100 MB Electron 运行时；旧 `%LOCALAPPDATA%\StartPro Bootstrap` 缓存未自动迁移到 D 盘；引导器仍为控制台 EXE；真实 Minecraft/加载器实装、移动端布局、Pages 偶发 503 等仍需持续关注。
+- 本轮结束：2026-12-26 14:52（自 2026-12-26 14:03:44 起实际迭代约 48 分钟）。
