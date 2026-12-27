@@ -121,6 +121,27 @@ function makeZip(file, entries) {
     await assert.rejects(() => importZip(gameDir, evil, { folderName: '恶意' }), /非法路径/);
     ok('拒绝 ../ 路径穿越条目且未写出目标目录', !fs.existsSync(path.join(gameDir, 'backups', 'evil.txt')) && !fs.readdirSync(path.join(gameDir, 'backups')).some((n) => n.includes('evil')));
 
+    // 2b. 压缩包校验组件缺失时必须失败关闭，不能跳过路径校验继续解压
+    const Module = require('module');
+    const origLoad = Module._load;
+    Module._load = function (request) {
+      if (request === 'adm-zip') {
+        const err = new Error("Cannot find module 'adm-zip'");
+        err.code = 'MODULE_NOT_FOUND';
+        throw err;
+      }
+      return origLoad.apply(this, arguments);
+    };
+    try {
+      await assert.rejects(() => importZip(gameDir, evil, { folderName: '缺校验组件' }), /缺少压缩包安全校验组件/);
+    } finally {
+      Module._load = origLoad;
+    }
+    ok('缺少压缩包校验组件时拒绝导入，不会跳过路径安全校验直接解压',
+      !fs.existsSync(path.join(gameDir, 'saves', '缺校验组件'))
+        && !fs.existsSync(path.join(gameDir, 'backups', 'evil.txt'))
+        && fs.existsSync(path.join(gameDir, 'saves', '测试存档', 'level.dat')));
+
     // 3. 绝对路径与 Windows 盘符路径条目被拒绝
     const abs = path.join(root, 'abs.zip');
     makeZip(abs, [{ name: '/tmp/spl-abs-evil.txt', data: 'x' }]);
@@ -526,6 +547,25 @@ function makeZip(file, entries) {
         && abShareRes.ok && abShareRes.scope === 'version:Z-Linked' && abShareRes.saveCount === 1
         && abShareRes.backedUp.length === 1 && abShareRes.backedUp[0].folder === '共享世界'
         && fs.existsSync(abShareRes.backedUp[0].file));
+
+    const abGlobalAliasGame = path.join(root, 'auto-backup-global-alias-game');
+    const abGlobalAliasWorld = path.join(abGlobalAliasGame, 'saves', '全局共享世界');
+    fs.mkdirSync(path.join(abGlobalAliasWorld, 'region'), { recursive: true });
+    fs.writeFileSync(path.join(abGlobalAliasWorld, 'level.dat'), 'global-alias-level');
+    fs.writeFileSync(path.join(abGlobalAliasWorld, 'region', 'r.0.0.mca'), 'global-alias-region');
+    const abGlobalAliasVer = path.join(abGlobalAliasGame, 'versions', '1.21.4');
+    fs.mkdirSync(abGlobalAliasVer, { recursive: true });
+    fs.writeFileSync(path.join(abGlobalAliasVer, '1.21.4.json'), '{}');
+    fs.symlinkSync(path.join(abGlobalAliasGame, 'saves'), path.join(abGlobalAliasVer, 'saves'), 'dir');
+    const abGlobalAliasList = await listSaves(abGlobalAliasGame);
+    const abGlobalAliasRes = await autoBackupBeforeLaunch({ gameDir: abGlobalAliasGame, versionId: '1.21.4', isolation: true, keep: 2 });
+    const abGlobalAliasAgain = await autoBackupBeforeLaunch({ gameDir: abGlobalAliasGame, versionId: '1.21.4', isolation: true, keep: 2 });
+    ok('版本 saves 软链接到全局 saves 时自动备份按真实路径仍备份世界并记录跳过状态',
+      abGlobalAliasList.length === 1 && abGlobalAliasList[0].scope === 'global'
+        && abGlobalAliasRes.ok && abGlobalAliasRes.scope === 'version:1.21.4' && abGlobalAliasRes.saveCount === 1
+        && abGlobalAliasRes.backedUp.length === 1 && abGlobalAliasRes.backedUp[0].folder === '全局共享世界'
+        && fs.existsSync(abGlobalAliasRes.backedUp[0].file)
+        && abGlobalAliasAgain.backedUp.length === 0 && abGlobalAliasAgain.skipped === 1);
 
     console.log(`\n存档导入安全测试：${pass}/${pass} 通过`);
   } finally {

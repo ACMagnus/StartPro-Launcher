@@ -283,7 +283,8 @@ function validateZipEntries(zipFile, targetDir) {
   try {
     AdmZip = require('adm-zip');
   } catch {
-    return;
+    // 不能在校验组件缺失时静默跳过：那会让路径穿越/绝对路径条目直接进入解压流程。
+    throw new Error('缺少压缩包安全校验组件，无法安全导入存档，请重新安装或修复应用');
   }
   const entries = new AdmZip(zipFile).getEntries();
   if (entries.length > 200000) throw new Error('压缩包文件数量异常，已拒绝导入');
@@ -545,7 +546,8 @@ async function autoBackupBeforeLaunch({ gameDir, versionId = '', isolation = tru
     targets = [];
     if (versionSavesReal) {
       for (const s of allSaves) {
-        if (s.scope !== 'version') continue;
+        // 不能限定 s.scope === 'version'：版本的 saves 可能是软链接指向全局 saves（或先扫描到的
+        // 共享根），listSaves 会把世界归属为先扫描到的根（scope 可能为 global），只看真实路径才不漏备份。
         const worldReal = await realpathOrNull(s.dir);
         if (worldReal && inside(versionSavesReal, worldReal)) targets.push(s);
       }

@@ -12,6 +12,7 @@ const http = require('http');
 const crypto = require('crypto');
 const assert = require('assert');
 const { installVersion, prepareNatives, rulesAllow, archName } = require('../core/install');
+const { baseVersionId } = require('../core/version');
 
 const sha1 = (s) => crypto.createHash('sha1').update(s).digest('hex');
 
@@ -217,8 +218,11 @@ async function main() {
       fs.readFileSync(path.join(outDir, 'My_Pack_Name.jar')).equals(clientBody)
         && fs.existsSync(path.join(gameDir, 'assets', 'objects', goodHash.slice(0, 2), goodHash))
         && !fs.existsSync(path.join(gameDir, 'assets', 'objects', missingHash.slice(0, 2), missingHash)));
-    ok('安装清单标记源为 mojang 且镜像为 official',
-      JSON.parse(fs.readFileSync(path.join(outDir, '.pcl2_install.json'), 'utf8')).source === 'mojang');
+    const myMeta = JSON.parse(fs.readFileSync(path.join(outDir, '.pcl2_install.json'), 'utf8'));
+    ok('安装清单标记源为 mojang、镜像为 official 并记录真实游戏版本',
+      myMeta.source === 'mojang' && myMeta.mirror === 'official' && myMeta.gameVersion === '1.21.4');
+    ok('自定义名称安装的原版可经 baseVersionId 还原真实 Minecraft 版本',
+      baseVersionId(res.id, gameDir) === '1.21.4');
     const installedNative = path.join(outDir, 'natives', nativeEntry);
     ok('安装阶段即解压 natives 本地库并写入共享标记，首次启动无需再次解压',
       fs.existsSync(installedNative) && fs.readFileSync(installedNative).equals(nativePayload)
@@ -255,7 +259,8 @@ async function main() {
       retryRes.id === 'RetryPack'
         && fs.existsSync(path.join(retryDir, 'RetryPack.json'))
         && fs.existsSync(path.join(retryDir, 'RetryPack.jar'))
-        && !fs.existsSync(path.join(retryDir, '.spl-installing.json')));
+        && !fs.existsSync(path.join(retryDir, '.spl-installing.json'))
+        && baseVersionId('RetryPack', gameDir) === 'flaky-base');
 
     const manualDir = path.join(gameDir, 'versions', 'ManualPack');
     fs.mkdirSync(manualDir, { recursive: true });

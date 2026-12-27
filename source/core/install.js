@@ -354,7 +354,9 @@ async function installVersion(versionId, ctx) {
     // 记录安装清单，避免重复校验
     await fsp.writeFile(
       path.join(vdir, '.pcl2_install.json'),
-      JSON.stringify({ installedAt: new Date().toISOString(), source: 'mojang', mirror }, null, 2)
+      // 自定义名称安装的原版没有 inheritsFrom，必须记录真实 Minecraft 版本，
+      // 否则版本列表/加载器安装与 Mod 搜索会把自定义名称当成游戏版本。
+      JSON.stringify({ installedAt: new Date().toISOString(), source: 'mojang', mirror, gameVersion: versionId }, null, 2)
     );
     await fsp.unlink(path.join(vdir, IN_PROGRESS_MARKER)).catch(() => {});
 
