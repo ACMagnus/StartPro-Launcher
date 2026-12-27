@@ -12,6 +12,7 @@ const zlib = require('zlib');
 const { readNbt, writeServersNbt } = require('./nbt');
 const { versionGameDir } = require('./version');
 const { inside } = require('./path-safety');
+const { parseServerAddress } = require('./server-address');
 
 function errMsg(e) {
   return String((e && e.message) || e || '未知错误');
@@ -32,42 +33,12 @@ function serversGameDir(gameDir, versionId, isolated) {
   }
 }
 
-/** 解析 host[:port]，支持 [IPv6]:port 与裸 IPv6；拒绝协议前缀、空白与路径等非法写法 */
+/** 解析 host[:port]，与直连启动参数共用同一套校验，避免服务器列表接受非法地址后进游戏才失败 */
 function parseAddress(input) {
-  let raw = String(input == null ? '' : input).trim();
+  const raw = String(input == null ? '' : input).trim();
   if (!raw) throw new Error('服务器地址不能为空');
-  let host = raw;
-  let port = 25565;
-  let explicitPort = false;
-  if (raw.startsWith('[')) {
-    const m = /^\[([^\]]+)\](?::(\d+))?$/.exec(raw);
-    if (!m) throw new Error('IPv6 地址格式不正确');
-    host = m[1].trim();
-    if (net.isIP(host) !== 6) throw new Error('服务器地址格式不正确：方括号中应为 IPv6 地址');
-    if (m[2]) {
-      port = Number(m[2]);
-      explicitPort = true;
-    }
-  } else {
-    const colons = (raw.match(/:/g) || []).length;
-    if (colons === 0) {
-      host = raw;
-    } else if (colons === 1) {
-      const idx = raw.indexOf(':');
-      host = raw.slice(0, idx).trim();
-      const portText = raw.slice(idx + 1);
-      if (!/^\d+$/.test(portText)) throw new Error('服务器地址格式不正确：端口必须为数字');
-      port = Number(portText);
-      explicitPort = true;
-    } else {
-      // 多个冒号：仅接受合法裸 IPv6 地址（默认端口；显式端口请写 [::1]:25565）
-      if (net.isIP(raw) !== 6) throw new Error('服务器地址格式不正确，请填写 host、host:port 或 [IPv6]:port');
-      host = raw;
-    }
-  }
-  if (!host || /[\s/@\\]/.test(host)) throw new Error('服务器地址格式不正确，请填写 host、host:port 或 [IPv6]:port');
-  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('端口号必须在 1–65535 之间');
-  return { host, port, explicitPort };
+  const parsed = parseServerAddress(raw, { label: '' });
+  return { host: parsed.host, port: parsed.port, explicitPort: parsed.explicitPort };
 }
 
 function isValidServer(s) {

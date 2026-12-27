@@ -1,14 +1,14 @@
 {
-  "version": "1.5.118",
-  "notes": "修复 Java 自动安装复用未校验损坏安装包导致重试卡死的问题：镜像未提供 SHA-256 校验文件且安装包解压失败时，清理未校验坏包，下一次重试重新下载并完成安装；引导器 0.2.15 内置回退刷新到 1.5.118。",
-  "url": "https://aka.doubaocdn.com/s/3nUaZMy1Me",
-  "sha256": "79ac20e138107e13dee2d28b7ec26ca335e3665361cf99a9b99e91a8c9b0ffbe",
-  "size": 105241871,
+  "version": "1.5.119",
+  "notes": "服务器列表与直连启动参数共用同一地址校验规则（拒绝方括号字符与超过 253 字符的主机名），检查更新按语义化版本比较不再把同主版本预发布版或 +build 构建元数据误判为新版本；引导器 0.2.16 内置回退刷新到 1.5.119。",
+  "url": "https://aka.doubaocdn.com/s/Ri3KMtcRUd",
+  "sha256": "15b984db02228dea996bf2f02f39234cf15a022074181f1d2004383fd79dd772",
+  "size": 105600927,
   "publishedAt": "2026-12-27",
   "bootstrap": {
-    "version": "0.2.15",
-    "url": "https://aka.doubaocdn.com/s/7qU3feSV4e",
-    "sha256": "f28c31d887e7ff8784c16fbaae938ff7c28b0d4002d92c65b79517aae0856719",
+    "version": "0.2.16",
+    "url": "https://aka.doubaocdn.com/s/aXsHPoSC2e",
+    "sha256": "cc79ca3767cf70f40e5d79fe44b9e99243d625c805800034d822279b6b98f2d8",
     "size": 5961728
   }
 }

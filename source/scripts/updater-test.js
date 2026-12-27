@@ -103,6 +103,8 @@ async function main() {
     };
     if (req.url === '/ok') return json(200, manifest);
     if (req.url === '/old') return json(200, { ...manifest, version: '9.9.8' });
+    if (req.url === '/beta') return json(200, { ...manifest, version: '9.9.9-beta.1' });
+    if (req.url === '/build') return json(200, { ...manifest, version: '9.9.9+build.5' });
     if (req.url === '/new') return json(200, { ...manifest, version: '9.9.10' });
     if (req.url === '/ok-nosize') { const m = { ...manifest }; delete m.size; return json(200, m); }
     if (req.url === '/ok-badsize') {
@@ -148,6 +150,23 @@ async function main() {
     const a = await updater.check(`${base}/ok`, '1.5.0', fast);
     ok('正常获取清单', a.version === '9.9.9' && a.notes === 'test manifest' && a.url === manifest.url && a.sha256 === manifest.sha256);
     ok('清单可携带更新包大小，缺省时回退为 0', a.size === goodPkg.buf.length && (await updater.check(`${base}/ok-nosize`, '1.5.0', fast)).size === 0);
+    // 语义化版本优先级：正式版高于同主版本预发布版，构建元数据不参与比较
+    const cmp = updater.compareVersion;
+    ok('版本比较：正式版高于同主版本预发布版，预发布版仍高于更低主版本',
+      cmp('2.3.0', '2.3.0-beta.1') === 1 && cmp('2.3.0-beta.1', '2.3.0') === -1
+        && cmp('2.3.0-rc.1', '2.2.9') === 1 && cmp('2.2.9', '2.3.0-beta.1') === -1);
+    ok('版本比较：预发布标识按语义化规则排序（数字按数值、数字低于文字、缺失段更低）',
+      cmp('2.3.0-beta.2', '2.3.0-beta.10') === -1 && cmp('2.3.0-alpha', '2.3.0-beta') === -1
+        && cmp('2.3.0-1', '2.3.0-alpha') === -1 && cmp('2.3.0-beta', '2.3.0-beta.1') === -1
+        && cmp('2.3.0-beta.2', '2.3.0-beta.1') === 1);
+    ok('版本比较：忽略构建元数据、前导 v 与多余的 0 段',
+      cmp('2.3.0+build.5', '2.3.0') === 0 && cmp('2.2.9+build.1', '2.2.9') === 0
+        && cmp('v2.3.0', '2.3.0') === 0 && cmp('2.3.0', '2.3.0.0') === 0);
+    const stableOnBeta = await updater.check(`${base}/beta`, '9.9.9', fast);
+    const stableOnBuild = await updater.check(`${base}/build`, '9.9.9', fast);
+    const betaOnOlder = await updater.check(`${base}/beta`, '9.9.8', fast);
+    ok('检查更新：同主版本预发布版与构建元数据不会向正式版误报更新，更旧版本仍能收到提示',
+      stableOnBeta.hasUpdate === false && stableOnBuild.hasUpdate === false && betaOnOlder.hasUpdate === true);
     ok('旧版本提示可更新', a.hasUpdate === true);
     const b = await updater.check(`${base}/ok`, '9.9.9', fast);
     ok('同版本不提示更新', b.hasUpdate === false);

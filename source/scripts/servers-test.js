@@ -202,13 +202,26 @@ function statusFrame(obj) {
       a1.host === 'play.example.com' && a1.port === 25565 && !a1.explicitPort
         && a2.port === 25570 && a2.explicitPort
         && a3.host === '2001:db8::1' && a3.port === 25566 && a3.explicitPort);
-    for (const bad of ['', 'host:abc', 'host:70000', '[2001:db8::1', 'a b']) {
+    const longHost = 'a'.repeat(254);
+    ok('地址解析返回是否显式写了端口', a1.explicitPort === false && a2.explicitPort === true && a3.explicitPort === true);
+    for (const bad of ['', 'host:abc', 'host:70000', '[2001:db8::1', 'a b', 'bad[host:25565', 'bad]host:25565', longHost]) {
       let threw = false;
       try { servers.parseAddress(bad); } catch { threw = true; }
       assert(threw, `应拒绝地址 ${bad}`);
       passed++;
-      console.log(`PASS 非法地址被拒绝：${JSON.stringify(bad)}`);
+      console.log(`PASS 非法地址被拒绝：${JSON.stringify(bad.length > 30 ? `a×${bad.length}` : bad)}`);
     }
+    ok('服务器列表地址校验与直连启动参数完全一致（含方括号注入与 253 字符主机名上限）',
+      (() => {
+        for (const sample of ['play.example.com', 'host:25570', '[2001:db8::1]:25566', '::1', 'bad[host:25565', 'bad]host:25565', longHost, 'a'.repeat(253)]) {
+          let listOk = true;
+          let directOk = true;
+          try { servers.parseAddress(sample); } catch { listOk = false; }
+          try { require('../core/server-address').parseServerAddress(sample); } catch { directOk = false; }
+          if (listOk !== directOk) return false;
+        }
+        return true;
+      })());
     ok('MOTD 清洗支持字符串/文本对象/extra 组合并去除颜色代码',
       servers.flattenMOTD('§aHello') === 'Hello'
         && servers.flattenMOTD({ text: '§bA', extra: [{ text: ' ' }, { text: 'B' }] }) === 'A B'

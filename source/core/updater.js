@@ -20,14 +20,60 @@ const DEFAULT_MANIFEST_URL = 'https://acmagnus.github.io/StartPro-Launcher/updat
 const DEFAULT_MANIFEST_FALLBACKS = ['https://raw.githubusercontent.com/ACMagnus/StartPro-Launcher/main/update.json'];
 const fsp = fs.promises;
 
+function parseVersionParts(value) {
+  const text = String(value == null ? '' : value).trim().replace(/^v/i, '');
+  const noBuild = text.split('+')[0];
+  const dash = noBuild.indexOf('-');
+  const core = dash >= 0 ? noBuild.slice(0, dash) : noBuild;
+  const pre = dash >= 0 ? noBuild.slice(dash + 1) : '';
+  return {
+    core: core.split('.').map((x) => {
+      const n = Number(x);
+      return Number.isFinite(n) ? n : 0;
+    }),
+    pre: pre ? pre.split('.').filter((x) => x !== '') : [],
+  };
+}
+
+/**
+ * 版本比较遵循语义化版本优先级：
+ * - 先比较数字主版本段，缺少的段按 0 处理；
+ * - 主版本相同时，正式版高于任何预发布版（如 1.5.119 > 1.5.119-beta.1）；
+ * - 预发布标识按段比较：纯数字按数值、数字标识低于文字标识、文字按字典序；
+ * - 构建元数据（+build）不参与比较，1.5.119+build.5 与 1.5.119 等价。
+ */
 function compareVersion(a, b) {
-  const pa = String(a || '').replace(/^v/i, '').split(/[.\-]/).map((x) => (Number(x) || 0));
-  const pb = String(b || '').replace(/^v/i, '').split(/[.\-]/).map((x) => (Number(x) || 0));
-  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-    const x = pa[i] || 0;
-    const y = pb[i] || 0;
+  const va = parseVersionParts(a);
+  const vb = parseVersionParts(b);
+  for (let i = 0; i < Math.max(va.core.length, vb.core.length); i++) {
+    const x = va.core[i] || 0;
+    const y = vb.core[i] || 0;
     if (x > y) return 1;
     if (x < y) return -1;
+  }
+  if (!va.pre.length || !vb.pre.length) {
+    if (va.pre.length === vb.pre.length) return 0;
+    return va.pre.length ? -1 : 1;
+  }
+  for (let i = 0; i < Math.max(va.pre.length, vb.pre.length); i++) {
+    const x = va.pre[i];
+    const y = vb.pre[i];
+    if (x === undefined) return -1;
+    if (y === undefined) return 1;
+    const xn = /^\d+$/.test(x);
+    const yn = /^\d+$/.test(y);
+    if (xn && yn) {
+      const dx = Number(x);
+      const dy = Number(y);
+      if (dx > dy) return 1;
+      if (dx < dy) return -1;
+    } else if (xn !== yn) {
+      return xn ? -1 : 1;
+    } else if (x > y) {
+      return 1;
+    } else if (x < y) {
+      return -1;
+    }
   }
   return 0;
 }
