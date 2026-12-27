@@ -3877,3 +3877,28 @@
   - 收尾一致性审计：对最终四个产物、`update.json`、站内三文件、源码 ZIP 内 README/package/引导器常量、完整 ZIP 内 asar 与 README、线上缓存三文件及所有验证日志失败标记做联合校验，输出 `ALL_CONSISTENCY_OK`，无 `FAIL`/非零退出标记。
 - 遗留问题：当前仅 Linux 云主机、无 Windows 实机，Windows 下加载器实装、隔离/软链存档启动前自动备份、引导器 D 盘缓存/快捷方式/自更新仍需实机复测；GitHub Pages 偶发 503/超时会由 raw 备用清单兜底；没有 `.pcl2_install.json` 元数据的旧手工重命名版本仍无法还原官方版本号；引导器单 EXE 约 5.7 MB、首次仍需下载约 100 MB Electron 运行时，当前为控制台 EXE。
 - 本轮结束时间：2026-12-27 12:34（实际迭代约 30 分钟）；本轮已全部验证并正式发布 1.5.117 / 引导器 0.2.14。
+
+### 1.5.118：修复 Java 自动安装复用未校验损坏安装包导致重试卡死的问题
+
+- 基线核对：本轮自 2026-12-27 14:00:26 开始；核对 `site-repo` 工作区干净，远端 `main` 为 1.5.117 日志提交 `da0667a`、tag `v1.5.117` 与上一轮一致，日志末章为 1.5.117，无错峰新提交；环境仍只有 Linux 云主机、无 Windows 实机。
+- 根因（Java 自动安装对未校验同大小坏包无限复用）：`core/java.js` 的 `installJavaUnlocked` 在镜像源未提供 SHA-256 校验文件（`pkg.checksum` 为空）时仍走统一下载层；下载层对无校验文件的目标只要文件名、大小一致就判定缓存命中直接复用。首次下载到大小相同但内容损坏的压缩包时，解压失败后 catch 仍保留安装包（注释假定其已通过 SHA-256 校验），用户再次点击安装会继续复用同一个坏包，反复解压失败，无法通过重试恢复。
+- 修复：`core/java.js` 在解压/探测失败清理半成品目录时，仅保留有 SHA-256 校验的安装包；`pkg.checksum` 为空的未校验坏包直接删除，下一次重试会重新下载完整包并校验解压结果与 Java 可执行文件。
+- 回归：`scripts/java-test.js` 模拟「官方元数据不可达 + 南京大学镜像无校验文件 + 首次返回同大小损坏字节/重试返回正常字节」，新增 2 项断言（坏包解压失败后被清理且半成品目录清除；重试重新下载并安装成功），测试 37→39 通过。
+- 版本与文档：应用 1.5.117→1.5.118、引导器 0.2.14→0.2.15；同步更新版本文件/测试桩、`StartPro-Web.html`（757,458 B）、`README.md`（根仓库与 `source/README.md` 逐字节一致）、`bootstrap/README.md`、`更新说明` 与 `运行说明.txt` 包名。
+- 全量测试与验证（全部通过）：
+  - 32 组离线回归在源码目录、发布源码 ZIP 解压目录与发布后干净仓库各执行一次，均 `GROUPS_PASS=32 GROUPS_FAIL=0`、每次 1022 条 PASS（`spl118-tests-src.log`、`spl118-tests-src2.log`、`spl118-tests-srcunzip.log`、`spl118-postrelease-tests.log`）；其中 `java-test` 39/39。
+  - 92 个 JS 文件 `node --check` 全部通过、`git diff --check` 无问题。
+  - 界面冒烟 `scripts/ui-smoke.js` 在源码目录与从已发布 `app.asar` 解包的目录各跑一次，均 186 步全部 ok、`UI_RC=0`、无 JS 异常（`spl118-ui-src.log`、`spl118-ui-asar.log`）。
+  - Go 引导器（1.23.0）：`gofmt -l .` 无输出、`go vet ./...`、`go test -race -count=1 ./...` 通过（`ok startpro/bootstrap 7.798s`）；Windows 交叉 `go vet`/`go test -c` 通过；`build.sh` 生成 `StartPro-Bootstrap-0.2.15.exe`（5,961,728 B）；Linux 同源构建 `-version` 输出 `StartPro Bootstrap 0.2.15 (fallback payload 1.5.118)`；源码 ZIP 解压目录 Go 测试通过（3.824s）。
+  - 完整性：`.spl15118-app.asar` 1,911,099 B、SHA-256 `f21ec8520193f8a45ed09183d049fa0742a3a8e7362fb005965d7bf2d471ca6d`、96 条目/40 core 模块；`verify-release` 对 asar 与线上缓存内 asar 均 12/12；两个 ZIP `unzip -t` 通过。
+- 发布、下载站与线上复核：
+  - 四个产物：`StartPro-Launcher-1.5.118.zip` 105,241,871 B / SHA-256 `79ac20e138107e13dee2d28b7ec26ca335e3665361cf99a9b99e91a8c9b0ffbe` / 豆包 CDN `https://aka.doubaocdn.com/s/3nUaZMy1Me`；`StartPro-Bootstrap-0.2.15.exe` 5,961,728 B / SHA-256 `f28c31d887e7ff8784c16fbaae938ff7c28b0d4002d92c65b79517aae0856719` / CDN `https://aka.doubaocdn.com/s/7qU3feSV4e`；`StartPro-Launcher-1.5.118-source.zip` 1,395,761 B / SHA-256 `fb7ee7b06e920c0877d21fa1a478e10c7a2fe6ad48190d437a8e9c3ed43ffe08` / CDN `https://aka.doubaocdn.com/s/VkvV6gx1h2`；`StartPro-Launcher-1.5.118-SHA256SUMS.txt` 295 B / 文件 SHA-256 `5336a7f1c976ef29fa9a9ece7302e844fc5b97c35b400eb2747c48c6e4a9e5fe` / CDN `https://aka.doubaocdn.com/s/wO6OcGKfpX`。
+  - 提交：功能与下载站同步合并提交 `3363983cecdac2862bae0c1e1d621c2e87adba49`（`Release 1.5.118: fix unverified corrupt Java archive retry loop`，25 files）；`git push origin main` 成功（`da0667a..3363983`），tag `v1.5.118` 已推送并指向该提交。
+  - GitHub Release `v1.5.118` 已创建（非 draft、非 prerelease，`published_at=2026-12-27T06:32:54Z` 即北京时间 14:32:54，4 附件均 uploaded，大小与本地一致）：`https://github.com/ACMagnus/StartPro-Launcher/releases/tag/v1.5.118`；CDN 四文件与 Release 三附件回下载均与本地逐字节一致，完整包 Release 地址回源 200 且 `content-length` 105,241,871。
+  - 下载站线上 `index.html`（484,328 B，SHA-256 `94c59624a5f3b955beaad0381338582a689e01ec0e24196a8ca79d3ece6b4b0f`，首屏 7 处 1.5.118、旧 CDN/旧哈希清零）、`update.json`（695 B，SHA-256 `a9b3852a3aaf45eaf289a36651cda5eeca98bda22da0d210af43257dc145163e`，version 1.5.118、size 105,241,871、bootstrap 0.2.15）、`SHA256SUMS.txt`（SHA-256 `5336a7f1…`）均与 raw `update.json` 和本地逐字节一致（`ALL_ONLINE_MATCH`）；Pages build 提交 `3363983…` 状态 `built`。
+  - 引导器 0.2.15 线上端到端（Linux 同源构建）：`-version` 输出 `StartPro Bootstrap 0.2.15 (fallback payload 1.5.118)`；空缓存 `-check` 输出 `NOT_READY` 退出码 2；`-prepare` 经备用 raw 清单锁定 1.5.118，从 CDN `3nUaZMy1Me` 下载 100.4 MB、SHA-256 校验通过 `79ac20e13810…`、解压 26 个文件输出 `PREPARED`；随后 `-check` 输出 `READY`，再次 `-prepare` 命中缓存；缓存内 `resources/app.asar` SHA-256 与本地 `f21ec8520193…` 一致。
+- 遗留问题：
+  - 仅 Linux 云主机、无 Windows 实机：本轮 Java 自动安装修复由单元测试与模拟镜像/损坏包覆盖，Windows 实机上的真实缺 Java 自动安装、引导器 D 盘缓存/快捷方式/自更新仍需后续实机复测。
+  - 本次只处理「未校验安装包解压失败后清理坏包」；有 SHA-256 校验的安装包仍按现有逻辑保留复用（校验保证内容可信）；若镜像既不提供校验文件又持续返回同大小损坏包，每次重试都会重新下载并在解压失败后清理坏包，仍建议更换镜像/网络后再试。
+  - 引导器单 EXE 约 5.7 MB，首次仍需下载约 100 MB Electron 运行时，当前为控制台 EXE；GitHub Pages 偶发 503 时由 raw 备用清单兜底。
+- 本轮结束时间：2026-12-27 14:36（自 2026-12-27 14:00:26 起实际迭代约 36 分钟）；本轮已全部验证并正式发布 1.5.118 / 引导器 0.2.15。
