@@ -14,6 +14,7 @@ const { readNbt } = require('./nbt');
 const { versionsDir, versionDir, isInternalVersionTempName } = require('./version');
 const { inside, realpathOrNull, assertDirectoryRoot } = require('./path-safety');
 const { resolveSystemExe } = require('./win');
+const { validateZipEntries } = require('./zip-safety');
 
 const GAME_TYPES = ['生存模式', '创造模式', '冒险模式', '旁观模式'];
 
@@ -275,34 +276,6 @@ async function zipDir(srcDir, destZip) {
   const zip = new AdmZip();
   zip.addLocalFolder(srcDir);
   zip.writeZip(destZip);
-}
-
-/** 解压前校验 zip 条目：拒绝 ../、绝对路径、盘符路径、NUL 与符号链接，防止外部存档包写出目标目录 */
-function validateZipEntries(zipFile, targetDir) {
-  let AdmZip = null;
-  try {
-    AdmZip = require('adm-zip');
-  } catch {
-    // 不能在校验组件缺失时静默跳过：那会让路径穿越/绝对路径条目直接进入解压流程。
-    throw new Error('缺少压缩包安全校验组件，无法安全导入存档，请重新安装或修复应用');
-  }
-  const entries = new AdmZip(zipFile).getEntries();
-  if (entries.length > 200000) throw new Error('压缩包文件数量异常，已拒绝导入');
-  const root = path.resolve(targetDir);
-  const prefix = root + path.sep;
-  for (const e of entries) {
-    const raw = String(e.entryName || '').replace(/\\/g, '/');
-    if (!raw) continue;
-    if (raw.includes('\0') || raw.startsWith('/') || /^[a-zA-Z]:/.test(raw)) {
-      throw new Error(`压缩包包含非法路径：${raw}`);
-    }
-    if (raw.split('/').some((p) => p === '..')) throw new Error(`压缩包包含非法路径：${raw}`);
-    const dest = path.resolve(root, raw);
-    if (dest !== root && !dest.startsWith(prefix)) throw new Error(`压缩包包含非法路径：${raw}`);
-    const attr = Number((e.header && e.header.attr) || 0);
-    const mode = (attr >>> 16) & 0o170000;
-    if (mode === 0o120000) throw new Error(`压缩包包含符号链接：${raw}`);
-  }
 }
 
 async function extractZip(zipFile, targetDir) {

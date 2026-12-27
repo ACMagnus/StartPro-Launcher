@@ -2,15 +2,15 @@
 
 StartPro Launcher（简称 SPL）是以 Plain Craft Launcher 2（PCL2）界面为蓝本的开源 Minecraft 启动器：**布局与配色按 PCL2 实机截图逐页对齐**，底层是真实的 Mojang 下载与启动流程，而不是只有外壳的演示页。
 
-Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.119**。
+Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.120**。
 
 作者：**竹下一刀魂**。
 
 ## 快速开始
 
-**Windows 用户（不需要 Node.js）**：优先下载约 5.7 MB 的轻量引导器 `StartPro-Bootstrap-0.2.16.exe`，双击后自动下载并校验完整运行时，Windows 默认优先解压到 `D:\StartPro Bootstrap`（D 盘不可写时回退 `%LOCALAPPDATA%`），自动创建桌面快捷方式并启动（首次约 100 MB，之后直接启动本地缓存）；也可以下载完整 Windows 包，解压后双击 `start.bat` 或 `StartPro Launcher.exe` 使用，不安装 Node、不装 npm、不联网拉依赖。
+**Windows 用户（不需要 Node.js）**：优先下载约 5.7 MB 的轻量引导器 `StartPro-Bootstrap-0.2.17.exe`，双击后自动下载并校验完整运行时，Windows 默认优先解压到 `D:\StartPro Bootstrap`（D 盘不可写时回退 `%LOCALAPPDATA%`），自动创建桌面快捷方式并启动（首次约 100 MB，之后直接启动本地缓存）；也可以下载完整 Windows 包，解压后双击 `start.bat` 或 `StartPro Launcher.exe` 使用，不安装 Node、不装 npm、不联网拉依赖。
 
-轻量引导器（当前 0.2.16）源码位于 `bootstrap/`（Go 标准库实现，无第三方依赖），支持 `-prepare`（只准备缓存）、`-check`（检查缓存是否就绪）、`-dir <目录>`、`-parallel <N>`（分片并发数，`1` 为单连接）与 `-version`；Windows 默认优先使用 `D:\StartPro Bootstrap`（不存在/不可写回退 `%LOCALAPPDATA%\StartPro Bootstrap`），启动前把自身复制为缓存根目录的稳定入口 `StartProBootstrap.exe` 并自动创建/修复桌面 `StartPro Launcher.lnk`。它并行读取下载站 `update.json` 与仓库 raw 备用清单并采用较新版本，默认 8 路分片并发，单个分片失败只重试该分片并保留已写入前缀，进程中断后下次从断点续传；服务器不支持 Range 时自动回退单连接，并支持 CDN 回退 GitHub Release、上次清单缓存与内置版本回退，升级就绪后自动清理旧版本缓存。详见 `bootstrap/README.md`。
+轻量引导器（当前 0.2.17）源码位于 `bootstrap/`（Go 标准库实现，无第三方依赖），支持 `-prepare`（只准备缓存）、`-check`（检查缓存是否就绪）、`-dir <目录>`、`-parallel <N>`（分片并发数，`1` 为单连接）与 `-version`；Windows 默认优先使用 `D:\StartPro Bootstrap`（不存在/不可写回退 `%LOCALAPPDATA%\StartPro Bootstrap`），启动前把自身复制为缓存根目录的稳定入口 `StartProBootstrap.exe` 并自动创建/修复桌面 `StartPro Launcher.lnk`。它并行读取下载站 `update.json` 与仓库 raw 备用清单并采用较新版本，默认 8 路分片并发，单个分片失败只重试该分片并保留已写入前缀，进程中断后下次从断点续传；服务器不支持 Range 时自动回退单连接，并支持 CDN 回退 GitHub Release、上次清单缓存与内置版本回退，升级就绪后自动清理旧版本缓存。详见 `bootstrap/README.md`。
 
 源码开发才需要 Node：解压源码后双击 `start.bat`，首次通过 npmmirror 安装 Electron。终端用户请用完整应用包里的 `start.bat`，源码目录的 `start.bat` 仅开发用。
 
@@ -192,6 +192,18 @@ npm run dist          # 当前系统出安装包；--win / --mac / --linux 可�
 ```
 
 `package.json` 里已写好 `build` 配置（Windows NSIS、macOS dmg、Linux AppImage）。
+
+## v1.5.120 优化：OptiFine 原版底座缺失自动补全，修复空间清理空选择语义与 Java 安装包解压安全校验
+
+- 问题 1：`core/optifine.js` 只检查原版客户端 jar 是否存在，若原版目录里只有 jar 而缺少或损坏了版本 JSON，就会先下载 OptiFine 安装器并启动安装流程，最后才报“原版版本 JSON 缺失”，浪费下载且用户误以为 OptiFine 安装器本身有问题。
+- 修复 1：安装 OptiFine 前同时校验原版 jar 与版本 JSON（必须是有效 JSON 对象）；任一缺失或损坏时先调用原版安装流程补全底座，再继续下载安装 OptiFine；补全后仍无效则立即给出明确错误，不再进入安装器阶段。
+- 问题 2：`core/cleaner.js` 用 `Array.isArray(keys) && keys.length` 判断分类选择，导致显式传入空数组 `[]` 时被当作“未传分类”而清理全部日志/崩溃报告/回收站；当前界面虽会禁用空选择按钮，但 API 边界存在误清风险。
+- 修复 2：只有非数组（undefined/null）才表示全部类别，显式空数组清理 0 项并保持原文件不变。
+- 问题 3：`core/java.js` 解压从镜像/官方下载的 Java 压缩包时，系统 `unzip` 与 adm-zip 降级路径都未在写出前校验 zip 条目；当镜像缺少校验文件或压缩包异常时，包含 `../`、绝对路径或符号链接的条目可能写出目标目录。
+- 修复 3：抽出 `core/zip-safety.js` 共享 zip 安全校验并在 `core/saves.js` 同步复用；Java 解压前拒绝路径穿越、绝对路径、盘符、NUL 和符号链接条目，校验组件缺失或压缩包损坏时失败关闭，并保留可读的“解压失败”错误与可重试清理语义。
+- 回归：`scripts/optifine-test.js` 11→13（原版 JSON 缺失/损坏自动补全原版后继续安装）、`scripts/cleaner-test.js` 16→17（空分类列表不清理任何文件）、`scripts/java-test.js` 39→42（路径穿越/绝对路径/符号链接 zip 条目在解压前被拒绝且不写出目标目录）；32 组离线回归 1040 条 PASS、0 FAIL，93 个 JS 文件语法检查通过，186 步界面冒烟与自检 7/7 通过，Go 引导器 `-race` 测试通过。
+- 版本与文档：应用 1.5.119→1.5.120、引导器 0.2.16→0.2.17；同步更新版本文件/测试桩与 `StartPro-Web.html`、`README.md`、`bootstrap/README.md`。
+- 引导器与发布：引导器 0.2.17 内置回退刷新到 1.5.120，完整包由豆包 CDN 与 GitHub Release 双源分发。
 
 ## v1.5.119 优化：服务器地址校验与直连启动参数统一，修复预发布版本号误判为更新
 

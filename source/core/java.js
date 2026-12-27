@@ -11,6 +11,7 @@ const { spawn } = require('child_process');
 const { fetchJson, fetchText, downloadFile, probeRemote, throwIfCancelled, cancelError, isCancelled } = require('./net');
 const { probeJava, detectJavaList, invalidateJavaCache, javaFits } = require('./launch');
 const { resolveSystemExe } = require('./win');
+const { validateZipEntries } = require('./zip-safety');
 
 const API_BASE = 'https://api.adoptium.net/v3';
 // 国内网络访问 Adoptium 官方 API/GitHub Release 常出现 fetch failed 或低速，
@@ -306,6 +307,14 @@ function runExtract({ cmd, args, env }, signal, label = '解压失败') {
 /** 解压 zip：优先系统工具，失败或系统缺少 unzip 时退回内置 adm-zip，避免自动安装 Java 卡在解压 */
 async function unzip(zipFile, target, opts = {}) {
   const { signal = null } = opts || {};
+  throwIfCancelled(signal);
+  // 无论走系统 unzip 还是 adm-zip 降级，都必须在写出任何文件前校验条目，挡住路径穿越与符号链接
+  try {
+    validateZipEntries(zipFile, target);
+  } catch (e) {
+    if (isCancelled(signal)) throw cancelError();
+    throw new Error(`解压失败：${(e && e.message) || e}`);
+  }
   throwIfCancelled(signal);
   let firstErr = null;
   try {

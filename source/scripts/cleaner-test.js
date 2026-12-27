@@ -41,6 +41,13 @@ const { scan, clean } = require('../core/cleaner');
       cat(s1, 'trash').files === 1 && cat(s1, 'trash').bytes === 1 &&
       s1.skipped.length === 0);
 
+    const c0 = await clean(game, []);
+    ok('显式传入空分类列表时不清理任何内容',
+      c0.removedFiles === 0 && c0.freedBytes === 0 && c0.errors.length === 0 &&
+      fs.existsSync(path.join(game, 'logs/a.log')) &&
+      fs.existsSync(path.join(game, 'crash-reports/c.txt')) &&
+      fs.existsSync(path.join(game, '.spl-trash/t.txt')));
+
     const c1 = await clean(game, ['logs']);
     ok('只清理选中的日志分类并准确统计释放空间',
       c1.removedFiles === 3 && c1.freedBytes === 16 && c1.errors.length === 0 && c1.skipped.length === 0 &&

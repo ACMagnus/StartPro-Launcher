@@ -163,7 +163,8 @@ async function scan(gameDir) {
 
 async function clean(gameDir, keys) {
   if (!gameDir) throw new Error('还没有设置游戏目录');
-  const wanted = new Set(Array.isArray(keys) && keys.length ? keys : CATEGORIES.map((c) => c.key));
+  // 未传分类（undefined）时保持清理全部；显式传入空数组表示用户没有勾选任何分类，应清理 0 项
+  const wanted = new Set(Array.isArray(keys) ? keys : CATEGORIES.map((c) => c.key));
   const { dirs: roots, issues } = await rootDirs(gameDir);
   let freedBytes = 0;
   let removedFiles = 0;

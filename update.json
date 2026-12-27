@@ -1,14 +1,14 @@
 {
-  "version": "1.5.119",
-  "notes": "服务器列表与直连启动参数共用同一地址校验规则（拒绝方括号字符与超过 253 字符的主机名），检查更新按语义化版本比较不再把同主版本预发布版或 +build 构建元数据误判为新版本；引导器 0.2.16 内置回退刷新到 1.5.119。",
-  "url": "https://aka.doubaocdn.com/s/Ri3KMtcRUd",
-  "sha256": "15b984db02228dea996bf2f02f39234cf15a022074181f1d2004383fd79dd772",
-  "size": 105600927,
+  "version": "1.5.120",
+  "notes": "OptiFine 安装前自动补全缺失或损坏的原版底座，空间清理显式空分类不再误清理全部内容，Java 自动安装包解压前拒绝路径穿越、绝对路径与符号链接条目；引导器 0.2.17 内置回退刷新到 1.5.120。",
+  "url": "https://aka.doubaocdn.com/s/KDn2wCGarz",
+  "sha256": "4251fba25ba54bc63148b133a26c9c70a767e53da9147efe9a70a8ec8fabb265",
+  "size": 105244537,
   "publishedAt": "2026-12-27",
   "bootstrap": {
-    "version": "0.2.16",
-    "url": "https://aka.doubaocdn.com/s/aXsHPoSC2e",
-    "sha256": "cc79ca3767cf70f40e5d79fe44b9e99243d625c805800034d822279b6b98f2d8",
+    "version": "0.2.17",
+    "url": "https://aka.doubaocdn.com/s/FIaqwMWQFn",
+    "sha256": "420fdddfddfeb4f5b9eebb9d868386457efdd8c4a88d25a196302dab16425f5f",
     "size": 5961728
   }
 }

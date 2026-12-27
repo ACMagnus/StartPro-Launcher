@@ -142,7 +142,11 @@ function writeInstallerOutput(args, fixture, proc) {
 
 async function runCase(opts = {}) {
   const g = opts.gameDir || makeDir('case');
-  if (opts.baseExists !== false) writeBase(g);
+  if (opts.baseExists !== false) {
+    const baseDir = writeBase(g);
+    if (opts.baseJarOnly) fs.unlinkSync(path.join(baseDir, `${MC}.json`));
+    if (opts.corruptBaseJson) fs.writeFileSync(path.join(baseDir, `${MC}.json`), '{broken', 'utf8');
+  }
   if (opts.existingTarget) {
     const dir = version.versionDir(g, opts.existingTarget);
     fs.mkdirSync(dir, { recursive: true });
@@ -214,6 +218,23 @@ async function runCase(opts = {}) {
           && j.id === 'My OptiFine' && meta.source === 'optifine'
           && fs.existsSync(path.join(dir, 'My OptiFine.jar'))
           && !fs.existsSync(version.versionDir(c.gameDir, CREATED)));
+    }
+
+    // 2.1) 原版目录只有 jar、缺少 JSON：先补全原版再继续，不能等下载安装器后才报错
+    {
+      const c = await runCase({ baseJarOnly: true });
+      ok('OptiFine 检测到原版 JSON 缺失时自动补全原版后继续安装',
+        !c.error && c.result && c.result.id === CREATED && c.installCalls === 1
+          && c.urls.length === 2 && c.spawnCalls === 1
+          && fs.existsSync(path.join(c.gameDir, 'versions', MC, `${MC}.json`)));
+    }
+
+    // 2.2) 原版 JSON 损坏：同样先重装原版修复，避免拿着坏底座继续跑安装器
+    {
+      const c = await runCase({ corruptBaseJson: true });
+      ok('OptiFine 检测到原版 JSON 损坏时自动补全原版后继续安装',
+        !c.error && c.result && c.result.id === CREATED && c.installCalls === 1
+          && c.urls.length === 2 && c.spawnCalls === 1);
     }
 
     // 3) 已有同名版本不覆盖

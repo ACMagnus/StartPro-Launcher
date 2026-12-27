@@ -27,6 +27,58 @@ const ok = (name, cond) => {
 };
 const sha256 = (b) => crypto.createHash('sha256').update(b).digest('hex');
 
+/** 生成 store 方式的最小 zip，允许构造 adm-zip 会自动清洗的路径穿越/符号链接条目 */
+function makeRawZip(file, entries) {
+  const table = [];
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    table[n] = c >>> 0;
+  }
+  const crc32 = (buf) => {
+    let c = 0xffffffff;
+    for (const b of buf) c = table[(c ^ b) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const locals = [];
+  const centrals = [];
+  let offset = 0;
+  for (const it of entries) {
+    const name = Buffer.from(it.name, 'utf8');
+    const data = Buffer.from(it.data || '');
+    const crc = crc32(data);
+    const mode = it.mode || 0o100644;
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt32LE(crc, 14);
+    local.writeUInt32LE(data.length, 18);
+    local.writeUInt32LE(data.length, 22);
+    local.writeUInt16LE(name.length, 26);
+    locals.push(local, name, data);
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(0x031e, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt32LE(crc, 16);
+    central.writeUInt32LE(data.length, 20);
+    central.writeUInt32LE(data.length, 24);
+    central.writeUInt16LE(name.length, 28);
+    central.writeUInt32LE((mode << 16) >>> 0, 38);
+    central.writeUInt32LE(offset, 42);
+    centrals.push(central, name);
+    offset += local.length + name.length + data.length;
+  }
+  const cd = Buffer.concat(centrals);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(cd.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  fs.writeFileSync(file, Buffer.concat([...locals, cd, eocd]));
+}
+
 async function main() {
   // 0. Java 选择优先级：精确匹配优先，其次最低兼容版本
   const candidates = [{ major: 21 }, { major: 17 }, { major: 11 }];
@@ -167,6 +219,32 @@ async function main() {
   }
   ok('extractZip 收到预取消信号直接拒绝且不创建解压目录',
     !!zipCancelErr && zipCancelErr.code === 'TASK_CANCELLED' && !fs.existsSync(zipCancelOut));
+
+  // 3.55 Java 安装包解压前必须校验 zip 条目：路径穿越/绝对路径/符号链接一律拒绝且不写出目标目录
+  const evilZip = path.join(root, 'evil-java.zip');
+  makeRawZip(evilZip, [
+    { name: '../escaped-java.txt', data: Buffer.from('pwned') },
+    { name: 'jdk/bin/java', data: Buffer.from(script) },
+  ]);
+  const evilOut = path.join(root, 'evil-java-out');
+  let evilErr = null;
+  try { await java.extractZip(evilZip, evilOut); } catch (e) { evilErr = e; }
+  ok('Java 安装包路径穿越条目在解压前被拒绝且不写出目标目录',
+    !!evilErr && /非法路径/.test(evilErr.message)
+      && !fs.existsSync(path.join(root, 'escaped-java.txt')) && !fs.existsSync(evilOut));
+
+  const absZip = path.join(root, 'abs-java.zip');
+  makeRawZip(absZip, [{ name: '/tmp/spl-java-abs-evil.txt', data: Buffer.from('x') }]);
+  let absErr = null;
+  try { await java.extractZip(absZip, path.join(root, 'abs-java-out')); } catch (e) { absErr = e; }
+  ok('Java 安装包绝对路径条目被拒绝', !!absErr && /非法路径/.test(absErr.message)
+    && !fs.existsSync('/tmp/spl-java-abs-evil.txt'));
+
+  const linkZip = path.join(root, 'link-java.zip');
+  makeRawZip(linkZip, [{ name: 'jdk/bin/java', data: Buffer.from('/etc/passwd'), mode: 0o120777 }]);
+  let linkErr = null;
+  try { await java.extractZip(linkZip, path.join(root, 'link-java-out')); } catch (e) { linkErr = e; }
+  ok('Java 安装包符号链接条目被拒绝', !!linkErr && /符号链接/.test(linkErr.message));
 
   if (process.platform !== 'win32') {
     // 3.6 设置里手动指定的 Java 25 应满足 Java 21 版本需求，不能被忽略后改选低版本或触发自动下载

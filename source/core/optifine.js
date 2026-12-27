@@ -103,6 +103,16 @@ async function pathExistsLstat(p) {
   }
 }
 
+/** 原版底座必须有 jar 且版本 JSON 是有效对象，缺任何一项都先补装原版，避免下载安装器后才失败 */
+function hasValidBaseJson(baseDir, mcVersion) {
+  try {
+    const json = JSON.parse(fs.readFileSync(path.join(baseDir, `${mcVersion}.json`), 'utf8'));
+    return !!json && typeof json === 'object' && !Array.isArray(json);
+  } catch {
+    return false;
+  }
+}
+
 async function installOptiFine(opts) {
   const {
     mcVersion,
@@ -125,8 +135,8 @@ async function installOptiFine(opts) {
 
   const baseDir = versionDir(gameDir, mcVersion);
   const baseJar = path.join(baseDir, `${mcVersion}.jar`);
-  if (!fs.existsSync(baseJar)) {
-    onProgress({ phase: 'base', title: '安装原版', detail: mcVersion, current: 0, total: 1 });
+  if (!fs.existsSync(baseJar) || !hasValidBaseJson(baseDir, mcVersion)) {
+    onProgress({ phase: 'base', title: fs.existsSync(baseJar) ? '补全原版版本信息' : '安装原版', detail: mcVersion, current: 0, total: 1 });
     await installVersion(mcVersion, { gameDir, mirror, manifest, onProgress });
   }
 
@@ -144,7 +154,7 @@ async function installOptiFine(opts) {
     await fs.promises.mkdir(verDir, { recursive: true });
     await fs.promises.copyFile(baseJar, path.join(verDir, `${mcVersion}.jar`));
     const baseJson = path.join(baseDir, `${mcVersion}.json`);
-    if (!fs.existsSync(baseJson)) throw new Error('原版版本 JSON 缺失，请先安装原版');
+    if (!hasValidBaseJson(baseDir, mcVersion)) throw new Error('原版版本 JSON 缺失或损坏，请先重新安装原版');
     await fs.promises.copyFile(baseJson, path.join(verDir, `${mcVersion}.json`));
     await fs.promises.writeFile(path.join(mcDir, 'launcher_profiles.json'), JSON.stringify({ profiles: {} }), 'utf8');
 
