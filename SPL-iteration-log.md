@@ -3964,7 +3964,7 @@
   - 回下载校验：GitHub Release 四附件全部重新下载并与本地逐字节一致（`.spl15120-ghcheck/`，4/4 `GH_OK`）；豆包 CDN 四文件全部下载并与本地逐字节一致（`.spl15120-cdncheck/`，SHA-256 分别为 `4251fba2…`、`420fdddf…`、`6d39e287…`、`b2077aa4…`）。
   - 下载站本地同步：`index.html` 487,445 B（SHA-256 `a28ce1b6269223cd4771a2f76a7d919e43b10e0b37a66f4ff994e2b6f89e37d4`，唯一 current 卡为 1.5.120，首屏 1.5.119 与旧 CDN/旧哈希清零）、`update.json` 682 B（SHA-256 `e156bc02daec834860a400270641ac28b65bf51802da6c601baabeeae8fa1f99`，version 1.5.120、size 105,244,537、bootstrap 0.2.17、`publishedAt=2026-12-27`）、`SHA256SUMS.txt`（SHA-256 `b2077aa4…`）。
   - 下载站线上：raw 三个文件首次抓取即与本地逐字节一致；Pages `index.html` 立即更新到 1.5.120，`update.json` 与 `SHA256SUMS.txt` 初次遇到 503，重试后均更新并与本地逐字节一致（`spl120-raw-*`、`spl120-pages-*`）。
-  - 引导器 0.2.17 线上端到端（Linux 同源构建）：`-version` 输出 `StartPro Bootstrap 0.2.17 (fallback payload 1.5.120)`；空缓存 `-check` 输出 `NOT_READY` 退出码 2；`-prepare` 经线上清单锁定 1.5.120，从 CDN `KDn2wCGarz` 下载 100.4 MB，SHA-256 校验通过 `4251fba25ba5…`，解压输出 `PREPARED`；随后 `-check` 输出 `READY`，再次 `-prepare` 命中缓存；缓存内 `resources/app.asar` SHA-256 与本地一致（`spl120-bootstrap-online.log`）。
+  - 引导器 0.2.17 线上端到端（Linux 同源构建）：`-version` 输出 `StartPro Bootstrap 0.2.17 (fallback payload 1.5.120)`；空缓存 `-check` 输出 `NOT_READY` 退出码 2；`-prepare` 经线上清单锁定 1.5.120，从 CDN `KDn2wCGarz` 下载 100.4 MB，SHA-256 校验通过 `4251fba25ba5…`，解压输出 `PREPARED`；随后 `-check` 输出 `READY`，再次 `-prepare` 命中缓存；缓存内 `resources/app.asar` SHA-256 与本地一致（`.spl15120-bootstrap-online.log`）。
 - 遗留问题：
   - 当前仍仅 Linux 云主机、无 Windows 实机：OptiFine 真实安装器执行、Windows 云主机/引导器 D 盘缓存/快捷方式/自更新、真实缺 Java 自动安装与加载器实装仍需 Windows 实机复测；本轮由单元测试、1040 条离线回归、186 步界面冒烟、Go `-race` 测试、Linux 线上引导器端到端与自动更新端到端覆盖。
   - `core/zip-safety.js` 与 Java 解压校验只拦截 ZIP 条目路径穿越/符号链接，不改变 Java 安装包来源信任模型；系统 `unzip` 与 `tar` 的权限位由系统工具决定。
