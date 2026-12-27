@@ -3935,3 +3935,38 @@
   - 版本比较按语义化版本规则忽略 `+build` 构建元数据，预发布版低于同版本号正式版；主机名长度上限 253、方括号属于非法字符为有意边界。
   - 历史边界仍在：引导器单 EXE 约 5.7 MB，首次仍需下载约 100 MB Electron 运行时；当前为控制台 EXE；GitHub Pages 偶发 503/超时由 raw 备用清单兜底；真实缺 Java 自动安装、加载器实装、隔离/软链存档自动备份等仍需 Windows 实机继续验证。
 - 本轮结束时间：2026-12-27 16:03（自 2026-12-27 15:33:08 起实际迭代约 30 分钟）；本轮已全部验证并正式发布 1.5.119 / 引导器 0.2.16。
+
+### 1.5.120：OptiFine 原版底座自动补全，修复空间清理空选择误清理，加固 Java 安装包 ZIP 解压安全
+
+- 基线核对：本轮自 2026-12-27 18:05:15 开始；核对 `site-repo` 工作区干净，本地与远端 `main` 为 1.5.119 日志提交 `828ec76`、tag `v1.5.119` 指向 1.5.119 发布提交 `05c2aed`，日志末章为 1.5.119，无错峰新提交；环境仍只有 Linux 云主机、无 Windows 实机。
+- 根因 1（OptiFine 原版底座缺失时仍先下载安装器）：`core/optifine.js` 只用 `fs.existsSync(baseJar)` 判断原版是否已安装；原版目录只有 jar、版本 JSON 缺失或损坏时会直接进入 OptiFine 安装器下载与启动，最后复制 `versions/<mc>/<mc>.json` 时才报“原版版本 JSON 缺失”。新增测试用仅含 jar 和损坏 JSON 的原版目录复现：旧逻辑不会调用原版补全（`installCalls=0`）却先拉取安装器再失败。
+- 修复 1：`core/optifine.js` 增加 `hasValidBaseJson`（解析后必须是非数组 JSON 对象）；安装 OptiFine 前同时检查原版 jar 与版本 JSON，任一缺失或损坏先调用 `installVersion` 补全原版底座；复制前再次校验，若仍无效立即报明确错误，不再进入安装器阶段。
+- 根因 2（空间清理显式空分类被当成全选）：`core/cleaner.js` 使用 `Array.isArray(keys) && keys.length ? keys : 所有分类`，导致显式传入 `[]` 时 `wanted` 变成全部类别并清空日志、崩溃报告和回收站。新增回归用例先复现旧逻辑会清理 5 个文件，修复后清理 0 项且文件保留。
+- 修复 2：改为仅非数组（`undefined`/`null`）表示全部类别，数组（包括空数组）按实际勾选过滤；`scripts/cleaner-test.js` 测试 16→17。
+- 根因 3（Java 安装包解压前未校验 ZIP 条目）：`core/java.js` 的系统 `unzip` 与 `adm-zip` 降级路径都没有在写出前检查条目名，镜像无校验文件或压缩包异常时，包含 `../`、绝对路径、盘符或符号链接的条目可写出目标目录；原校验逻辑只在存档导入里且耦合在 `core/saves.js`。
+- 修复 3：新增 `core/zip-safety.js` 共享 `validateZipEntries`（拒绝 `../`、绝对路径、盘符、NUL、符号链接与异常条目数量，校验组件缺失或压缩包损坏失败关闭），`core/saves.js` 与 `core/java.js` 复用；Java 在系统 `unzip` 与 `adm-zip` 两种解压方式前都执行校验，错误保留“解压失败”可读语义和未校验坏包清理重试行为。`scripts/java-test.js` 测试 39→42（路径穿越/绝对路径/符号链接 zip 条目在解压前被拒绝且不写出目标目录）。
+- 版本与文档：应用 1.5.119→1.5.120、引导器 0.2.16→0.2.17；同步更新 `package.json`/`package-lock.json`、`renderer/index.html`、`renderer/js/api.js`、`main.js`、各 core UA、`bootstrap/main.go`、测试桩、`运行说明.txt`；`StartPro-Web.html` 由 `node scripts/build-web.js` 重建（757,458 B）。`README.md`、`site-repo/README.md`、`source/README.md` 逐字节一致并新增「v1.5.120 优化」章节；`bootstrap/README.md` 更新引导器文件名与内置回退说明。
+- 构建与产物：
+  - 完整包 `StartPro-Launcher-1.5.120.zip` 105,244,537 B，SHA-256 `4251fba25ba54bc63148b133a26c9c70a767e53da9147efe9a70a8ec8fabb265`，豆包 CDN `https://aka.doubaocdn.com/s/KDn2wCGarz`。
+  - Windows 引导器 `StartPro-Bootstrap-0.2.17.exe` 5,961,728 B，SHA-256 `420fdddfddfeb4f5b9eebb9d868386457efdd8c4a88d25a196302dab16425f5f`，CDN `https://aka.doubaocdn.com/s/FIaqwMWQFn`。
+  - 源码包 `StartPro-Launcher-1.5.120-source.zip` 1,403,044 B（121 个文件/129 条目，包含新增 `core/zip-safety.js`），SHA-256 `6d39e287408b964a67fc0d0fd8812c5df03871357478fd88264aec30f21d7e2b`，CDN `https://aka.doubaocdn.com/s/5M9C8irfMB`。
+  - 校验和文件 `StartPro-Launcher-1.5.120-SHA256SUMS.txt` 295 B，文件 SHA-256 `b2077aa4cec1a7f6b36d229a8f8b2102056bf89bda114a7901be17859b54a2b5`，CDN `https://aka.doubaocdn.com/s/a2ATgrZwoC`。
+  - 引导器常量：`bootstrapVersion="0.2.17"`、`launcherVersion="1.5.120"`、`payloadSize=105244537`、`payloadSHA256="4251fba25ba54bc63148b133a26c9c70a767e53da9147efe9a70a8ec8fabb265"`、`payloadTopDir="StartPro-Launcher-1.5.120"`、CDN `https://aka.doubaocdn.com/s/KDn2wCGarz`、GitHub Release `v1.5.120` 完整包地址。
+- 全量测试与验证（全部通过）：
+  - 32 组离线回归在源码目录与发布源码 ZIP 解压目录各执行一次，均 `GROUPS_PASS=32 GROUPS_FAIL=0`、每次 **1040** 条 PASS、0 FAIL（`spl120-tests-src.log`、`spl120-postrelease-tests.log`）；其中 `optifine-test` 13/13、`cleaner-test` 17/17、`java-test` 42/42、`main-launch-test` 201/201。
+  - 93 个 JS 文件 `node --check` 全部通过（`spl120-js-check.log`），`git diff --check` 无问题；Go 引导器 `gofmt -l .` 无输出、`go vet ./...` 通过（`spl120-go-vet.log`），`go test -race -count=1 ./...` 通过（5.139s；源码 ZIP 解压目录再次通过 5.083s，`spl120-go-test-final.log`、`spl120-go-srcunzip.log`）。
+  - 界面冒烟 `scripts/ui-smoke.js` 在源码目录与从已发布 `app.asar` 解包出的应用文件上各跑一次，均 **186 步全部 ok**、`UI_RC=0`、无 JS 异常（`spl120-ui-src.log`、`spl120-ui-asar.log`）；应用自检 `node scripts/selftest.js` 7/7 通过（12.1s，`spl120-selftest.log`）。
+  - 完整性：`.spl15120-app.asar` 1,913,286 B、SHA-256 `58b53c03d19e308290a2c13a4ced8d155b62219a028af0246e62143f53874e89`、97 条目/41 个 core 模块；`verify-release` 对发布暂存目录与发布后 CDN 完整包解压目录均 **14/14 通过**（`spl120-prerelease-verify.log`、`spl120-postrelease-verify.log`），对 asar 单独 12/12；CDN 完整包内 `resources/app.asar` 与线上缓存内 asar 均与本地 SHA-256 一致；两个 ZIP `unzip -t` 通过。
+  - 自动更新端到端（模拟 1.5.119）：`updater.check` 命中线上清单返回 1.5.120、`hasUpdate=true`、size 105,244,537、SHA-256 一致；`stageUpdate` 下载校验并解压成功，staging 内 `resources/app.asar` SHA-256 与最终 asar 一致；对同一目录再次 `downloadUpdate` 命中缓存 `cached=true`（`spl120-updater-e2e.log` 输出 `UPDATER_E2E_OK`）。
+- 发布、下载站与线上复核：
+  - 提交 `4bf306874e710ffb599b37dd9d848f3d8f2186e8`（`Release 1.5.120: complete OptiFine base, fix cleaner empty selection and harden Java ZIP extraction`，28 files，274 insertions/100 deletions）；`git push origin main v1.5.120` 成功，远端 `main` 与 tag `v1.5.120` 均指向该提交。
+  - GitHub Release `v1.5.120` 创建成功：非 draft、非 prerelease，`published_at=2026-12-27T10:31:51Z`（北京时间 18:31:51），4 附件均存在且大小与本地一致；URL `https://github.com/ACMagnus/StartPro-Launcher/releases/tag/v1.5.120`；Release 正文与 `.spl15120-release-notes.md` 逐字节一致（diff 0 行）。
+  - 回下载校验：GitHub Release 四附件全部重新下载并与本地逐字节一致（`.spl15120-ghcheck/`，4/4 `GH_OK`）；豆包 CDN 四文件全部下载并与本地逐字节一致（`.spl15120-cdncheck/`，SHA-256 分别为 `4251fba2…`、`420fdddf…`、`6d39e287…`、`b2077aa4…`）。
+  - 下载站本地同步：`index.html` 487,445 B（SHA-256 `a28ce1b6269223cd4771a2f76a7d919e43b10e0b37a66f4ff994e2b6f89e37d4`，唯一 current 卡为 1.5.120，首屏 1.5.119 与旧 CDN/旧哈希清零）、`update.json` 682 B（SHA-256 `e156bc02daec834860a400270641ac28b65bf51802da6c601baabeeae8fa1f99`，version 1.5.120、size 105,244,537、bootstrap 0.2.17、`publishedAt=2026-12-27`）、`SHA256SUMS.txt`（SHA-256 `b2077aa4…`）。
+  - 下载站线上：raw 三个文件首次抓取即与本地逐字节一致；Pages `index.html` 立即更新到 1.5.120，`update.json` 与 `SHA256SUMS.txt` 初次遇到 503，重试后均更新并与本地逐字节一致（`spl120-raw-*`、`spl120-pages-*`）。
+  - 引导器 0.2.17 线上端到端（Linux 同源构建）：`-version` 输出 `StartPro Bootstrap 0.2.17 (fallback payload 1.5.120)`；空缓存 `-check` 输出 `NOT_READY` 退出码 2；`-prepare` 经线上清单锁定 1.5.120，从 CDN `KDn2wCGarz` 下载 100.4 MB，SHA-256 校验通过 `4251fba25ba5…`，解压输出 `PREPARED`；随后 `-check` 输出 `READY`，再次 `-prepare` 命中缓存；缓存内 `resources/app.asar` SHA-256 与本地一致（`spl120-bootstrap-online.log`）。
+- 遗留问题：
+  - 当前仍仅 Linux 云主机、无 Windows 实机：OptiFine 真实安装器执行、Windows 云主机/引导器 D 盘缓存/快捷方式/自更新、真实缺 Java 自动安装与加载器实装仍需 Windows 实机复测；本轮由单元测试、1040 条离线回归、186 步界面冒烟、Go `-race` 测试、Linux 线上引导器端到端与自动更新端到端覆盖。
+  - `core/zip-safety.js` 与 Java 解压校验只拦截 ZIP 条目路径穿越/符号链接，不改变 Java 安装包来源信任模型；系统 `unzip` 与 `tar` 的权限位由系统工具决定。
+  - 历史边界仍在：引导器单 EXE 约 5.7 MB，首次仍需下载约 100 MB Electron 运行时；当前为控制台 EXE；GitHub Pages 偶发 503/超时由 raw 备用清单兜底。
+- 本轮结束时间：2026-12-27 18:45（自 2026-12-27 18:05:15 起实际迭代约 40 分钟）；本轮已全部验证并正式发布 1.5.120 / 引导器 0.2.17。
