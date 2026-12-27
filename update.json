@@ -1,14 +1,14 @@
 {
-  "version": "1.5.116",
-  "notes": "修复重命名或复制原版后丢失真实 Minecraft 版本：保留并校验版本元数据，加载器安装与 Mod 搜索使用真实游戏版本；修复加载器安装复用残缺/损坏目录、Forge/NeoForge 兜底探测误认领已有版本目录；OptiFine 自定义名称冲突在安装原版与下载安装器前直接拒绝。引导器 0.2.13 内置回退刷新到 1.5.116。",
-  "url": "https://aka.doubaocdn.com/s/hijpz5ij6t",
-  "sha256": "51999cdccdec169a3f3a9b8186db62a74140fc7e1c59f84649891bc5ebb8d59b",
-  "size": 105239849,
+  "version": "1.5.117",
+  "notes": "修复自定义名称安装的原版丢失真实 Minecraft 版本：安装时在元数据记录 gameVersion，版本列表、加载器安装与 Mod 搜索恢复使用真实游戏版本；修复版本隔离开启且 saves 软链接到全局/共享目录时启动前自动备份漏备份世界的问题；修复存档导入校验组件缺失时跳过路径安全校验的问题，改为失败关闭并明确报错；引导器 0.2.14 内置回退刷新到 1.5.117。",
+  "url": "https://aka.doubaocdn.com/s/ZyhCCQa9ya",
+  "sha256": "9259e3925c603b1d9b3803d1ab99a993c0d869a2428faa2fc3812d96dbf44740",
+  "size": 105241324,
   "publishedAt": "2026-12-27",
   "bootstrap": {
-    "version": "0.2.13",
-    "url": "https://aka.doubaocdn.com/s/t0ZoAhoUb5",
-    "sha256": "c63e7ceacac07a36a79aea3db835434165ef16654df6cf12897e2695abb855ad",
+    "version": "0.2.14",
+    "url": "https://aka.doubaocdn.com/s/sgtJEOhW6t",
+    "sha256": "80f6f7cfbcb887b5c914c0126b11daaf4b4549c7071a4cca73cbb587055677f1",
     "size": 5961728
   }
 }
