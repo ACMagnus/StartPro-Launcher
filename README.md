@@ -2,15 +2,15 @@
 
 StartPro Launcher（简称 SPL）是以 Plain Craft Launcher 2（PCL2）界面为蓝本的开源 Minecraft 启动器：**布局与配色按 PCL2 实机截图逐页对齐**，底层是真实的 Mojang 下载与启动流程，而不是只有外壳的演示页。
 
-Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.117**。
+Electron + 原生 HTML/CSS/JS，无前端框架依赖，Windows / macOS / Linux 均可运行。当前版本：**1.5.118**。
 
 作者：**竹下一刀魂**。
 
 ## 快速开始
 
-**Windows 用户（不需要 Node.js）**：优先下载约 5.7 MB 的轻量引导器 `StartPro-Bootstrap-0.2.14.exe`，双击后自动下载并校验完整运行时，Windows 默认优先解压到 `D:\StartPro Bootstrap`（D 盘不可写时回退 `%LOCALAPPDATA%`），自动创建桌面快捷方式并启动（首次约 100 MB，之后直接启动本地缓存）；也可以下载完整 Windows 包，解压后双击 `start.bat` 或 `StartPro Launcher.exe` 使用，不安装 Node、不装 npm、不联网拉依赖。
+**Windows 用户（不需要 Node.js）**：优先下载约 5.7 MB 的轻量引导器 `StartPro-Bootstrap-0.2.15.exe`，双击后自动下载并校验完整运行时，Windows 默认优先解压到 `D:\StartPro Bootstrap`（D 盘不可写时回退 `%LOCALAPPDATA%`），自动创建桌面快捷方式并启动（首次约 100 MB，之后直接启动本地缓存）；也可以下载完整 Windows 包，解压后双击 `start.bat` 或 `StartPro Launcher.exe` 使用，不安装 Node、不装 npm、不联网拉依赖。
 
-轻量引导器（当前 0.2.14）源码位于 `bootstrap/`（Go 标准库实现，无第三方依赖），支持 `-prepare`（只准备缓存）、`-check`（检查缓存是否就绪）、`-dir <目录>`、`-parallel <N>`（分片并发数，`1` 为单连接）与 `-version`；Windows 默认优先使用 `D:\StartPro Bootstrap`（不存在/不可写回退 `%LOCALAPPDATA%\StartPro Bootstrap`），启动前把自身复制为缓存根目录的稳定入口 `StartProBootstrap.exe` 并自动创建/修复桌面 `StartPro Launcher.lnk`。它并行读取下载站 `update.json` 与仓库 raw 备用清单并采用较新版本，默认 8 路分片并发，单个分片失败只重试该分片并保留已写入前缀，进程中断后下次从断点续传；服务器不支持 Range 时自动回退单连接，并支持 CDN 回退 GitHub Release、上次清单缓存与内置版本回退，升级就绪后自动清理旧版本缓存。详见 `bootstrap/README.md`。
+轻量引导器（当前 0.2.15）源码位于 `bootstrap/`（Go 标准库实现，无第三方依赖），支持 `-prepare`（只准备缓存）、`-check`（检查缓存是否就绪）、`-dir <目录>`、`-parallel <N>`（分片并发数，`1` 为单连接）与 `-version`；Windows 默认优先使用 `D:\StartPro Bootstrap`（不存在/不可写回退 `%LOCALAPPDATA%\StartPro Bootstrap`），启动前把自身复制为缓存根目录的稳定入口 `StartProBootstrap.exe` 并自动创建/修复桌面 `StartPro Launcher.lnk`。它并行读取下载站 `update.json` 与仓库 raw 备用清单并采用较新版本，默认 8 路分片并发，单个分片失败只重试该分片并保留已写入前缀，进程中断后下次从断点续传；服务器不支持 Range 时自动回退单连接，并支持 CDN 回退 GitHub Release、上次清单缓存与内置版本回退，升级就绪后自动清理旧版本缓存。详见 `bootstrap/README.md`。
 
 源码开发才需要 Node：解压源码后双击 `start.bat`，首次通过 npmmirror 安装 Electron。终端用户请用完整应用包里的 `start.bat`，源码目录的 `start.bat` 仅开发用。
 
@@ -72,7 +72,7 @@ npm run selftest     # 命令行跑真实下载链路自检（不启动界面）
 | 任务取消 | ✅ | 安装版本、安装加载器、下载整合包等任务的底部进度浮窗新增「取消」按钮：立即中断正在进行的单连接与多段并发下载、停止后续队列，并清理临时文件；已取消任务不会误报失败。字节级进度（Star Moon、Java、Modrinth / CurseForge 单文件）按 MB/GB 显示已完成 / 总量、实时下载速度与预计剩余时间，不再直接显示原始字节数 |
 | 版本右键菜单 | ✅ | 版本选择页的版本卡片支持右键菜单：设为当前版本、打开版本文件夹、版本设置、复制版本、删除版本；与 PCL2 的操作习惯保持一致 |
 | Java 自动查找 | ✅ | 启动时后台扫描，设置页可手动重扫：PATH、`JAVA_HOME` / `JDK_HOME` / `JRE_HOME`、Windows 注册表（JavaSoft / Adoptium / Microsoft / Zulu / Corretto / Semeru）、常见 JDK 目录、微软商店官方启动器 runtime，以及 PCL / HMCL / Prism / MultiMC / ATLauncher 等启动器自带 Java；自动选最高版本，结果为空时再走 Temurin 自动安装 |
-| Java 自动安装 | ✅ | 按版本所需 Java（8 / 17 / 21 / 25）从 Adoptium 拉取 Temurin JDK 最新版，自动解压、校验、探测并设为默认；下载与解压阶段都支持任务/启动取消，同一安装目录的安装流程串行执行，取消后立即重试不会与旧清理互相破坏；下载页显示所需 Java 与「已就绪 / 自动安装」，启动时缺 Java 直接自动下载并继续，不弹确认框 |
+| Java 自动安装 | ✅ | 按版本所需 Java（8 / 17 / 21 / 25）从 Adoptium 拉取 Temurin JDK 最新版，自动解压、校验、探测并设为默认；下载与解压阶段都支持任务/启动取消，同一安装目录的安装流程串行执行，取消后立即重试不会与旧清理互相破坏；下载页显示所需 Java 与「已就绪 / 自动安装」，启动时缺 Java 直接自动下载并继续，不弹确认框；镜像未提供校验文件且安装包损坏时自动删除未校验坏包并在重试时重新下载，不再反复复用同大小坏包 |
 | 内容管理 | ✅ | 版本设置 → 内容管理：Mod / 资源包 / 光影包分栏管理，启用/禁用、删除、全部启用/禁用、打开对应目录；读取 `fabric.mod.json` / `quilt.mod.json` / `mods.toml` / `mcmod.info` / `pack.mcmeta` 显示标题、版本与简介；同一 modId 重复安装会在顶部提醒；支持 `.disabled` 与资源包/光影包文件夹，名称带版本号或点号（如 `Fresh Animations 1.9`）也能单独启停与删除 |
 | Mod 加载器 | ✅ | 版本设置 → Mod 管理里，原版可直接安装 Fabric / Forge / NeoForge / Quilt；安装为新的带加载器版本，原版保留，Fabric 自动带 Fabric API |
 | Forge / NeoForge | ✅ | 优先从 BMCLAPI 镜像下载 installer（失败回退官方）并以 `--installClient` 运行，跑完把目录重命名为 PCL2 风格（`1.20.1-Forge 47.4.29`）；版本列表优先走 BMCLAPI，失败时自动回退官方 maven-metadata，并读取 promos 标记推荐版；安装前先做名称冲突预检，底座安装或安装器失败时清理本轮新建的基础版本及安装器生成的半成品目录（保留已有版本）；安装器按基础游戏版本解析兼容 Java（1.12.2 用 Java 8，1.17+ 用 Java 17，1.20.5+ 用 Java 21/25），缺 Java 时自动补装对应大版本；NeoForge 列表同时识别 26.x 的 `-beta` 预发布版本（如 26.1.0.19-beta），官方兜底按 26.1 / 26.1.2 精确匹配且正式版排在预发布前，无法映射的快照明确报错而不返回全部版本。需要本机 Java 与网络 |
@@ -192,6 +192,14 @@ npm run dist          # 当前系统出安装包；--win / --mac / --linux 可�
 ```
 
 `package.json` 里已写好 `build` 配置（Windows NSIS、macOS dmg、Linux AppImage）。
+
+## v1.5.118 优化：修复 Java 自动安装复用未校验损坏安装包导致重试卡死的问题
+
+- 问题：Adoptium 官方元数据与镜像都不可用时，自动安装 Java 会改走南京大学镜像；当镜像也未提供 SHA-256 校验文件时，下载层会把「文件名与大小一致」的已有安装包视为缓存命中直接复用。如果首次下载到大小相同但内容损坏的压缩包，解压失败后安装包仍被保留，用户再次点击安装会无限复用这个坏包，每次都解压失败，无法通过重试恢复。
+- 修复：`core/java.js` 在解压或探测失败清理半成品目录时，对有 SHA-256 校验的安装包仍保留以便复用，对未校验（`pkg.checksum` 为空）的安装包直接删除，下一次重试会重新下载完整包并校验解压结果。
+- 回归：`scripts/java-test.js` 模拟「官方元数据不可达 + 镜像无校验文件 + 首次返回同大小损坏字节、重试返回正常字节」场景，新增 2 项断言验证坏包被清理且重试重新下载安装成功，测试 37→39 通过。
+- 版本与文档：应用 1.5.117→1.5.118、引导器 0.2.14→0.2.15；同步更新版本文件/测试桩与 `StartPro-Web.html`、`README.md`、`bootstrap/README.md`。
+- 引导器与发布：引导器 0.2.15 内置回退刷新到 1.5.118，完整包由豆包 CDN 与 GitHub Release 双源分发；32 组离线回归 1022 条 PASS，186 步界面冒烟与 Go 引导器测试全部通过。
 
 ## v1.5.117 优化：自定义名称原版安装保留真实游戏版本，修复隔离版本共享全局存档漏备份，存档导入校验失败关闭
 

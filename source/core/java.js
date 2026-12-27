@@ -496,8 +496,10 @@ async function installJavaUnlocked(major, opts = {}) {
     throwIfCancelled(signal);
     if (!info) throw new Error('安装的 Java 无法运行');
   } catch (e) {
-    // 解压/探测失败时清掉半成品目录，但保留下载包：内容已通过 SHA-256 校验，下次重试可直接复用
+    // 解压/探测失败时清掉半成品目录：有 SHA-256 校验的下载包可复用；未校验的包可能已损坏，
+    // 且同大小坏包会被下载层误判为缓存命中，必须删除以便下次重试重新下载
     await fsp.rm(dir, { recursive: true, force: true }).catch(() => {});
+    if (!pkg.checksum) await fsp.unlink(archive).catch(() => {});
     throw e;
   }
   await fsp.unlink(archive).catch(() => {}); // 安装成功后不再保留安装包

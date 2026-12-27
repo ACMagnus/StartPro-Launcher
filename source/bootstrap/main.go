@@ -28,7 +28,7 @@ import (
 )
 
 const (
-	bootstrapVersion  = "0.2.14"
+	bootstrapVersion  = "0.2.15"
 	defaultParallel   = 8
 	maxParallel       = 16
 	segmentMinSize    = int64(8 * 1024 * 1024)
@@ -37,10 +37,10 @@ const (
 	tempStaleAfter    = time.Hour
 	payloadStaleAfter = 2 * time.Hour
 	// 以下为内置回退版本：线上版本清单不可达时使用，保证离线缓存可启动、已知版本可下载。
-	launcherVersion = "1.5.117"
-	payloadSize     = int64(105241324)
-	payloadSHA256   = "9259e3925c603b1d9b3803d1ab99a993c0d869a2428faa2fc3812d96dbf44740"
-	payloadTopDir   = "StartPro-Launcher-1.5.117"
+	launcherVersion = "1.5.118"
+	payloadSize     = int64(105241871)
+	payloadSHA256   = "79ac20e138107e13dee2d28b7ec26ca335e3665361cf99a9b99e91a8c9b0ffbe"
+	payloadTopDir   = "StartPro-Launcher-1.5.118"
 	appExeName      = "StartPro Launcher.exe"
 	appAsarPath     = "resources/app.asar"
 	markerName      = ".startpro-ready"
@@ -58,8 +58,8 @@ var (
 	manifestURL         = "https://acmagnus.github.io/StartPro-Launcher/update.json"
 	manifestFallbackURL = "https://raw.githubusercontent.com/ACMagnus/StartPro-Launcher/main/update.json"
 	payloadURLs         = []string{
-		"https://aka.doubaocdn.com/s/ZyhCCQa9ya",
-		"https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.117/StartPro-Launcher-1.5.117.zip",
+		"https://aka.doubaocdn.com/s/3nUaZMy1Me",
+		"https://github.com/ACMagnus/StartPro-Launcher/releases/download/v1.5.118/StartPro-Launcher-1.5.118.zip",
 	}
 )
 

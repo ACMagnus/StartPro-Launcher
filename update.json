@@ -1,14 +1,14 @@
 {
-  "version": "1.5.117",
-  "notes": "修复自定义名称安装的原版丢失真实 Minecraft 版本：安装时在元数据记录 gameVersion，版本列表、加载器安装与 Mod 搜索恢复使用真实游戏版本；修复版本隔离开启且 saves 软链接到全局/共享目录时启动前自动备份漏备份世界的问题；修复存档导入校验组件缺失时跳过路径安全校验的问题，改为失败关闭并明确报错；引导器 0.2.14 内置回退刷新到 1.5.117。",
-  "url": "https://aka.doubaocdn.com/s/ZyhCCQa9ya",
-  "sha256": "9259e3925c603b1d9b3803d1ab99a993c0d869a2428faa2fc3812d96dbf44740",
-  "size": 105241324,
+  "version": "1.5.118",
+  "notes": "修复 Java 自动安装复用未校验损坏安装包导致重试卡死的问题：镜像未提供 SHA-256 校验文件且安装包解压失败时，清理未校验坏包，下一次重试重新下载并完成安装；引导器 0.2.15 内置回退刷新到 1.5.118。",
+  "url": "https://aka.doubaocdn.com/s/3nUaZMy1Me",
+  "sha256": "79ac20e138107e13dee2d28b7ec26ca335e3665361cf99a9b99e91a8c9b0ffbe",
+  "size": 105241871,
   "publishedAt": "2026-12-27",
   "bootstrap": {
-    "version": "0.2.14",
-    "url": "https://aka.doubaocdn.com/s/sgtJEOhW6t",
-    "sha256": "80f6f7cfbcb887b5c914c0126b11daaf4b4549c7071a4cca73cbb587055677f1",
+    "version": "0.2.15",
+    "url": "https://aka.doubaocdn.com/s/7qU3feSV4e",
+    "sha256": "f28c31d887e7ff8784c16fbaae938ff7c28b0d4002d92c65b79517aae0856719",
     "size": 5961728
   }
 }

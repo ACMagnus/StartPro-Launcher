@@ -228,6 +228,11 @@ async function main() {
       let type = 'application/zip';
       if (req.url === '/jdk.zip' || req.url === '/jdk.tar.gz' || req.url === '/official.tar.gz' || req.url === '/mirror.tar.gz' || req.url === '/mirror-fast.tar.gz') {
         body = /tar\.gz$/.test(req.url) ? tgzBuf : zipBuf;
+        if (req.url === '/mirror.tar.gz' && server.mirrorCorrupt) {
+          // 模拟代理/磁盘损坏：字节数不变但内容损坏，可用于复现“同大小坏包被缓存复用”
+          body = Buffer.from(tgzBuf);
+          body.fill(0, 0, 64);
+        }
         if (/tar\.gz$/.test(req.url)) type = 'application/gzip';
       } else if (req.url === '/bad.zip') {
         body = Buffer.from('not a real zip');
@@ -265,6 +270,7 @@ async function main() {
     server.mirrorMode = 'fail';
     server.mirrorFailCount = 0;
     server.mirrorChecksumFail = false;
+    server.mirrorCorrupt = false;
     server.mirrorName = 'OpenJDK21U-jdk_x64_linux_hotspot_21.0.5_11.tar.gz';
     await new Promise((r) => server.listen(0, '127.0.0.1', r));
     const base = `http://127.0.0.1:${server.address().port}`;
@@ -453,6 +459,32 @@ async function main() {
       ok('官方源与镜像均不可用时错误提示包含两个来源与原因',
         !!bothErr && /下载源均不可用/.test(bothErr.message) && /Adoptium 官方源/.test(bothErr.message)
           && /南京大学开源镜像站/.test(bothErr.message) && bothErr.code !== 'TASK_CANCELLED');
+      // 13. 镜像无校验文件时同大小坏包不得被缓存复用：解压失败清理坏包，重试重新下载后成功
+      server.officialFail = true;
+      server.officialTar = false;
+      server.mirrorMode = 'ok';
+      server.mirrorFailCount = 0;
+      server.mirrorChecksumFail = true;
+      server.mirrorCorrupt = true;
+      server.hits = {};
+      const rootNoSum = path.join(root, 'install-mirror-nosum');
+      let noSumErr = null;
+      try {
+        await java.installJava(21, { rootDir: rootNoSum });
+      } catch (e) {
+        noSumErr = e;
+      }
+      const noSumArchive = path.join(rootNoSum, 'java', 'downloads', server.mirrorName);
+      const noSumDir = path.join(rootNoSum, 'java', 'temurin-21');
+      ok('镜像无校验文件且安装包损坏时清理未校验坏包，避免同大小坏包被永久复用',
+        !!noSumErr && /解压失败/.test(noSumErr.message) && !fs.existsSync(noSumDir) && !fs.existsSync(noSumArchive));
+      server.mirrorCorrupt = false;
+      server.hits = {};
+      const rNoSumRetry = await java.installJava(21, { rootDir: rootNoSum });
+      ok('镜像无校验文件时损坏包重试会重新下载并完成安装',
+        rNoSumRetry.major === 21 && rNoSumRetry.cached === false && fs.existsSync(rNoSumRetry.path)
+          && (server.hits['/mirror.tar.gz'] || 0) >= 1);
+      server.mirrorChecksumFail = false;
       server.officialFail = false;
       server.mirrorMode = 'fail';
       server.mirrorFailCount = 0;
